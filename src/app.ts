@@ -13,35 +13,88 @@ import { generateWebhookSecret, hashKey, modeOfKey, newId, rand, type Mode } fro
 import { efiBoletoProvider, efiResolveNotification } from './providers/boleto-efi.js';
 import { testBoletoProvider } from './providers/boleto-test.js';
 import { efiProvider, registerEfiWebhook } from './providers/efi.js';
+import { coraBoletoProvider, coraClient, coraPixProvider, type CoraClient } from './providers/cora.js';
+import { interBoletoProvider, interClient, interPixProvider, type InterClient } from './providers/inter.js';
+import { verifyWooviWebhook, wooviBoletoProvider, wooviClient, wooviPixProvider, type WooviClient } from './providers/woovi.js';
 import { staticProvider } from './providers/static.js';
 import type { BoletoProvider, BoletoResult, PixProvider } from './providers/types.js';
 import type { Charge, Store } from './store.js';
 import { isTaxId, pixKeyType, todaySP } from './validate.js';
-import { dispatchWebhook } from './webhooks.js';
+import { dispatchWebhook, validateWebhookUrl } from './webhooks.js';
+import { HttpError } from './errors.js';
+import { hasPermission, rateLimiter } from './permissions.js';
+import { createV2 } from './v2.js';
 
-type Vars = { merchantId: string; mode: Mode };
+type Vars = { merchantId: string; mode: Mode; permissions: string[] | null };
 type C = Context<{ Variables: Vars }>;
 
-class HttpError extends Error { constructor(public status: 400 | 403 | 404 | 409 | 501 | 502, msg: string) { super(msg); } }
+export { HttpError };
 
-export function createApp(store: Store) {
+export interface AppOptions {
+  rateLimitPerSecond?: number;
+  /** aceita URL de webhook http:// e localhost. Só para testes e modo memória; em produção, só HTTPS público. */
+  allowInsecureWebhooks?: boolean;
+  /** cliente da Cora já montado (os testes passam um com fetch falso) */
+  coraClient?: CoraClient;
+  /** cliente do Inter já montado (os testes passam um com fetch falso) */
+  interClient?: InterClient;
+  /** cliente da Woovi já montado (os testes passam um com fetch falso) */
+  wooviClient?: WooviClient;
+}
+
+export function createApp(store: Store, opts: AppOptions = {}) {
+  const allowInsecureWebhooks = opts.allowInsecureWebhooks ?? config.allowInsecureWebhooks;
   // ---------- Provedores ----------
   const pix: Record<string, PixProvider> = {
     test: staticProvider(config.pixKey || 'teste@sniperpay.dev', true),
     static: staticProvider(),
   };
+  let cora: CoraClient | null = opts.coraClient ?? null;
+  const getCora = () => (cora ??= coraClient());
+  let inter: InterClient | null = opts.interClient ?? null;
+  const getInter = () => (inter ??= interClient());
+  let woovi: WooviClient | null = opts.wooviClient ?? null;
+  const getWoovi = () => (woovi ??= wooviClient());
   const pixFor = (mode: Mode, name?: string): PixProvider => {
     if (mode === 'test') return pix.test;
-    if ((name ?? config.pixProvider) === 'efi') return (pix.efi ??= efiProvider());
+    const n = name ?? config.pixProvider;
+    if (n === 'efi') return (pix.efi ??= efiProvider());
+    if (n === 'cora') return (pix.cora ??= coraPixProvider(getCora()));
+    if (n === 'inter') return (pix.inter ??= interPixProvider(getInter()));
+    if (n === 'woovi') return (pix.woovi ??= wooviPixProvider(getWoovi()));
     return pix.static;
   };
   const boletos: Record<string, BoletoProvider> = { test: testBoletoProvider() };
   const boletoFor = (mode: Mode, name?: string): BoletoProvider => {
     if (mode === 'test') return boletos.test;
-    if ((name ?? config.boletoProvider) === 'efi') return (boletos.efi ??= efiBoletoProvider());
-    throw new HttpError(501, 'Boleto em produção exige BOLETO_PROVIDER=efi');
+    const n = name ?? config.boletoProvider;
+    if (n === 'efi') return (boletos.efi ??= efiBoletoProvider());
+    if (n === 'cora') return (boletos.cora ??= coraBoletoProvider(getCora()));
+    if (n === 'inter') return (boletos.inter ??= interBoletoProvider(getInter()));
+    if (n === 'woovi') return (boletos.woovi ??= wooviBoletoProvider(getWoovi()));
+    throw new HttpError(501, 'Boleto em produção exige BOLETO_PROVIDER=inter, woovi, cora ou efi');
   };
+  /** Pagamento simulado no PSP: só com chave live apontando para o ambiente de testes do PSP (stage da Cora, sandbox do Inter e da Woovi). */
+  const testEnv = (name: string) =>
+    name === 'cora' ? (opts.coraClient?.env ?? config.cora.env) === 'stage'
+    : name === 'inter' ? (opts.interClient?.env ?? config.inter.env) === 'sandbox'
+    : name === 'woovi' ? (opts.wooviClient?.env ?? config.woovi.env) === 'sandbox'
+    : false;
+  const liveSimulation = () => testEnv(config.pixProvider) || testEnv(config.boletoProvider);
+  async function simulateLive(ch: Charge): Promise<Charge> {
+    if (ch.kind === 'pix') {
+      const p = pixFor('live', ch.provider);
+      if (!p.simulatePayment) throw new HttpError(403, 'Disponível apenas com chave sp_test_');
+      await p.simulatePayment(ch.txid);
+    } else if (ch.boleto) {
+      const p = boletoFor('live', ch.provider);
+      if (!p.simulatePayment) throw new HttpError(403, 'Disponível apenas com chave sp_test_');
+      await p.simulatePayment(ch.boleto.providerChargeId);
+    }
+    return refresh(ch); // confirma no PSP antes de marcar como pago
+  }
   const merchantKey = async (merchantId: string, mode: Mode) => (await store.listPixKeys(merchantId, mode))[0]?.key;
+  const v2 = createV2({ store, pixFor, boletoFor, merchantKey, liveSimulation, simulateLive: ch => simulateLive(ch), baseUrl: () => baseUrl(), refresh: ch => refresh(ch), markPaid: (ch, e) => markPaid(ch, e), allowInsecureWebhooks });
 
   const app = new Hono<{ Variables: Vars }>();
   app.use('*', cors());
@@ -50,9 +103,10 @@ export function createApp(store: Store) {
   const fail = (error: string) => ({ data: null, error });
 
   app.onError((err, c) => {
-    if (err instanceof HttpError) return c.json(fail(err.message), err.status);
+    const v2 = c.req.path.startsWith('/v2/');
+    if (err instanceof HttpError) return c.json(v2 ? { data: null, success: false, error: err.message } : fail(err.message), err.status);
     console.error(err);
-    return c.json(fail('Erro interno'), 500);
+    return c.json(v2 ? { data: null, success: false, error: 'Erro interno' } : fail('Erro interno'), 500);
   });
 
   const body = async <T extends z.ZodTypeAny>(c: C, schema: T): Promise<z.infer<T>> => {
@@ -93,7 +147,8 @@ export function createApp(store: Store) {
   async function markPaid(ch: Charge, endToEndId?: string) {
     if (ch.status === 'PAID') return ch;
     const u = await store.updateCharge(ch.id, { status: 'PAID', paidAt: new Date(), endToEndId: endToEndId ?? null });
-    await notify(u, 'charge.paid');
+    if (u.origin && u.origin !== 'v1') await v2.onPaid(u); // cobranças da v2 emitem checkout.* / transparent.*
+    else await notify(u, 'charge.paid');
     return u;
   }
 
@@ -104,13 +159,19 @@ export function createApp(store: Store) {
         const st = await pixFor('live', ch.provider).getStatus(ch.txid).catch(() => null);
         if (st?.paid) return markPaid(ch, st.endToEndId);
       } else if (ch.boleto) {
-        const st = await boletoFor('live', ch.provider).getStatus(ch.boleto.providerChargeId).catch(() => null);
+        const p = boletoFor('live', ch.provider);
+        const st = await p.getStatus(ch.boleto.providerChargeId).catch(() => null);
         if (st?.paid) return markPaid(ch);
+        // Inter: boleto emitido de forma assíncrona, a linha digitável pode ter chegado depois da criação
+        if (!ch.boleto.barcode && p.getBoleto) {
+          const r = await p.getBoleto(ch.boleto.providerChargeId).catch(() => null);
+          if (r?.barcode) ch = await store.updateCharge(ch.id, { boleto: { ...ch.boleto, barcode: r.barcode, digitableLine: r.digitableLine }, ...(r.brCode && !ch.brCode ? { brCode: r.brCode } : {}) });
+        }
       }
     }
     if (ch.expiresAt < new Date()) {
       const exp = await store.updateCharge(ch.id, { status: 'EXPIRED' });
-      await notify(exp, 'charge.expired');
+      if (!exp.origin || exp.origin === 'v1') await notify(exp, 'charge.expired');
       return exp;
     }
     return ch;
@@ -126,7 +187,7 @@ export function createApp(store: Store) {
   // ---------- Públicas ----------
   app.get('/', c => {
     if ((c.req.header('Accept') ?? '').includes('text/html')) return c.html(homePage(baseUrl(), { pix: brl(FEES.pix), boleto: brl(FEES.boleto) }));
-    return c.json({ name: 'SniperPay', version: '1.2.0', docs: `${baseUrl()}/docs` });
+    return c.json({ name: 'SniperPay', version: '1.3.0', docs: `${baseUrl()}/docs` });
   });
   app.get('/manifest.webmanifest', c => c.json(manifest(), 200, { 'Content-Type': 'application/manifest+json' }));
   for (const path of assetPaths) {
@@ -140,29 +201,55 @@ export function createApp(store: Store) {
   app.get('/docs', c => c.html(docsPage(baseUrl() || new URL(c.req.url).origin)));
 
   app.get('/pay/:id', async c => {
-    const ch = await store.getChargePublic(c.req.param('id'));
+    const id = c.req.param('id');
+    if (id.startsWith('bill_')) return v2.renderHosted(c, id); // checkout / link de pagamento da v2
+    const ch = await store.getChargePublic(id);
     if (!ch) return c.text('Cobrança não encontrada', 404);
     const fresh = await refresh(ch);
     const qr = fresh.brCode ? await QRCode.toDataURL(fresh.brCode, { margin: 1, width: 400 }) : null;
-    return c.html(checkoutPage(fresh, qr, baseUrl()));
+    const ck = fresh.checkoutId ? await store.checkouts.get(fresh.checkoutId) : null;
+    return c.html(checkoutPage(fresh, qr, baseUrl(), { completionUrl: ck?.completionUrl }));
   });
+  v2.mountHosted(app);
   app.get('/pay/:id/status', async c => {
     const ch = await store.getChargePublic(c.req.param('id'));
     if (!ch) return c.json(fail('Cobrança não encontrada'), 404);
     return c.json(ok({ status: (await refresh(ch)).status }));
   });
 
+  // PDF do boleto quando o PSP só entrega pela API (Inter): busca na hora, não guarda
+  app.get('/pay/:id/boleto.pdf', async c => {
+    const ch = await store.getChargePublic(c.req.param('id'));
+    if (!ch || ch.kind !== 'boleto' || !ch.boleto || ch.mode !== 'live') return c.text('Boleto não encontrado', 404);
+    const p = boletoFor('live', ch.provider);
+    if (!p.getPdf) return c.redirect(`/pay/${ch.id}`);
+    const pdf = await p.getPdf(ch.boleto.providerChargeId);
+    return c.body(new Uint8Array(pdf), 200, { 'Content-Type': 'application/pdf', 'Content-Disposition': `inline; filename="boleto-${ch.id}.pdf"`, 'Cache-Control': 'private, max-age=300' });
+  });
+
   app.route('/admin', adminRoutes(store, config.adminToken));
 
-  // ---------- Autenticação por API key ----------
-  app.use('/v1/*', async (c, next) => {
-    const key = c.req.header('Authorization')?.replace(/^Bearer\s+/i, '') ?? '';
+  // ---------- Autenticação por API key, permissões e limite de requisições ----------
+  const limiter = rateLimiter(opts.rateLimitPerSecond ?? config.rateLimitPerSecond);
+  const authenticate = (version: 1 | 2) => async (c: C, next: () => Promise<void>) => {
+    const err = (msg: string, status: 401 | 429) => c.json(version === 2 ? { data: null, success: false, error: msg } : fail(msg), status);
+    const header = c.req.header('Authorization') ?? '';
+    if (version === 2 && !/^Bearer\s+\S+/i.test(header)) return err('Unauthorized', 401);
+    const key = header.replace(/^Bearer\s+/i, '');
     const rec = modeOfKey(key) ? await store.findApiKey(hashKey(key)) : null;
-    if (!rec) return c.json(fail('API key inválida'), 401);
+    if (!rec) return err(version === 2 ? 'Invalid or inactive API key' : 'API key inválida', 401);
+    const rl = limiter(rec.merchantId);
+    for (const [k, v] of Object.entries(rl.headers)) c.header(k, v);
+    if (!rl.allowed) return err('Too many requests', 429);
+    if (version === 1 && !hasPermission(rec.permissions, 'V1:ALL')) return err('Esta chave não tem acesso às rotas /v1 (permissão V1:ALL)', 401);
     c.set('merchantId', rec.merchantId);
     c.set('mode', rec.mode);
+    c.set('permissions', rec.permissions ?? null);
     await next();
-  });
+  };
+  app.use('/v1/*', authenticate(1));
+  app.use('/v2/*', authenticate(2));
+  v2.mount(app);
 
   app.get('/v1/fees', c => c.json(ok(feeTable())));
 
@@ -217,12 +304,14 @@ export function createApp(store: Store) {
     }));
     const mode = c.get('mode');
     const provider = pixFor(mode);
-    const txid = rand(provider.txidLength);
-    const { brCode } = await provider.createCharge({
-      txid, amountCents: b.amount, description: b.description, expiresIn: b.expiresIn,
-      payer: { name: b.customer?.name, taxId: b.customer?.taxId },
+    const ourTxid = rand(provider.txidLength);
+    const created = await provider.createCharge({
+      txid: ourTxid, amountCents: b.amount, description: b.description, expiresIn: b.expiresIn,
+      payer: { name: b.customer?.name, taxId: b.customer?.taxId, email: b.customer?.email },
       pixKey: await merchantKey(c.get('merchantId'), mode),
     });
+    const { brCode } = created;
+    const txid = created.txid ?? ourTxid;
     const now = new Date();
     const ch: Charge = {
       id: newId('pix_char'), merchantId: c.get('merchantId'), mode, kind: 'pix', provider: provider.name, txid,
@@ -235,11 +324,16 @@ export function createApp(store: Store) {
   });
 
   // ---------- Boletos ----------
+  const addressSchema = z.object({
+    zipCode: z.string().max(12), street: z.string().min(1).max(200), number: z.string().max(20).optional(),
+    neighborhood: z.string().max(120).optional(), city: z.string().min(1).max(120), state: z.string().length(2), complement: z.string().max(120).optional(),
+  });
   const boletoBase = {
     description: z.string().min(1).max(255),
     customer: customerSchema.extend({
       name: z.string().min(2).max(200),
       taxId: z.string().refine(isTaxId, 'CPF ou CNPJ inválido'),
+      address: addressSchema.optional(), // obrigatório com o Inter
     }),
     finePercent: z.number().min(0).max(2).optional(),          // limite legal de multa: 2%
     interestMonthly: z.number().min(0).max(10).optional(),
@@ -247,9 +341,11 @@ export function createApp(store: Store) {
   };
   const dueDateSchema = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'use YYYY-MM-DD').refine(d => d >= todaySP(), 'vencimento no passado');
 
-  async function saveBoleto(c: C, r: BoletoResult, b: any, providerName: string, extra: { installment?: number; installments?: number; carnetId?: string; id?: string }) {
+  async function saveBoleto(c: C, r: BoletoResult, b: any, providerName: string | BoletoProvider, extra: { installment?: number; installments?: number; carnetId?: string; id?: string }) {
     const mode = c.get('mode');
     const id = extra.id ?? newId('bol');
+    const provider = typeof providerName === 'string' ? null : providerName;
+    if (provider) providerName = provider.name;
     let brCode = r.brCode ?? '';
     if (!brCode && mode === 'test') {
       brCode = buildStaticBrCode({ pixKey: (await merchantKey(c.get('merchantId'), mode)) ?? (config.pixKey || 'teste@sniperpay.dev'), merchantName: config.merchantName, merchantCity: config.merchantCity, amountCents: r.amount, txid: id.replace(/[^A-Za-z0-9]/g, '').slice(-25) });
@@ -257,11 +353,11 @@ export function createApp(store: Store) {
     const expires = new Date(`${r.dueDate}T23:59:59-03:00`);
     expires.setDate(expires.getDate() + config.boletoGraceDays);
     const ch: Charge = {
-      id, merchantId: c.get('merchantId'), mode, kind: 'boleto', provider: providerName, txid: `b${rand(24)}`,
+      id, merchantId: c.get('merchantId'), mode, kind: 'boleto', provider: providerName as string, txid: `b${rand(24)}`,
       amount: r.amount, fee: feeFor('boleto'), description: b.description, status: 'PENDING', brCode,
       boleto: {
         providerChargeId: r.providerChargeId, barcode: r.barcode, digitableLine: r.digitableLine, dueDate: r.dueDate,
-        pdfUrl: r.pdfUrl ?? `${baseUrl()}/pay/${id}`, installment: extra.installment ?? null, installments: extra.installments ?? null, carnetId: extra.carnetId ?? null,
+        pdfUrl: r.pdfUrl ?? (provider?.getPdf ? `${baseUrl()}/pay/${id}/boleto.pdf` : `${baseUrl()}/pay/${id}`), installment: extra.installment ?? null, installments: extra.installments ?? null, carnetId: extra.carnetId ?? null,
       },
       customer: b.customer, metadata: b.metadata ?? null, endToEndId: null, expiresAt: expires, paidAt: null, createdAt: new Date(),
     };
@@ -274,7 +370,7 @@ export function createApp(store: Store) {
     const provider = boletoFor(c.get('mode'));
     const id = newId('bol');
     const r = await provider.createBoleto({ customId: id, amountCents: b.amount, dueDate: b.dueDate, description: b.description, customer: b.customer as any, finePercent: b.finePercent, interestMonthly: b.interestMonthly });
-    return c.json(ok(await view(await saveBoleto(c, r, b, provider.name, { id }))), 201);
+    return c.json(ok(await view(await saveBoleto(c, r, b, provider, { id }))), 201);
   });
 
   // Boleto parcelado (carnê)
@@ -290,7 +386,7 @@ export function createApp(store: Store) {
     const r = await provider.createCarnet({ customId: carnetCustomId, totalCents: b.totalAmount, installments: b.installments, firstDueDate: b.firstDueDate, description: b.description, customer: b.customer as any, finePercent: b.finePercent, interestMonthly: b.interestMonthly });
     const parcels: Charge[] = [];
     for (const [i, p] of r.parcels.entries()) {
-      parcels.push(await saveBoleto(c, p, { ...b, description: `${b.description} (${i + 1}/${r.parcels.length})` }, provider.name, { installment: i + 1, installments: r.parcels.length, carnetId: r.carnetId }));
+      parcels.push(await saveBoleto(c, p, { ...b, description: `${b.description} (${i + 1}/${r.parcels.length})` }, provider, { installment: i + 1, installments: r.parcels.length, carnetId: r.carnetId }));
     }
     return c.json(ok({
       carnetId: r.carnetId,
@@ -328,15 +424,17 @@ export function createApp(store: Store) {
     };
     app.get(`${prefix}/:id`, async c => c.json(ok(await view(await refresh(await load(c))))));
     app.post(`${prefix}/:id/simulate-payment`, async c => {
-      if (c.get('mode') !== 'test') throw new HttpError(403, 'Disponível apenas com chave sp_test_');
+      if (c.get('mode') !== 'test' && !liveSimulation()) throw new HttpError(403, 'Disponível apenas com chave sp_test_');
       const ch = await load(c);
       if (ch.status !== 'PENDING') throw new HttpError(409, `Cobrança está ${ch.status}`);
+      if (ch.mode === 'live') return c.json(ok(await view(await simulateLive(ch)))); // stage da Cora
       return c.json(ok(await view(await markPaid(ch, kind === 'pix' ? `E${rand(31)}` : undefined))));
     });
     app.post(`${prefix}/:id/cancel`, async c => {
       const ch = await load(c);
       if (ch.status !== 'PENDING') throw new HttpError(409, `Cobrança está ${ch.status}`);
       if (ch.mode === 'live' && ch.kind === 'boleto' && ch.boleto) await boletoFor('live', ch.provider).cancel?.(ch.boleto.providerChargeId);
+      if (ch.mode === 'live' && ch.kind === 'pix') await pixFor('live', ch.provider).cancel?.(ch.txid);
       const u = await store.updateCharge(ch.id, { status: 'CANCELLED' });
       await notify(u, 'charge.cancelled');
       return c.json(ok(await view(u)));
@@ -348,18 +446,21 @@ export function createApp(store: Store) {
   // ---------- Lojista ----------
   app.put('/v1/merchant/webhook', async c => {
     const b = await body(c, z.object({ url: z.string().url().nullable() }));
+    const url = b.url ? await validateWebhookUrl(b.url, { allowInsecure: allowInsecureWebhooks }) : null;
     const m = await store.getMerchant(c.get('merchantId'));
     const secret = m?.webhookSecret ?? generateWebhookSecret();
-    await store.updateMerchantWebhook(c.get('merchantId'), b.url, secret);
-    return c.json(ok({ url: b.url, secret }));
+    await store.updateMerchantWebhook(c.get('merchantId'), url, secret);
+    return c.json(ok({ url, secret }));
   });
 
   app.get('/v1/merchant/balance', async c => {
     const s = await store.summary(c.get('merchantId'), c.get('mode'));
-    return c.json(ok({ ...s, grossFormatted: brl(s.gross), feesFormatted: brl(s.fees), netFormatted: brl(s.net) }));
+    return c.json(ok({ ...s, grossFormatted: brl(s.gross), feesFormatted: brl(s.fees), refundedFormatted: brl(s.refunded), netFormatted: brl(s.net) }));
   });
 
   // ---------- Webhooks de entrada dos PSPs ----------
+  /** processamentos de webhook de PSP em andamento (os testes esperam por eles) */
+  const pendingPsp = new Set<Promise<unknown>>();
   const checkToken = (c: Context) => {
     if (!config.pspWebhookToken || c.req.param('token') !== config.pspWebhookToken) throw new HttpError(403, 'forbidden');
   };
@@ -378,6 +479,96 @@ export function createApp(store: Store) {
   });
   app.post('/psp/efi/:token', c => { checkToken(c); return c.json({ ok: true }); });
 
+  // Cora: POST sem corpo; o que importa vem nos headers (webhook-event-type, webhook-resource-id).
+  // Responde 200 na hora (a Cora espera no máximo 2 s) e confirma a fatura pela API antes de marcar como paga.
+  const coraSeen = new Set<string>();
+  async function onCoraEvent(eventId: string, type: string, resourceId: string) {
+    if (!/^invoice\.paid$/i.test(type) || !resourceId) return;
+    const ch = (await store.getChargeByTxid(resourceId)) ?? (await store.getChargeByProviderId(resourceId));
+    if (!ch || ch.provider !== 'cora' || ch.mode !== 'live') return;
+    // EXPIRED também: o QR da Cora continua pagável depois do vencimento, e o dinheiro já entrou
+    if (ch.status !== 'PENDING' && ch.status !== 'EXPIRED') return;
+    const st = ch.kind === 'pix' ? await pixFor('live', ch.provider).getStatus(ch.txid) : await boletoFor('live', ch.provider).getStatus(ch.boleto!.providerChargeId);
+    if (st?.paid) await markPaid(ch);
+    if (eventId) { if (coraSeen.size > 10_000) coraSeen.clear(); coraSeen.add(eventId); }
+  }
+  app.post('/psp/cora/:token', async c => {
+    checkToken(c);
+    const eventId = c.req.header('webhook-event-id') ?? '';
+    if (eventId && coraSeen.has(eventId)) return c.json({ ok: true });
+    const job = onCoraEvent(eventId, c.req.header('webhook-event-type') ?? '', c.req.header('webhook-resource-id') ?? '')
+      .catch(e => console.error('[cora webhook]', (e as Error).message));
+    pendingPsp.add(job); job.finally(() => pendingPsp.delete(job));
+    return c.json({ ok: true });
+  });
+
+  // Inter: Pix chega como { pix: [{ txid, endToEndId, ... }] } e Cobrança como [{ codigoSolicitacao, situacao, ... }].
+  // Sem assinatura: token na URL e consulta da cobrança no Inter antes da baixa. Responde 200 na hora e processa em seguida.
+  async function onInterPix(item: { txid?: string; endToEndId?: string }) {
+    if (!item.txid) return;
+    const ch = await store.getChargeByTxid(item.txid);
+    if (!ch || ch.provider !== 'inter' || ch.mode !== 'live' || ch.kind !== 'pix') return;
+    if (ch.status !== 'PENDING' && ch.status !== 'EXPIRED') return; // pago depois de expirar: o dinheiro entrou
+    const st = await pixFor('live', 'inter').getStatus(ch.txid);
+    if (st?.paid) await markPaid(ch, st.endToEndId ?? item.endToEndId);
+  }
+  async function onInterCobranca(item: { codigoSolicitacao?: string; situacao?: string }) {
+    if (!item.codigoSolicitacao || !['RECEBIDO', 'MARCADO_RECEBIDO'].includes(String(item.situacao))) return;
+    const ch = await store.getChargeByProviderId(item.codigoSolicitacao);
+    if (!ch || ch.provider !== 'inter' || ch.mode !== 'live' || !ch.boleto) return;
+    if (ch.status !== 'PENDING' && ch.status !== 'EXPIRED') return;
+    const st = await boletoFor('live', 'inter').getStatus(ch.boleto.providerChargeId);
+    if (st?.paid) await markPaid(ch);
+  }
+  const interHook = async (c: Context) => {
+    checkToken(c);
+    const b: any = await c.req.json().catch(() => null);
+    const jobs: Promise<unknown>[] = [];
+    if (Array.isArray(b)) for (const it of b) jobs.push(onInterCobranca(it ?? {}));
+    else if (Array.isArray(b?.pix)) for (const it of b.pix) jobs.push(onInterPix(it ?? {}));
+    const job = Promise.all(jobs.map(j => j.catch(e => console.error('[inter webhook]', (e as Error).message))));
+    pendingPsp.add(job); job.finally(() => pendingPsp.delete(job));
+    return c.json({ ok: true });
+  };
+  app.post('/psp/inter/:token', interHook);
+  app.post('/psp/inter/:token/:kind', interHook); // /pix e /cobranca
+
+  // Woovi: { event: 'OPENPIX:CHARGE_COMPLETED', charge: { correlationID, status, ... }, pix?: { endToEndId }, boleto? }.
+  // Assinado em x-webhook-signature (RSA-SHA256 do corpo cru, chave pública da Woovi): sem assinatura válida, 401 e nada muda.
+  // Mesmo assinado, a cobrança é consultada na Woovi antes da baixa. Responde 200 na hora e processa em seguida.
+  const wooviSeen = new Set<string>();
+  async function onWooviPaid(b: any) {
+    const corr = String(b?.charge?.correlationID ?? '');
+    if (!corr) return;
+    const ch = (await store.getChargeByTxid(corr)) ?? (await store.getChargeByProviderId(corr));
+    if (!ch || ch.provider !== 'woovi' || ch.mode !== 'live') return;
+    if (ch.status !== 'PENDING' && ch.status !== 'EXPIRED') return; // pago depois de expirar: o dinheiro entrou
+    if (ch.kind === 'pix') {
+      const st = await pixFor('live', 'woovi').getStatus(ch.txid);
+      if (st?.paid) await markPaid(ch, st.endToEndId ?? b?.pix?.endToEndId ?? undefined);
+    } else if (ch.boleto) {
+      const st = await boletoFor('live', 'woovi').getStatus(ch.boleto.providerChargeId);
+      if (st?.paid) await markPaid(ch);
+    }
+  }
+  app.post('/psp/woovi/:token', async c => {
+    checkToken(c);
+    const raw = await c.req.text();
+    let b: any = null;
+    try { b = JSON.parse(raw); } catch { /* corpo inválido */ }
+    if (b?.evento === 'teste_webhook') return c.json({ ok: true }); // chamada de teste da Woovi ao cadastrar
+    if (!(await verifyWooviWebhook(raw, c.req.header('x-webhook-signature') ?? '', getWoovi()))) return c.json({ ok: false, error: 'assinatura inválida' }, 401);
+    const event = String(b?.event ?? '');
+    const key = `${event}:${b?.charge?.correlationID ?? ''}:${b?.charge?.status ?? ''}`;
+    if (/CHARGE_COMPLETED/.test(event) && !wooviSeen.has(key)) {
+      const job = onWooviPaid(b)
+        .then(() => { if (wooviSeen.size > 10_000) wooviSeen.clear(); wooviSeen.add(key); })
+        .catch(e => console.error('[woovi webhook]', (e as Error).message));
+      pendingPsp.add(job); job.finally(() => pendingPsp.delete(job));
+    }
+    return c.json({ ok: true });
+  });
+
   app.post('/psp/efi-boleto/:token', async c => {
     checkToken(c);
     const form = await c.req.parseBody().catch(() => ({} as Record<string, unknown>));
@@ -391,5 +582,5 @@ export function createApp(store: Store) {
     return c.json({ ok: true });
   });
 
-  return app;
+  return Object.assign(app, { settlePsp: () => Promise.all([...pendingPsp]) });
 }

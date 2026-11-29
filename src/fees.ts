@@ -2,8 +2,8 @@
 const envInt = (k: string) => (process.env[k] ? Number(process.env[k]) : undefined);
 
 export const FEES = {
-  pix: envInt('FEE_PIX_CENTS') ?? 81,       // R$ 0,81
-  boleto: envInt('FEE_BOLETO_CENTS') ?? 255, // R$ 2,55
+  pix: envInt('FEE_PIX_CENTS') ?? 99,       // R$ 0,99
+  boleto: envInt('FEE_BOLETO_CENTS') ?? 349, // R$ 3,49
 };
 
 export type ChargeKind = keyof typeof FEES;

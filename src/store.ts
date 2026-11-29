@@ -2,7 +2,9 @@ import postgres from 'postgres';
 import type { ChargeKind } from './fees.js';
 import type { Mode } from './ids.js';
 
-export type ChargeStatus = 'PENDING' | 'PAID' | 'EXPIRED' | 'CANCELLED';
+export type ChargeStatus = 'PENDING' | 'PAID' | 'EXPIRED' | 'CANCELLED' | 'REFUNDED';
+/** De onde veio a cobrança: API v1, checkout hospedado (v2), link de pagamento (v2) ou checkout transparente (v2) */
+export type ChargeOrigin = 'v1' | 'checkout' | 'link' | 'transparent';
 
 export interface Customer { name?: string; email?: string; taxId?: string; cellphone?: string }
 
@@ -36,12 +38,192 @@ export interface Charge {
   expiresAt: Date;
   paidAt: Date | null;
   createdAt: Date;
+  // ---- v2 (opcionais; cobranças v1 ficam com os padrões) ----
+  origin?: ChargeOrigin;
+  checkoutId?: string | null;
+  externalId?: string | null;
+  customerId?: string | null;
+  coupon?: string | null;
+  discount?: number;
+  utm?: Utm | null;
+  extra?: Record<string, unknown> | null;
+  refund?: RefundInfo | null;
+  updatedAt?: Date;
+}
+
+export interface Utm { source?: string | null; medium?: string | null; campaign?: string | null; term?: string | null; content?: string | null; src?: string | null; sck?: string | null }
+/** feeReturned: se a taxa da venda voltou ao lojista neste reembolso (REFUND_RETURNS_FEE na hora do reembolso) */
+export interface RefundInfo { id: string; status: string; amount: number; reason: string | null; providerId?: string | null; feeReturned?: boolean; createdAt: string }
+
+/** Webhook cadastrado pela v2 (POST /v2/webhooks/create). id: webh_dev_... (teste) ou webh_prod_... (produção) */
+export interface WebhookRecord {
+  id: string; merchantId: string; mode: Mode; name: string; endpoint: string; secret: string; events: string[];
+  disabledAt: Date | null; deletedAt: Date | null; createdAt: Date; updatedAt: Date;
+}
+
+export type ProductCycle = 'WEEKLY' | 'MONTHLY' | 'QUARTERLY' | 'SEMIANNUALLY' | 'ANNUALLY';
+export interface Product {
+  id: string; merchantId: string; mode: Mode; externalId: string; name: string; description: string | null;
+  price: number; currency: string; imageUrl: string | null; fileUrl: string | null; cycle: ProductCycle | null;
+  trialDays: number | null; status: 'ACTIVE' | 'ARCHIVED'; createdAt: Date; updatedAt: Date;
+}
+
+export interface Address { zipCode: string; street: string; number: string; neighborhood: string; city: string; state: string; complement?: string }
+export interface CustomerRecord {
+  id: string; merchantId: string; mode: Mode; name: string | null; email: string | null; taxId: string | null;
+  cellphone: string | null; zipCode: string | null; address: Address | null; metadata: Record<string, string> | null;
+  deletedAt: Date | null; createdAt: Date; updatedAt: Date;
+}
+
+export interface Coupon {
+  id: string; merchantId: string; mode: Mode; code: string; notes: string | null; maxRedeems: number; redeemsCount: number;
+  discountKind: 'PERCENTAGE' | 'FIXED'; discount: number; startsAt: Date | null; expiresAt: Date | null;
+  status: 'ACTIVE' | 'DISABLED'; createdAt: Date; updatedAt: Date;
+}
+
+export interface CheckoutItem { id: string; quantity: number; name: string; price: number }
+export interface Checkout {
+  id: string; merchantId: string; mode: Mode; frequency: 'ONE_TIME' | 'MULTIPLE_PAYMENTS'; externalId: string | null;
+  items: CheckoutItem[]; amount: number; paidAmount: number | null; methods: string[]; coupons: string[];
+  status: string; customerId: string | null; returnUrl: string | null; completionUrl: string | null; dueDate: string | null;
+  interest: { value: number } | null; fine: { value: number; type: 'PERCENTAGE' | 'FIXED' } | null;
+  metadata: Record<string, unknown> | null; createdAt: Date; updatedAt: Date;
+}
+
+// ---------- Repositório genérico (listas com cursor e filtro de data) ----------
+export interface Page { limit: number; after?: string; before?: string; startDate?: string; endDate?: string }
+export interface Paged<T> { items: T[]; hasMore: boolean; next: string | null; before: string | null }
+/** Filtro por igualdade. undefined = ignora; null = "é nulo". */
+export type Where<T> = { [K in keyof T]?: T[K] | null };
+
+export interface Repo<T extends { id: string }> {
+  insert(row: T): Promise<void>;
+  get(id: string): Promise<T | null>;
+  findOne(where: Where<T>): Promise<T | null>;
+  list(where: Where<T>, page: Page): Promise<Paged<T>>;
+  update(id: string, patch: Partial<T>): Promise<T>;
+  remove(id: string): Promise<void>;
+}
+
+const dayStart = (d: string) => new Date(`${d}T00:00:00-03:00`);
+const dayEnd = (d: string) => new Date(dayStart(d).getTime() + 86_400_000);
+
+function paginate<T extends { id: string }>(rows: T[], page: Page): Paged<T> {
+  const more = rows.length > page.limit;
+  const items = rows.slice(0, page.limit);
+  if (page.before) items.reverse();
+  return {
+    items,
+    hasMore: page.before ? true : more,
+    next: (page.before || more) && items.length ? items[items.length - 1].id : null,
+    before: (page.after || (page.before && more)) && items.length ? items[0].id : null,
+  };
+}
+
+export class MemoryRepo<T extends { id: string; createdAt: Date }> implements Repo<T> {
+  constructor(public rows = new Map<string, T>()) {}
+  private match(r: T, w: Where<T>) {
+    return Object.entries(w).every(([k, v]) => v === undefined || (v === null ? (r as any)[k] == null : (r as any)[k] === v));
+  }
+  async insert(row: T) { this.rows.set(row.id, structuredClone(row)); }
+  async get(id: string) { const r = this.rows.get(id); return r ? structuredClone(r) : null; }
+  async findOne(w: Where<T>) {
+    const all = [...this.rows.values()].filter(r => this.match(r, w)).sort((a, b) => +b.createdAt - +a.createdAt || (a.id < b.id ? 1 : -1));
+    return all[0] ? structuredClone(all[0]) : null;
+  }
+  async list(w: Where<T>, page: Page) {
+    const cmp = (a: T, b: T) => +a.createdAt - +b.createdAt || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
+    let all = [...this.rows.values()].filter(r => this.match(r, w));
+    if (page.startDate) all = all.filter(r => r.createdAt >= dayStart(page.startDate!));
+    if (page.endDate) all = all.filter(r => r.createdAt < dayEnd(page.endDate!));
+    const cur = this.rows.get(page.after ?? page.before ?? '');
+    if (page.after) all = cur ? all.filter(r => cmp(r, cur) < 0) : [];
+    if (page.before) all = cur ? all.filter(r => cmp(r, cur) > 0) : [];
+    all.sort((a, b) => (page.before ? cmp(a, b) : cmp(b, a)));
+    return paginate(all.slice(0, page.limit + 1).map(r => structuredClone(r)), page);
+  }
+  async update(id: string, patch: Partial<T>) {
+    const r = this.rows.get(id);
+    if (!r) throw new Error(`registro ${id} não encontrado`);
+    Object.assign(r, patch, 'updatedAt' in r ? { updatedAt: new Date() } : {});
+    return structuredClone(r);
+  }
+  async remove(id: string) { this.rows.delete(id); }
+}
+
+interface PgSpec<T> { table: string; cols: Record<string, string>; json?: string[]; nums?: string[]; fromRow?: (r: any) => T }
+
+export class PgRepo<T extends { id: string }> implements Repo<T> {
+  constructor(private sql: postgres.Sql, private s: PgSpec<T>) {}
+  private toRow(o: Record<string, unknown>) {
+    const row: Record<string, any> = {};
+    for (const [k, v] of Object.entries(o)) {
+      const col = this.s.cols[k];
+      if (!col || v === undefined) continue;
+      row[col] = this.s.json?.includes(k) ? (v == null ? null : this.sql.json(v as any)) : v;
+    }
+    return row;
+  }
+  private fromRow(r: any): T {
+    if (this.s.fromRow) return this.s.fromRow(r);
+    const o: any = {};
+    for (const [k, col] of Object.entries(this.s.cols)) {
+      let v = r[col];
+      if (v != null && this.s.nums?.includes(k)) v = Number(v);
+      o[k] = v ?? null;
+    }
+    return o;
+  }
+  private conds(w: Record<string, unknown>) {
+    const sql = this.sql;
+    return Object.entries(w).filter(([, v]) => v !== undefined).map(([k, v]) => {
+      const col = this.s.cols[k];
+      if (!col) throw new Error(`filtro desconhecido: ${k}`);
+      return v === null ? sql`${sql(col)} is null` : sql`${sql(col)} = ${v as any}`;
+    });
+  }
+  private and(cs: any[]) { return cs.reduce((a, c) => this.sql`${a} and ${c}`, this.sql`true`); }
+  async insert(o: T) { await this.sql`insert into ${this.sql(this.s.table)} ${this.sql(this.toRow(o as any))}`; }
+  async get(id: string) {
+    const [r] = await this.sql`select * from ${this.sql(this.s.table)} where id = ${id}`;
+    return r ? this.fromRow(r) : null;
+  }
+  async findOne(w: Where<T>) {
+    const [r] = await this.sql`select * from ${this.sql(this.s.table)} where ${this.and(this.conds(w))} order by created_at desc, id desc limit 1`;
+    return r ? this.fromRow(r) : null;
+  }
+  async list(w: Where<T>, page: Page) {
+    const sql = this.sql, t = sql(this.s.table);
+    const cs = this.conds(w);
+    if (page.startDate) cs.push(sql`created_at >= ${dayStart(page.startDate)}`);
+    if (page.endDate) cs.push(sql`created_at < ${dayEnd(page.endDate)}`);
+    if (page.after) cs.push(sql`(created_at, id) < (select created_at, id from ${t} where id = ${page.after})`);
+    if (page.before) cs.push(sql`(created_at, id) > (select created_at, id from ${t} where id = ${page.before})`);
+    const rows = page.before
+      ? await sql`select * from ${t} where ${this.and(cs)} order by created_at asc, id asc limit ${page.limit + 1}`
+      : await sql`select * from ${t} where ${this.and(cs)} order by created_at desc, id desc limit ${page.limit + 1}`;
+    return paginate(rows.map(r => this.fromRow(r)), page);
+  }
+  async update(id: string, patch: Partial<T>) {
+    const row = this.toRow({ ...patch, id: undefined, updatedAt: undefined, createdAt: undefined } as any);
+    if (!Object.keys(row).length) return (await this.get(id))!;
+    const [r] = await this.sql`update ${this.sql(this.s.table)} set ${this.sql(row)}, updated_at = now() where id = ${id} returning *`;
+    if (!r) throw new Error(`registro ${id} não encontrado`);
+    return this.fromRow(r);
+  }
+  async remove(id: string) { await this.sql`delete from ${this.sql(this.s.table)} where id = ${id}`; }
 }
 
 export interface Merchant { id: string; name: string; webhookUrl: string | null; webhookSecret: string | null }
-export interface ApiKeyRecord { id: string; merchantId: string; mode: Mode }
+/** permissions: null = todas (chaves antigas) */
+export interface ApiKeyRecord { id: string; merchantId: string; mode: Mode; permissions?: string[] | null }
 export interface PixKey { id: string; merchantId: string; mode: Mode; key: string; type: string; createdAt: Date }
-export interface Summary { paidCount: number; gross: number; fees: number; net: number; pendingCount: number; pendingAmount: number }
+/**
+ * Saldo do lojista: gross = tudo que foi pago (inclui o que depois foi reembolsado), fees = taxas cobradas
+ * (a taxa da venda reembolsada continua cobrada, salvo refund.feeReturned), refunded = valor devolvido aos clientes.
+ * net = gross - fees - refunded é o saldo disponível, de onde sai cada reembolso.
+ */
+export interface Summary { paidCount: number; gross: number; fees: number; refundedCount: number; refunded: number; net: number; pendingCount: number; pendingAmount: number }
 
 export interface ListFilter { kind?: ChargeKind; carnetId?: string; limit: number }
 
@@ -58,18 +240,33 @@ export interface Store {
   getChargeByTxid(txid: string): Promise<Charge | null>;
   getChargeByProviderId(providerChargeId: string): Promise<Charge | null>;
   listCharges(merchantId: string, mode: Mode, f: ListFilter): Promise<Charge[]>;
-  updateCharge(id: string, patch: Partial<Pick<Charge, 'status' | 'paidAt' | 'endToEndId'>>): Promise<Charge>;
+  updateCharge(id: string, patch: Partial<Pick<Charge, 'status' | 'paidAt' | 'endToEndId' | 'refund' | 'customerId' | 'boleto' | 'brCode'>>): Promise<Charge>;
   createPixKey(k: PixKey): Promise<void>;
   listPixKeys(merchantId: string, mode: Mode): Promise<PixKey[]>;
   summary(merchantId: string, mode: Mode): Promise<Summary>;
+  // ---- v2 ----
+  products: Repo<Product>;
+  customers: Repo<CustomerRecord>;
+  coupons: Repo<Coupon>;
+  checkouts: Repo<Checkout>;
+  /** consultas da v2 sobre sp_charges (filtros por origem, checkout, externalId, status) */
+  chargeRepo: Repo<Charge>;
+  webhooks: Repo<WebhookRecord>;
+  /** soma 1 uso ao cupom (respeitando maxRedeems). false se o limite já foi atingido. */
+  redeemCoupon(id: string): Promise<boolean>;
 }
 
 const summarize = (cs: Charge[]): Summary => {
   const paid = cs.filter(c => c.status === 'PAID');
+  const refundedCs = cs.filter(c => c.status === 'REFUNDED');
   const pend = cs.filter(c => c.status === 'PENDING');
-  const gross = paid.reduce((s, c) => s + c.amount, 0);
-  const fees = paid.reduce((s, c) => s + c.fee, 0);
-  return { paidCount: paid.length, gross, fees, net: gross - fees, pendingCount: pend.length, pendingAmount: pend.reduce((s, c) => s + c.amount, 0) };
+  const gross = [...paid, ...refundedCs].reduce((s, c) => s + c.amount, 0);
+  const fees = paid.reduce((s, c) => s + c.fee, 0) + refundedCs.reduce((s, c) => s + (c.refund?.feeReturned ? 0 : c.fee), 0);
+  const refunded = refundedCs.reduce((s, c) => s + (c.refund?.amount ?? c.amount), 0);
+  return {
+    paidCount: paid.length, gross, fees, refundedCount: refundedCs.length, refunded, net: gross - fees - refunded,
+    pendingCount: pend.length, pendingAmount: pend.reduce((s, c) => s + c.amount, 0),
+  };
 };
 
 // ---------- Memória (dev / testes) ----------
@@ -79,15 +276,28 @@ export class MemoryStore implements Store {
   charges = new Map<string, Charge>();
   pixKeys: PixKey[] = [];
 
+  products = new MemoryRepo<Product>();
+  customers = new MemoryRepo<CustomerRecord>();
+  coupons = new MemoryRepo<Coupon>();
+  checkouts = new MemoryRepo<Checkout>();
+  chargeRepo = new MemoryRepo<Charge>(this.charges);
+  webhooks = new MemoryRepo<WebhookRecord>();
+
   async findApiKey(h: string) { return this.keys.get(h) ?? null; }
   async createMerchant(m: Merchant) { this.merchants.set(m.id, { ...m }); }
-  async createApiKey(k: ApiKeyRecord & { hash: string; prefix: string }) { this.keys.set(k.hash, { id: k.id, merchantId: k.merchantId, mode: k.mode }); }
+  async createApiKey(k: ApiKeyRecord & { hash: string; prefix: string }) { this.keys.set(k.hash, { id: k.id, merchantId: k.merchantId, mode: k.mode, permissions: k.permissions ?? null }); }
+  async redeemCoupon(id: string) {
+    const c = this.coupons.rows.get(id);
+    if (!c || (c.maxRedeems !== -1 && c.redeemsCount >= c.maxRedeems)) return false;
+    c.redeemsCount++; c.updatedAt = new Date();
+    return true;
+  }
   async getMerchant(id: string) { return this.merchants.get(id) ?? null; }
   async updateMerchantWebhook(id: string, url: string | null, secret: string) {
     const m = this.merchants.get(id); if (m) { m.webhookUrl = url; m.webhookSecret = secret; }
   }
   async updateMerchantName(id: string, name: string) { const m = this.merchants.get(id); if (m) m.name = name; }
-  async createCharge(c: Charge) { this.charges.set(c.id, structuredClone(c)); }
+  async createCharge(c: Charge) { this.charges.set(c.id, structuredClone({ origin: 'v1' as const, discount: 0, updatedAt: c.createdAt, ...c })); }
   async getCharge(id: string, merchantId: string) {
     const c = this.charges.get(id); return c && c.merchantId === merchantId ? structuredClone(c) : null;
   }
@@ -107,7 +317,7 @@ export class MemoryStore implements Store {
       .slice(0, f.limit).map(c => structuredClone(c));
   }
   async updateCharge(id: string, patch: Partial<Charge>) {
-    const c = this.charges.get(id)!; Object.assign(c, patch); return structuredClone(c);
+    const c = this.charges.get(id)!; Object.assign(c, patch, { updatedAt: new Date() }); return structuredClone(c);
   }
   async createPixKey(k: PixKey) { this.pixKeys.push({ ...k }); }
   async listPixKeys(merchantId: string, mode: Mode) {
@@ -124,24 +334,80 @@ const toCharge = (r: any): Charge => ({
   amount: Number(r.amount), fee: Number(r.fee), description: r.description, status: r.status, brCode: r.br_code,
   boleto: r.boleto, customer: r.customer, metadata: r.metadata, endToEndId: r.end_to_end_id,
   expiresAt: new Date(r.expires_at), paidAt: r.paid_at ? new Date(r.paid_at) : null, createdAt: new Date(r.created_at),
+  origin: r.origin ?? 'v1', checkoutId: r.checkout_id ?? null, externalId: r.external_id ?? null, customerId: r.customer_id ?? null,
+  coupon: r.coupon ?? null, discount: Number(r.discount ?? 0), utm: r.utm ?? null, extra: r.extra ?? null, refund: r.refund ?? null,
+  updatedAt: r.updated_at ? new Date(r.updated_at) : new Date(r.created_at),
 });
+
+const camelToSnake = (k: string) => k.replace(/[A-Z]/g, m => '_' + m.toLowerCase());
+const colsOf = (keys: string[]) => Object.fromEntries(keys.map(k => [k, camelToSnake(k)]));
+const toDates = <T>(o: any, keys: string[]): T => { for (const k of keys) if (o[k] != null) o[k] = new Date(o[k]); return o; };
+
+const CHARGE_COLS = colsOf(['id', 'merchantId', 'mode', 'kind', 'provider', 'txid', 'amount', 'fee', 'description', 'status', 'brCode', 'boleto',
+  'customer', 'metadata', 'endToEndId', 'expiresAt', 'paidAt', 'createdAt', 'origin', 'checkoutId', 'externalId', 'customerId', 'coupon',
+  'discount', 'utm', 'extra', 'refund', 'updatedAt']);
 
 export class PgStore implements Store {
   sql: postgres.Sql;
-  constructor(url: string) { this.sql = postgres(url, { max: 10, onnotice: () => {} }); }
+  products: Repo<Product>;
+  customers: Repo<CustomerRecord>;
+  coupons: Repo<Coupon>;
+  checkouts: Repo<Checkout>;
+  chargeRepo: Repo<Charge>;
+  webhooks: Repo<WebhookRecord>;
+  constructor(url: string, opts: { max?: number } = {}) {
+    this.sql = postgres(url, { max: opts.max ?? 10, onnotice: () => {} });
+    const dated = (keys: string[]) => (r: any): any => toDates(Object.fromEntries(Object.entries(r).map(([k, v]) => [k.replace(/_([a-z])/g, (_, c) => c.toUpperCase()), v])), keys);
+    const num = (keys: string[]) => (o: any) => { for (const k of keys) if (o[k] != null) o[k] = Number(o[k]); return o; };
+    this.products = new PgRepo<Product>(this.sql, {
+      table: 'sp_products',
+      cols: colsOf(['id', 'merchantId', 'mode', 'externalId', 'name', 'description', 'price', 'currency', 'imageUrl', 'fileUrl', 'cycle', 'trialDays', 'status', 'createdAt', 'updatedAt']),
+      fromRow: r => num(['price'])(dated(['createdAt', 'updatedAt'])(r)),
+    });
+    this.customers = new PgRepo<CustomerRecord>(this.sql, {
+      table: 'sp_customers', json: ['address', 'metadata'],
+      cols: colsOf(['id', 'merchantId', 'mode', 'name', 'email', 'taxId', 'cellphone', 'zipCode', 'address', 'metadata', 'deletedAt', 'createdAt', 'updatedAt']),
+      fromRow: dated(['createdAt', 'updatedAt', 'deletedAt']),
+    });
+    this.coupons = new PgRepo<Coupon>(this.sql, {
+      table: 'sp_coupons',
+      cols: colsOf(['id', 'merchantId', 'mode', 'code', 'notes', 'maxRedeems', 'redeemsCount', 'discountKind', 'discount', 'startsAt', 'expiresAt', 'status', 'createdAt', 'updatedAt']),
+      fromRow: r => num(['discount', 'maxRedeems', 'redeemsCount'])(dated(['startsAt', 'expiresAt', 'createdAt', 'updatedAt'])(r)),
+    });
+    this.checkouts = new PgRepo<Checkout>(this.sql, {
+      table: 'sp_checkouts', json: ['items', 'methods', 'coupons', 'interest', 'fine', 'metadata'],
+      cols: colsOf(['id', 'merchantId', 'mode', 'frequency', 'externalId', 'items', 'amount', 'paidAmount', 'methods', 'coupons', 'status', 'customerId',
+        'returnUrl', 'completionUrl', 'dueDate', 'interest', 'fine', 'metadata', 'createdAt', 'updatedAt']),
+      fromRow: r => num(['amount', 'paidAmount'])(dated(['createdAt', 'updatedAt'])(r)),
+    });
+    this.chargeRepo = new PgRepo<Charge>(this.sql, {
+      table: 'sp_charges', cols: CHARGE_COLS, json: ['boleto', 'customer', 'metadata', 'utm', 'extra', 'refund'], fromRow: toCharge,
+    });
+    this.webhooks = new PgRepo<WebhookRecord>(this.sql, {
+      table: 'sp_webhooks', json: ['events'],
+      cols: colsOf(['id', 'merchantId', 'mode', 'name', 'endpoint', 'secret', 'events', 'disabledAt', 'deletedAt', 'createdAt', 'updatedAt']),
+      fromRow: dated(['disabledAt', 'deletedAt', 'createdAt', 'updatedAt']),
+    });
+  }
+  async redeemCoupon(id: string) {
+    const r = await this.sql`update sp_coupons set redeems_count = redeems_count + 1, updated_at = now()
+      where id = ${id} and (max_redeems = -1 or redeems_count < max_redeems) returning id`;
+    return r.length > 0;
+  }
   private j = (v: unknown) => (v == null ? null : this.sql.json(v as any));
 
   async findApiKey(hash: string) {
-    const [r] = await this.sql`select id, merchant_id, mode from sp_api_keys where key_hash = ${hash} and revoked_at is null`;
+    const [r] = await this.sql`select id, merchant_id, mode, permissions from sp_api_keys where key_hash = ${hash} and revoked_at is null`;
     if (!r) return null;
     this.sql`update sp_api_keys set last_used_at = now() where id = ${r.id}`.catch(() => {});
-    return { id: r.id, merchantId: r.merchant_id, mode: r.mode };
+    return { id: r.id, merchantId: r.merchant_id, mode: r.mode, permissions: r.permissions ?? null };
   }
   async createMerchant(m: Merchant) {
     await this.sql`insert into sp_merchants (id, name, webhook_url, webhook_secret) values (${m.id}, ${m.name}, ${m.webhookUrl}, ${m.webhookSecret})`;
   }
   async createApiKey(k: ApiKeyRecord & { hash: string; prefix: string }) {
-    await this.sql`insert into sp_api_keys (id, merchant_id, mode, key_hash, key_prefix) values (${k.id}, ${k.merchantId}, ${k.mode}, ${k.hash}, ${k.prefix})`;
+    await this.sql`insert into sp_api_keys (id, merchant_id, mode, key_hash, key_prefix, permissions)
+      values (${k.id}, ${k.merchantId}, ${k.mode}, ${k.hash}, ${k.prefix}, ${k.permissions ?? null})`;
   }
   async getMerchant(id: string) {
     const [r] = await this.sql`select * from sp_merchants where id = ${id}`;
@@ -154,9 +420,12 @@ export class PgStore implements Store {
     await this.sql`update sp_merchants set name = ${name} where id = ${id}`;
   }
   async createCharge(c: Charge) {
-    await this.sql`insert into sp_charges (id, merchant_id, mode, kind, provider, txid, amount, fee, description, status, br_code, boleto, customer, metadata, expires_at)
+    await this.sql`insert into sp_charges (id, merchant_id, mode, kind, provider, txid, amount, fee, description, status, br_code, boleto, customer, metadata, expires_at,
+        origin, checkout_id, external_id, customer_id, coupon, discount, utm, extra)
       values (${c.id}, ${c.merchantId}, ${c.mode}, ${c.kind}, ${c.provider}, ${c.txid}, ${c.amount}, ${c.fee}, ${c.description}, ${c.status}, ${c.brCode},
-              ${this.j(c.boleto)}, ${this.j(c.customer)}, ${this.j(c.metadata)}, ${c.expiresAt})`;
+              ${this.j(c.boleto)}, ${this.j(c.customer)}, ${this.j(c.metadata)}, ${c.expiresAt},
+              ${c.origin ?? 'v1'}, ${c.checkoutId ?? null}, ${c.externalId ?? null}, ${c.customerId ?? null}, ${c.coupon ?? null}, ${c.discount ?? 0},
+              ${this.j(c.utm ?? null)}, ${this.j(c.extra ?? null)})`;
   }
   async getCharge(id: string, merchantId: string) {
     const [r] = await this.sql`select * from sp_charges where id = ${id} and merchant_id = ${merchantId}`;
@@ -186,6 +455,10 @@ export class PgStore implements Store {
         status = coalesce(${p.status ?? null}, status),
         paid_at = coalesce(${p.paidAt ?? null}, paid_at),
         end_to_end_id = coalesce(${p.endToEndId ?? null}, end_to_end_id),
+        refund = coalesce(${this.j(p.refund ?? null)}, refund),
+        customer_id = coalesce(${p.customerId ?? null}, customer_id),
+        boleto = coalesce(${this.j(p.boleto ?? null)}, boleto),
+        br_code = coalesce(${p.brCode ?? null}, br_code),
         updated_at = now()
       where id = ${id} returning *`;
     return toCharge(r);
@@ -200,12 +473,17 @@ export class PgStore implements Store {
   async summary(merchantId: string, mode: Mode) {
     const [r] = await this.sql`select
         count(*) filter (where status = 'PAID') as paid_count,
-        coalesce(sum(amount) filter (where status = 'PAID'), 0) as gross,
-        coalesce(sum(fee) filter (where status = 'PAID'), 0) as fees,
+        coalesce(sum(amount) filter (where status in ('PAID','REFUNDED')), 0) as gross,
+        coalesce(sum(fee) filter (where status = 'PAID' or (status = 'REFUNDED' and coalesce((refund->>'feeReturned')::boolean, false) = false)), 0) as fees,
+        count(*) filter (where status = 'REFUNDED') as refunded_count,
+        coalesce(sum(coalesce((refund->>'amount')::bigint, amount)) filter (where status = 'REFUNDED'), 0) as refunded,
         count(*) filter (where status = 'PENDING') as pending_count,
         coalesce(sum(amount) filter (where status = 'PENDING'), 0) as pending_amount
       from sp_charges where merchant_id = ${merchantId} and mode = ${mode}`;
-    const gross = Number(r.gross), fees = Number(r.fees);
-    return { paidCount: Number(r.paid_count), gross, fees, net: gross - fees, pendingCount: Number(r.pending_count), pendingAmount: Number(r.pending_amount) };
+    const gross = Number(r.gross), fees = Number(r.fees), refunded = Number(r.refunded);
+    return {
+      paidCount: Number(r.paid_count), gross, fees, refundedCount: Number(r.refunded_count), refunded, net: gross - fees - refunded,
+      pendingCount: Number(r.pending_count), pendingAmount: Number(r.pending_amount),
+    };
   }
 }

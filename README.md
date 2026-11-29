@@ -17,8 +17,8 @@ const pix = await sp.pix.create({ amount: 1990, description: 'Plano Pro' }); // 
 
 | Método | Taxa | Quando cobra |
 |---|---|---|
-| Pix | **R$ 0,81** | só se pago |
-| Boleto (e cada parcela do carnê) | **R$ 2,55** | só se pago |
+| Pix | **R$ 0,99** | só se pago |
+| Boleto (e cada parcela do carnê) | **R$ 3,49** | só se pago |
 
 Taxa fixa por transação paga, sem mensalidade. A taxa já vem em cada cobrança (`fee` e `netAmount`) e no saldo (`GET /v1/merchant/balance`). Dá para ajustar com `FEE_PIX_CENTS` e `FEE_BOLETO_CENTS`.
 
@@ -29,15 +29,20 @@ Taxa fixa por transação paga, sem mensalidade. A taxa já vem em cada cobranç
 | Chave | Para que serve |
 |---|---|
 | `sp_test_...` | Ambiente de testes. Gera QR válido, nenhum dinheiro real entra. Permite `simulate-payment`. |
-| `sp_live_...` | Produção. Cobrança real pelo provedor configurado (`PIX_PROVIDER`). |
+| `sp_live_...` | Produção. Cobrança real pelo provedor configurado (`PIX_PROVIDER` / `BOLETO_PROVIDER`, ou `PSP_PROVIDER`). |
 
 As chaves são salvas **só como hash SHA-256**. A chave em texto aparece uma única vez, quando é criada.
 
 ### Provedores Pix (modo live)
 - **`static`**: gera o BR Code oficial do Banco Central (EMV + CRC16) com a **sua chave Pix**. O dinheiro cai direto na sua conta, mas o pagamento **não é confirmado automaticamente**, porque não há PSP avisando. Serve para começar hoje.
 - **`efi`**: Efí Bank (API Pix oficial, mTLS). O webhook confirma o pagamento sozinho, e a SniperPay sempre consulta o PSP de novo antes de marcar como pago (não confia só no payload).
+- **`cora`**: Cora, modalidade Integração Direta (mTLS com `client_id`, certificado e chave privada). Pix por QR Code de cobrança e boleto registrado que já sai com QR Code Pix. A Cora avisa por webhook e a SniperPay consulta a fatura antes de marcar como paga. Detalhes em [Cora](#cora).
+- **`inter`**: Banco Inter (Inter Empresas), OAuth com `client_id` + `client_secret` e certificado mTLS. Pix por cobrança imediata da API Pix (com devolução para reembolso) e boleto com Pix pela API Cobrança v3. O Inter avisa por webhook e a SniperPay consulta a cobrança antes de marcar como paga. Detalhes em [Inter](#inter).
+- **`woovi`**: Woovi (antiga OpenPix), autenticação só com o AppID. Pix por cobrança dinâmica (com reembolso), boleto com Pix quando a Woovi libera o boleto na conta, webhook assinado (RSA) e consulta da cobrança antes de marcar como paga. Provedor **temporário** enquanto o Inter não aprova a integração. Detalhes em [Woovi](#woovi).
 
-A arquitetura de provedores (`src/providers/`) já está pronta para receber outros PSPs, como Mercado Pago, Asaas, Woovi ou um banco próprio no futuro (Vibe Bank).
+Escolha do provedor em produção, nesta ordem: `PIX_PROVIDER` e `BOLETO_PROVIDER`; depois `PSP_PROVIDER` (`inter`, `woovi`, `cora` ou `efi`, vale para os dois); depois Inter, se `INTER_CLIENT_ID`, `INTER_CLIENT_SECRET`, `INTER_CERT_BASE64` e `INTER_KEY_BASE64` estiverem definidos; depois Woovi, se `WOOVI_APP_ID` estiver definido; depois Cora, se `CORA_CLIENT_ID`, `CORA_CERT_BASE64` e `CORA_KEY_BASE64` estiverem definidos; por fim `static` (Pix) e `none` (boleto). O log de subida mostra o resultado.
+
+A arquitetura de provedores (`src/providers/`) já está pronta para receber outros PSPs, como Mercado Pago, Asaas ou um banco próprio no futuro (Vibe Bank).
 
 ---
 
@@ -46,11 +51,11 @@ A arquitetura de provedores (`src/providers/`) já está pronta para receber out
 ```bash
 npm install
 npm run dev          # sem DATABASE_URL: roda em memória e imprime uma chave sp_test_
-npm test             # teste ponta a ponta (API + SDK + webhook assinado)
+npm test             # teste ponta a ponta (API + SDK + webhook assinado), Cora, Inter e Woovi com API simulada
 ```
 
 ### Produção (Supabase + Railway)
-1. No **SQL Editor** do Supabase, rode `sql/001_init.sql` e depois `sql/002_boleto_taxas_chaves.sql`.
+1. As migrações (`sql/001_init.sql`, `sql/002_boleto_taxas_chaves.sql`, `sql/003_v2_vender.sql`) rodam sozinhas quando o servidor sobe. Se preferir, rode no **SQL Editor** do Supabase na ordem.
 2. Copie `.env.example` para `.env` e preencha `DATABASE_URL`, `PIX_KEY`, `PIX_MERCHANT_NAME` e `PIX_MERCHANT_CITY`.
 3. As tabelas são criadas sozinhas quando o servidor sobe (`sql/*.sql`, controladas em `sp_migrations`).
    Para cadastrar um lojista e receber as chaves `sp_test_` e `sp_live_`:
@@ -62,10 +67,91 @@ npm test             # teste ponta a ponta (API + SDK + webhook assinado)
    ```bash
    npm run create-key -- --name "VERTAL COMPANY" --mode test
    npm run create-key -- --merchant mer_XXXX --mode live
+   # chave só com algumas permissões (sem --permissions = acesso total)
+   npm run create-key -- --merchant mer_XXXX --mode live --permissions CHECKOUT:CREATE,CHECKOUT:READ
    ```
+   Pela API admin: `POST /admin/merchants/:id/keys?mode=live` com `{"permissions": ["CHECKOUT:CREATE"]}`.
 4. Faça o deploy no Railway (o `Dockerfile` já está incluído) com as mesmas variáveis.
 5. **Boleto em produção:** `BOLETO_PROVIDER=efi` (usa as mesmas credenciais `EFI_*`).
 6. **Se usar a Efí:** coloque o certificado `.p12` em `certs/`, defina `PIX_PROVIDER=efi`, `EFI_*`, `PUBLIC_URL` e `PSP_WEBHOOK_TOKEN`, e depois rode `npm run efi:webhook`.
+7. **Se usar a Cora, o Inter ou a Woovi:** veja abaixo.
+
+### Cora
+
+1. Conta PJ (MEI serve) na Cora, plano CoraPro ativo e uma chave Pix cadastrada na conta (sem chave a Cora não gera o QR).
+2. No app ou no Cora Web, peça as credenciais de **Integração Direta**: você recebe o `client_id`, o `certificate.pem` e o `private-key.key`. Stage e produção têm credenciais diferentes.
+3. Variáveis:
+   ```bash
+   PSP_PROVIDER=cora                 # ou PIX_PROVIDER=cora e BOLETO_PROVIDER=cora
+   CORA_ENV=stage                    # production quando for para valer
+   CORA_CLIENT_ID=int-...
+   CORA_CERT_BASE64=$(base64 -w0 certificate.pem)
+   CORA_KEY_BASE64=$(base64 -w0 private-key.key)
+   PUBLIC_URL=https://sua-api
+   PSP_WEBHOOK_TOKEN=um-segredo-longo
+   ```
+4. `npm run cora:webhook` cadastra `PUBLIC_URL/psp/cora/PSP_WEBHOOK_TOKEN` para o evento `invoice.paid`. Rodar de novo com a mesma URL não duplica.
+
+Como funciona:
+- O token da Cora vale 24 h e fica em memória; é renovado sozinho (e de novo se a Cora responder 401).
+- A Cora exige nome e CPF/CNPJ do pagador também no Pix, e o valor mínimo é R$ 5,00 para Pix e boleto. Sem isso a API responde 400 com a mensagem.
+- O aviso da Cora chega sem corpo e sem assinatura. Por isso a URL leva o `PSP_WEBHOOK_TOKEN` e a SniperPay sempre consulta a fatura (`GET /v2/invoices/:id`) antes de dar baixa. Um Pix pago depois de expirado também é baixado, porque o dinheiro entrou.
+- Cancelar uma cobrança cancela a fatura na Cora (a Cora cobra tarifa por cancelamento de boleto).
+- Carnê: uma fatura por parcela, com vencimento mês a mês.
+- Com `CORA_ENV=stage`, `simulate-payment` também funciona com chave `sp_live_`: chama o pagamento de teste da Cora e confirma pela consulta. Em produção continua só para `sp_test_`.
+- **Reembolso:** a API da Cora não faz devolução nem transferência Pix. Com a Cora, `/refund` responde 400 `Reembolso indisponível para este provedor no momento.`; a devolução é feita no app da Cora (Pix recebido > "Devolver pagamento Pix", até 90 dias).
+
+### Inter
+
+1. Conta Inter Empresas **PJ**. Pela Central de Ajuda do Inter, as APIs não estão disponíveis para contas PF e MEI.
+2. Uma chave Pix cadastrada na conta (vai em `INTER_PIX_KEY`; sem ela o boleto sai sem QR Code Pix).
+3. No Internet Banking: Soluções para sua empresa > Nova Integração. Marque as permissões de Pix (cobrança imediata, consulta, devolução e webhook) e de Cobrança (emitir, consultar e cancelar boleto com Pix). Baixe o `.crt` e o `.key` e ative a integração. O certificado vale 1 ano.
+4. Variáveis:
+   ```bash
+   PSP_PROVIDER=inter                # ou PIX_PROVIDER=inter e BOLETO_PROVIDER=inter
+   INTER_ENV=sandbox                 # production quando for para valer
+   INTER_CLIENT_ID=...
+   INTER_CLIENT_SECRET=...
+   INTER_CERT_BASE64=$(base64 -w0 Inter_API_Certificado.crt)
+   INTER_KEY_BASE64=$(base64 -w0 Inter_API_Chave.key)
+   INTER_PIX_KEY=65822139000166      # chave Pix da conta Inter
+   # INTER_ACCOUNT=12345678          # só se a integração tiver mais de uma conta (header x-conta-corrente)
+   PUBLIC_URL=https://sua-api
+   PSP_WEBHOOK_TOKEN=um-segredo-longo
+   ```
+5. `npm run inter:webhook` cadastra os dois webhooks: Pix em `PUBLIC_URL/psp/inter/PSP_WEBHOOK_TOKEN` e Cobrança em `PUBLIC_URL/psp/inter/PSP_WEBHOOK_TOKEN/cobranca`. O Inter usa PUT, então rodar de novo só troca a URL.
+
+Como funciona:
+- Token de 60 min em memória, com os escopos de Pix, webhook e cobrança; renovado sozinho e de novo se o Inter responder 401.
+- Pix: `PUT /pix/v2/cob/:txid` (txid de 32 caracteres). Nome e CPF/CNPJ do pagador são opcionais. Cancelar muda a cob para `REMOVIDA_PELO_USUARIO_RECEBEDOR`.
+- Boleto: `POST /cobranca/v3/cobrancas` com `BOLETO` e `PIX`. O Inter exige o **endereço do pagador** (CEP, rua, cidade e UF): envie `customer.address` em `/v1/boletos`, no checkout transparente, ou deixe no cadastro do cliente. Mínimo do Inter: R$ 2,50. A emissão é assíncrona: a SniperPay consulta algumas vezes até a linha digitável aparecer e, se ainda não veio, completa na próxima consulta. O PDF sai em `/pay/:id/boleto.pdf`.
+- Webhook sem assinatura: a URL leva o `PSP_WEBHOOK_TOKEN` e a SniperPay sempre consulta a cobrança no Inter antes de dar baixa. O `endToEndId` do Pix fica guardado na cobrança. Daí saem `charge.paid`, `checkout.completed` e `transparent.completed`.
+- **Reembolso:** devolução Pix (`PUT /pix/v2/pix/:e2eId/devolucao/:id`) do valor total; a taxa da venda não volta (`REFUND_RETURNS_FEE`). Boleto não tem reembolso. Prazo do Pix: 90 dias.
+- Com `INTER_ENV=sandbox`, `simulate-payment` também funciona com chave `sp_live_`: paga no sandbox do Inter (`/pix/v2/cob/pagar/:txid` e `/cobranca/v3/cobrancas/:id/pagar`) e confirma pela consulta.
+
+### Woovi
+
+Provedor temporário para testes reais enquanto o Inter não aprova a integração. A troca para o Inter é só de variável de ambiente (ver no fim desta seção).
+
+1. Conta PJ na Woovi (MEI é aceito: na abertura entra o CCMEI no lugar do contrato social). Teste primeiro no sandbox (`app.woovi-sandbox.com`), que tem AppID próprio.
+2. No painel: **API/Plugins** > **Nova API/Plugin** > tipo **API** > salvar > confirmar com o segundo fator > abrir a API criada e copiar o **AppID**.
+3. Variáveis:
+   ```bash
+   PSP_PROVIDER=woovi                # ou PIX_PROVIDER=woovi e BOLETO_PROVIDER=woovi
+   WOOVI_ENV=sandbox                 # production quando for para valer
+   WOOVI_APP_ID=...                  # AppID da API (vai no header Authorization)
+   PUBLIC_URL=https://sua-api
+   PSP_WEBHOOK_TOKEN=um-segredo-longo
+   ```
+4. `npm run woovi:webhook` cadastra `PUBLIC_URL/psp/woovi/PSP_WEBHOOK_TOKEN` no evento `OPENPIX:CHARGE_COMPLETED` (Pix e boleto pagos). Rodar de novo não duplica.
+
+Como funciona:
+- Pix: `POST /api/v1/charge` com valor em centavos e `correlationID` = txid da SniperPay (32 caracteres). A Woovi exige no mínimo 5 minutos de expiração; um `expiresIn` menor vira 300 s no QR. Cliente opcional (nome + CPF/CNPJ ou e-mail). Cancelar exclui a cobrança (`DELETE /api/v1/charge/:id`).
+- Boleto: a mesma rota com `type: BOLETO`; o boleto já sai com QR Code Pix. A Woovi exige **endereço completo** do pagador (CEP, rua, número, bairro, cidade e UF). Multa em % e juros convertidos de % ao mês para % ao dia, em basis points. Carnê = uma cobrança por parcela. O boleto só funciona depois que a Woovi libera o recurso na conta (pedido ao suporte); a confirmação de boleto leva de 1 a 3 dias úteis.
+- Webhook: a SniperPay confere `x-webhook-signature` (RSA-SHA256 do corpo cru com a chave pública da Woovi, que já está no código; se a Woovi trocar a chave, a nova é buscada em `/api/v1/webhook/public-keys`). Sem assinatura válida responde 401 e não muda nada. Mesmo assinado, consulta a cobrança na Woovi antes de dar baixa. Daí saem `charge.paid`, `checkout.completed` e `transparent.completed`. Pix pago depois de expirado também é baixado.
+- **Reembolso:** `POST /api/v1/charge/:id/refund` do valor total; a taxa da venda não volta (`REFUND_RETURNS_FEE`). Boleto não tem reembolso. Os eventos `checkout.refunded` e `transparent.refunded` saem na hora do pedido, com status `PROCESSING` quando a Woovi ainda processa a devolução.
+- Com `WOOVI_ENV=sandbox`, `simulate-payment` também funciona com chave `sp_live_`: paga pelo endpoint de teste da Woovi (`/openpix/testing`) e confirma pela consulta.
+- **Trocar para o Inter depois, sem mudar código:** preencha as `INTER_*` e mude `PSP_PROVIDER=inter` (ou apague o `PSP_PROVIDER`: com as `INTER_*` preenchidas o Inter passa na frente da Woovi). Mantenha `WOOVI_APP_ID` enquanto houver cobranças da Woovi pendentes ou para reembolsar: cada cobrança continua no provedor em que foi criada. Depois rode `npm run inter:webhook`.
 
 ---
 
@@ -87,10 +173,10 @@ Base: `https://SEU_HOST` · Header: `Authorization: Bearer sp_test_...` · Respo
 | `POST` | `/v1/boletos/carne` | **Boleto parcelado (carnê)** de 2 a 24 parcelas mensais |
 | `GET` | `/v1/boletos/carne/:carnetId` | Status do carnê e das parcelas |
 | `GET` | `/v1/boletos/:id` · `.../cancel` · `.../simulate-payment` | Consultar, cancelar e simular |
-| `GET` | `/v1/merchant/balance` | Bruto, taxas e líquido |
+| `GET` | `/v1/merchant/balance` | Bruto, taxas, reembolsos e saldo (`net = gross - fees - refunded`) |
 | `GET` | `/v1/fees` | Tabela de taxas |
 | `GET` | `/docs` | Painel de documentação |
-| `PUT` | `/v1/merchant/webhook` | Define a URL do webhook e devolve o `secret` |
+| `PUT` | `/v1/merchant/webhook` | Define a URL do webhook (só HTTPS público) e devolve o `secret` |
 | `GET` | `/pay/:id` | **Página pública de pagamento** com a marca (QR, copia e cola, contador e atualização automática). Vem em `paymentUrl` |
 
 ### Criar cobrança
@@ -130,18 +216,27 @@ const qr = await sp.pix.staticQr({ amount: 2500, description: 'Doacao' }); // QR
 ```
 
 ### Webhooks
-Eventos: `charge.paid`, `charge.expired` e `charge.cancelled` (o campo `data.kind` diz se é `pix` ou `boleto`). Cada envio traz estes headers:
-`X-SniperPay-Event`, `X-SniperPay-Timestamp` e `X-SniperPay-Signature: sha256=HMAC(secret, "timestamp.body")`.
-Se falhar, a SniperPay tenta de novo depois de 5 s, 30 s e 2 min.
+Mesmo esquema da AbacatePay. Cada entrega traz duas provas; confira as duas:
+
+| Prova | Onde vem | O que garante |
+|---|---|---|
+| Secret (32+ caracteres) | Na URL (`?webhookSecret=`) e no header `X-Webhook-Secret` | Que veio da SniperPay |
+| Assinatura | `X-Webhook-Signature` = base64(HMAC-SHA256(corpo cru, chave pública da SniperPay)) | Que o corpo não foi alterado |
+
+A chave pública é uma só para todas as contas: está em `src/webhooks.ts` (`SNIPERPAY_WEBHOOK_PUBLIC_KEY`), no SDK e em `/docs` (com exemplos em Node, Python e Go). Dá para trocar por outra com `WEBHOOK_SIGNATURE_KEY`.
+
+Eventos da v1: `charge.paid`, `charge.expired` e `charge.cancelled` (o campo `data.kind` diz se é `pix` ou `boleto`). Na URL da v1 eles também trazem os headers antigos `X-SniperPay-Timestamp` e `X-SniperPay-Signature: sha256=HMAC(secret, "timestamp.body")`.
+
+Entrega: `2xx` em até 30 s = entregue. `401` não tenta de novo. `410` desativa o webhook. O resto (outros status, timeout, erro de rede) tenta de novo depois de 5 s, 30 s e 2 min, com o mesmo `id`. A URL precisa ser HTTPS e pública (`localhost` e IPs privados são recusados); `http://` só em modo memória ou com `WEBHOOK_ALLOW_INSECURE=true`.
 
 ```ts
-app.post('/webhook', express.raw({ type: '*/*' }), (req, res) => {
-  const ok = SniperPay.verifyWebhook(req.body.toString(), {
-    timestamp: req.header('x-sniperpay-timestamp')!,
-    signature: req.header('x-sniperpay-signature')!,
+app.post('/webhook', express.raw({ type: 'application/json' }), (req, res) => {
+  const ok = SniperPay.verifyWebhook(req.body, {
+    secret: req.get('X-Webhook-Secret') ?? String(req.query.webhookSecret ?? ''),
+    signature: req.get('X-Webhook-Signature')!,
   }, process.env.SNIPERPAY_WEBHOOK_SECRET!);
   if (!ok) return res.sendStatus(401);
-  const { event, data } = JSON.parse(req.body);
+  const { event, data } = JSON.parse(req.body.toString());
   if (event === 'charge.paid') liberarPedido(data.metadata.pedido);
   res.sendStatus(200);
 });
@@ -149,17 +244,67 @@ app.post('/webhook', express.raw({ type: '*/*' }), (req, res) => {
 
 ---
 
+## API v2: catálogo, checkout, links e checkout transparente
+
+Mesma chave (`sp_test_` / `sp_live_`), base `https://SEU_HOST/v2`. Respostas em `{ "data": ..., "success": true, "error": null }`, valores em centavos. Regra de negócio ou registro inexistente responde **400**; corpo fora do formato responde **422**; chave sem a permissão da rota responde **401** `Insufficient permissions`; mais de 100 requisições por segundo na loja responde **429** (headers `RateLimit-Limit`, `RateLimit-Remaining`, `RateLimit-Reset`).
+
+| Método | Rota | Permissão | O que faz |
+|---|---|---|---|
+| `POST` | `/v2/products/create` | `PRODUCT:CREATE` | Cria produto (`externalId` único, `cycle` opcional para assinaturas futuras) |
+| `GET` | `/v2/products/list` · `/v2/products/get` | `PRODUCT:READ` | Lista (cursor) e busca por `id`, `externalId` ou `name` |
+| `POST` | `/v2/products/delete?id=` | `PRODUCT:DELETE` | Arquiva o produto |
+| `POST` | `/v2/customers/create` | `CUSTOMER:CREATE` | Cria ou atualiza (procura por CPF/CNPJ, e-mail, celular) |
+| `GET` | `/v2/customers/list` · `/v2/customers/get` | `CUSTOMER:READ` | Lista e busca por `id`, `email` ou `taxId` |
+| `POST` | `/v2/customers/delete?id=` | `CUSTOMER:DELETE` | Tira da lista (as cobranças continuam) |
+| `POST` | `/v2/coupons/create` | `COUPON:CREATE` | `PERCENTAGE` ou `FIXED`, `maxRedeems`, validade. Mesmo código devolve o existente |
+| `GET` | `/v2/coupons/list` · `/v2/coupons/get?id=` | `COUPON:READ` | |
+| `POST` | `/v2/coupons/toggle` · `/v2/coupons/delete?id=` | `COUPON:UPDATE` · `COUPON:DELETE` | Ativa/desativa · exclui |
+| `POST` | `/v2/checkouts/create` | `CHECKOUT:CREATE` | Página de pagamento pronta (`url`) para um pagamento, Pix e/ou boleto |
+| `GET` | `/v2/checkouts/list` · `/v2/checkouts/get` | `CHECKOUT:READ` | Por `id`, `externalId` ou `customerId` |
+| `POST` | `/v2/checkouts/refund` | `REFUND:CREATE` | Reembolso total do Pix pago (`bill_...` ou `pix_char_...`) |
+| `POST` | `/v2/payment-links/create` | `CHECKOUT:CREATE` | Link que vários clientes pagam |
+| `GET` | `/v2/payment-links/list` · `/v2/payment-links/get` | `CHECKOUT:READ` | |
+| `POST` | `/v2/payment-links/refund` | `REFUND:CREATE` | Reembolso de um pagamento do link (`pix_char_...`) |
+| `POST` | `/v2/transparents/create` | `TRANSPARENT:CREATE` | Pix (`brCode`, `brCodeBase64`) ou boleto (`barCode`, `identificationNumber`, `url`) na hora |
+| `GET` | `/v2/transparents/list` · `/get` · `/check` | `TRANSPARENT:READ` | |
+| `POST` | `/v2/transparents/simulate-payment?id=` | `TRANSPARENT:CREATE` | Só com `sp_test_` |
+| `POST` | `/v2/transparents/refund` | `REFUND:CREATE` | Reembolso total do Pix pago |
+| `POST` | `/v2/webhooks/create` | `WEBHOOK:CREATE` | `name`, `endpoint` (HTTPS), `secret` (32+; sem ele a SniperPay gera e devolve uma vez), `events` |
+| `GET` | `/v2/webhooks/list` · `/v2/webhooks/get?id=` | `WEBHOOK:READ` | Lista (`search`, cursor) e busca |
+| `POST` | `/v2/webhooks/delete?id=` | `WEBHOOK:DELETE` | Exclui (responde `{ "success": true, "error": null }`) |
+
+```ts
+const sp = new SniperPay(process.env.SNIPERPAY_KEY!);
+const produto = await sp.v2.products.create({ externalId: 'plano-pro', name: 'Plano Pro', price: 4990 });
+const checkout = await sp.v2.checkouts.create({
+  items: [{ id: produto.id, quantity: 1 }], methods: ['PIX', 'BOLETO'],
+  coupons: ['BEMVINDO10'], externalId: 'pedido-123', completionUrl: 'https://seusite.com/obrigado',
+});
+// checkout.url → página com itens, cupom, dados do cliente, Pix ou boleto
+```
+
+- **Página de pagamento** (`/pay/bill_...`): lista os itens, aceita os cupons liberados em `coupons`, pede nome, e-mail e CPF/CNPJ quando o checkout não tem cliente, e gera o Pix ou o boleto pelos mesmos provedores da v1. Guarda `utm_source`, `utm_medium`, `utm_campaign`, `utm_term` e `utm_content` da URL. `?skip_customer=true` gera o Pix sem pedir os dados.
+- **externalId**: repetir num checkout ou link devolve o que já existe; num Pix transparente ainda pendente, devolve o mesmo Pix.
+- **Reembolso** (igual à AbacatePay): só Pix pago, sempre do valor total, **sai do saldo do lojista** e **a taxa da venda não volta**. Sem saldo: 400 `Saldo insuficiente para realizar o reembolso.`; repetido: 400 `Esta cobrança já foi reembolsada.`; boleto: 400 `Método de pagamento não suportado para reembolso.` Resposta `{ id: "tran_...", status: "COMPLETE", amount, reason, originalId, createdAt }`. Em teste é imediato; em produção usa a devolução Pix do Inter (`PIX_PROVIDER=inter`), o reembolso da Woovi (`PIX_PROVIDER=woovi`) ou a devolução da Efí (`PIX_PROVIDER=efi`); com a Cora responde 400 `Reembolso indisponível para este provedor no momento.` `REFUND_RETURNS_FEE=true` faz a taxa voltar nos reembolsos seguintes (cada reembolso guarda `feeReturned`, então o histórico não muda).
+- **Webhooks**: cadastre quantos quiser em `/v2/webhooks/create`, cada um com seus eventos e seu secret. Emitidos hoje: `checkout.completed`, `checkout.refunded`, `transparent.completed` e `transparent.refunded`, com `{ id, event, apiVersion: 2, devMode, data }`, secret na URL e em `X-Webhook-Secret` e `X-Webhook-Signature` (veja Webhooks acima). A URL da v1 também recebe esses eventos, no mesmo esquema. Cobranças da v1 continuam com `charge.*`.
+- **Ainda não**: cartão (`CARD` responde 400 `CARD not available yet`), assinaturas, upsell, split e exclusão de checkout.
+
+---
+
 ## Estrutura
 ```
-src/app.ts            rotas da API
+src/app.ts            rotas da API v1, autenticação e página /pay
+src/v2.ts             rotas da API v2 (produtos, clientes, cupons, checkout, links, transparente, reembolso)
+src/hosted.ts         página de pagamento do checkout e do link (/pay/bill_...)
+src/permissions.ts    permissões por chave e limite de requisições
 src/brcode.ts         gerador BR Code Pix (EMV/CRC16)
-src/providers/        static | efi  (adicione novos PSPs aqui)
+src/providers/        static | efi | cora | inter  (adicione novos PSPs aqui)
 src/store.ts          Postgres (Supabase) + memória
-src/webhooks.ts       envio assinado com retentativas
+src/webhooks.ts       envio (secret + X-Webhook-Signature), retentativas, validação de URL e chave pública
 sdk/index.ts          SDK TypeScript sem dependências
-sql/001_init.sql      schema
-scripts/              criar API key, registrar webhook Efí
+sql/*.sql             migrações (rodam no boot)
+scripts/              criar API key, registrar webhook Efí, Cora e Inter
 ```
 
 ## Próximos passos no roadmap
-Painel web do lojista (chaves, extrato e webhooks), split de pagamentos, Pix Automático (recorrência), checkout hospedado, saques e liquidação via Vibe Bank, além de recompensas em token para os lojistas.
+Painel web do lojista (chaves, extrato e webhooks), assinaturas, cartão, split de pagamentos, Pix Automático (recorrência), saques e liquidação via Vibe Bank, além de recompensas em token para os lojistas.

@@ -5,10 +5,10 @@ const esc = (s: string) => s.replace(/[&<>"']/g, ch => ({ '&': '&amp;', '<': '&l
 const brl = (cents: number) => (cents / 100).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
 const dateBR = (iso: string) => iso.split('-').reverse().join('/');
 
-export function checkoutPage(ch: Charge, qrDataUrl: string | null, baseUrl = ''): string {
+export function checkoutPage(ch: Charge, qrDataUrl: string | null, baseUrl = '', opts: { completionUrl?: string | null } = {}): string {
   const pending = ch.status === 'PENDING';
   const isBoleto = ch.kind === 'boleto' && ch.boleto;
-  const label = { PENDING: 'Aguardando pagamento', PAID: 'Pagamento confirmado', EXPIRED: 'Cobrança expirada', CANCELLED: 'Cobrança cancelada' }[ch.status];
+  const label = { PENDING: 'Aguardando pagamento', PAID: 'Pagamento confirmado', EXPIRED: 'Cobrança expirada', CANCELLED: 'Cobrança cancelada', REFUNDED: 'Pagamento reembolsado' }[ch.status];
   const parcel = isBoleto && ch.boleto!.installments ? `Parcela ${ch.boleto!.installment} de ${ch.boleto!.installments}` : '';
 
   const pixBlock = qrDataUrl ? `
@@ -39,7 +39,7 @@ ${brandHead({ title: `Pagar ${brl(ch.amount)} · SniperPay`, description: ch.des
   .desc{color:var(--mut);margin-top:2px}
   .tag{display:inline-block;margin-top:10px;font-size:12px;font-weight:700;letter-spacing:.6px;text-transform:uppercase;color:var(--txt);border:1px solid var(--line);border-radius:99px;padding:4px 12px}
   .status{display:inline-flex;gap:8px;align-items:center;font-size:13px;font-weight:600;color:var(--warn);text-transform:uppercase;letter-spacing:.6px;margin-top:16px}
-  .status.PAID{color:var(--ok)} .status.EXPIRED,.status.CANCELLED{color:var(--mut)}
+  .status.PAID{color:var(--ok)} .status.EXPIRED,.status.CANCELLED,.status.REFUNDED{color:var(--mut)}
   .dot{width:8px;height:8px;border-radius:50%;background:currentColor}
   .PENDING .dot{animation:p 1.4s infinite} @keyframes p{50%{opacity:.25}}
   .exp,.due{margin-top:6px;font-size:13px;color:var(--mut)} .due b{color:var(--txt)}
@@ -67,7 +67,8 @@ ${brandHead({ title: `Pagar ${brl(ch.amount)} · SniperPay`, description: ch.des
   ${boletoBlock}
   ${pixBlock}` : `
   <div class="done">${ch.status === 'PAID' ? '🎯' : '⌛'}</div>
-  <div class="status ${ch.status}"><span class="dot"></span>${label}</div>`}
+  <div class="status ${ch.status}"><span class="dot"></span>${label}</div>
+  ${ch.status === 'PAID' && opts.completionUrl ? `<a class="ghost" href="${esc(opts.completionUrl)}">VOLTAR PARA A LOJA</a>` : ''}`}
   <div class="foot">Pagamento seguro · SniperPay</div>
 </main>
 ${pending ? `<script>

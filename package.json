@@ -1,6 +1,6 @@
 {
   "name": "sniperpay",
-  "version": "1.1.0",
+  "version": "1.3.0",
   "description": "SniperPay — gateway Pix com API simples (VERTAL COMPANY)",
   "type": "module",
   "main": "dist/src/index.js",
@@ -10,7 +10,10 @@
     "start": "node dist/src/index.js",
     "create-key": "tsx scripts/create-key.ts",
     "efi:webhook": "tsx scripts/efi-register-webhook.ts",
-    "test": "tsx test/smoke.ts"
+    "test": "tsx test/smoke.ts && tsx test/cora.ts && tsx test/inter.ts && tsx test/woovi.ts",
+    "cora:webhook": "tsx scripts/cora-register-webhook.ts",
+    "inter:webhook": "tsx scripts/inter-register-webhook.ts",
+    "woovi:webhook": "tsx scripts/woovi-register-webhook.ts"
   },
   "dependencies": {
     "@hono/node-server": "^1.13.7",
