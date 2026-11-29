@@ -9,6 +9,7 @@ import { FEES } from '../src/fees.js';
 import { generateApiKey, generateWebhookSecret, hashKey, newId } from '../src/ids.js';
 import { MemoryStore } from '../src/store.js';
 import { isCNPJ, isCPF, todaySP } from '../src/validate.js';
+import { parsePermissions } from '../src/permissions.js';
 import { SniperPay } from '../sdk/index.js';
 
 // ---------- unidades ----------
@@ -33,7 +34,9 @@ const merchantId = newId('mer');
 await store.createMerchant({ id: merchantId, name: 'Loja', webhookUrl: null, webhookSecret: generateWebhookSecret() });
 const testKey = generateApiKey('test');
 await store.createApiKey({ id: newId('key'), merchantId, mode: 'test', hash: hashKey(testKey), prefix: '' });
-const api = serve({ fetch: createApp(store).fetch, port: 4010 });
+// a suíte faz mais de 100 req/s; o limite real é testado num segundo servidor (porta 4012)
+const api = serve({ fetch: createApp(store, { rateLimitPerSecond: 1_000_000 }).fetch, port: 4010 });
+const apiLimited = serve({ fetch: createApp(store).fetch, port: 4012 });
 
 const events: { body: string; ts: string; sig: string }[] = [];
 const hook = createServer((req, res) => {
@@ -132,7 +135,329 @@ const c2 = await sp.pix.create({ amount: 500 });
 assert.equal((await sp.pix.cancel(c2.id)).status, 'CANCELLED');
 assert.equal((await sp.boletos.cancel(bol.id)).status, 'CANCELLED');
 await assert.rejects(sp.boletos.get(charge.id), /não encontrada/); // Pix não aparece como boleto
-console.log('✔ Cancelamentos\n\n🎯 Todos os testes passaram');
+console.log('✔ Cancelamentos');
 
-api.close(); hook.close();
+// =====================================================================
+// API v2
+// =====================================================================
+const B = 'http://localhost:4010';
+type R = { status: number; body: any; headers: Headers };
+async function call(method: string, path: string, body?: unknown, key: string | null = testKey): Promise<R> {
+  const res = await fetch(B + path, {
+    method, body: body === undefined ? undefined : JSON.stringify(body),
+    headers: { 'Content-Type': 'application/json', ...(key ? { Authorization: `Bearer ${key}` } : {}) },
+  });
+  return { status: res.status, body: await res.json(), headers: res.headers };
+}
+const okv2 = async (method: string, path: string, body?: unknown, key?: string) => {
+  const r = await call(method, path, body, key);
+  assert.equal(r.status, 200, `${method} ${path} → ${r.status} ${JSON.stringify(r.body)}`);
+  assert.equal(r.body.success, true); assert.equal(r.body.error, null);
+  return r.body.data;
+};
+const errv2 = async (status: number, re: RegExp, method: string, path: string, body?: unknown, key?: string | null) => {
+  const r = await call(method, path, body, key);
+  assert.equal(r.status, status, `${method} ${path} → ${r.status} ${JSON.stringify(r.body)}`);
+  assert.equal(r.body.success, false); assert.equal(r.body.data, null);
+  assert.match(r.body.error, re);
+};
+const v2Events = () => events.map(e => ({ ...e, json: JSON.parse(e.body) })).filter(e => e.json.apiVersion === 2);
+const waitEvents = async (n: number) => { for (let i = 0; i < 40 && v2Events().length < n; i++) await new Promise(r => setTimeout(r, 50)); assert.equal(v2Events().length, n); };
+const sp2 = sp.v2;
+
+// autenticação, envelope e limite
+await errv2(401, /^Unauthorized$/, 'GET', '/v2/products/list', undefined, null);
+await errv2(401, /Invalid or inactive API key/, 'GET', '/v2/products/list', undefined, 'sp_test_naoexiste');
+await errv2(404, /Invalid API call/, 'GET', '/v2/nada/aqui');
+const head = await call('GET', '/v2/products/list');
+assert.ok(head.headers.get('ratelimit-limit') && head.headers.get('ratelimit-remaining') && head.headers.get('ratelimit-reset'));
+assert.deepEqual(head.body.pagination, { hasMore: false, next: null, before: null });
+console.log('✔ v2: autenticação, envelope { data, success, error } e headers RateLimit-*');
+
+// ---------- produtos ----------
+const camiseta = await sp2.products.create({ externalId: 'camiseta', name: 'Camiseta Premium', price: 8990, description: 'Algodão' });
+assert.ok(camiseta.id.startsWith('prod_')); assert.equal(camiseta.status, 'ACTIVE'); assert.equal(camiseta.devMode, true); assert.equal(camiseta.cycle, null);
+const caneca = await sp2.products.create({ externalId: 'caneca', name: 'Caneca', price: 3500 });
+const plano = await sp2.products.create({ externalId: 'plano-mensal', name: 'Plano Mensal', price: 4990, cycle: 'MONTHLY', trialDays: 7 });
+assert.equal(plano.cycle, 'MONTHLY'); assert.equal(plano.trialDays, 7);
+await errv2(400, /externalId already exists/, 'POST', '/v2/products/create', { externalId: 'camiseta', name: 'x', price: 100, currency: 'BRL' });
+await errv2(400, /price must be at least 1/, 'POST', '/v2/products/create', { externalId: 'zero', name: 'x', price: 0, currency: 'BRL' });
+await errv2(400, /trialDays must be between 1 and 90/, 'POST', '/v2/products/create', { externalId: 't', name: 'x', price: 100, cycle: 'MONTHLY', trialDays: 91 });
+await errv2(422, /name/, 'POST', '/v2/products/create', { externalId: 'semnome', price: 100 });
+assert.equal((await sp2.products.get({ externalId: 'caneca' })).id, caneca.id);
+assert.equal((await sp2.products.get({ name: 'Camiseta Premium' })).id, camiseta.id);
+await errv2(400, /Provide id, externalId or name/, 'GET', '/v2/products/get');
+const lixo = await sp2.products.create({ externalId: 'lixo', name: 'Lixo', price: 100 });
+assert.equal((await sp2.products.delete(lixo.id)).status, 'ARCHIVED');
+await errv2(400, /Product not found/, 'GET', `/v2/products/get?id=${lixo.id}`);
+const pg1 = await sp2.products.list({ limit: 2 });
+assert.equal(pg1.data.length, 2); assert.equal(pg1.pagination.hasMore, true); assert.ok(pg1.pagination.next);
+const pg2 = await sp2.products.list({ limit: 2, after: pg1.pagination.next! });
+assert.equal(pg2.data.length, 1); assert.equal(pg2.pagination.hasMore, false);
+assert.deepEqual([...pg1.data, ...pg2.data].map(p => p.id).sort(), [camiseta.id, caneca.id, plano.id].sort()); // arquivado não aparece
+assert.equal((await sp2.products.list({ status: 'ARCHIVED' })).data[0].id, lixo.id);
+console.log('✔ v2 produtos: create, list (cursor), get por id/externalId/name, delete (arquiva)');
+
+// ---------- clientes ----------
+const maria = await sp2.customers.create({ email: 'Maria@Exemplo.com', name: 'Maria', taxId: '529.982.247-25', metadata: { plano: 'pro' } });
+assert.ok(maria.id.startsWith('cust_')); assert.equal(maria.taxId, '52998224725'); assert.equal(maria.email, 'maria@exemplo.com'); assert.equal(maria.country, 'BR');
+const maria2 = await sp2.customers.create({ email: 'outro@exemplo.com', name: 'Maria Silva', taxId: '52998224725', cellphone: '(11) 99999-0000', metadata: { plano: 'free' } });
+assert.equal(maria2.id, maria.id); assert.equal(maria2.name, 'Maria Silva'); assert.equal(maria2.email, 'outro@exemplo.com');
+assert.deepEqual(maria2.metadata, { plano: 'pro' }); // metadata não muda no upsert
+const porCel = await sp2.customers.create({ email: 'outro@exemplo.com', name: 'Maria S.' });
+assert.equal(porCel.id, maria.id); // achou pelo e-mail
+await errv2(400, /Invalid taxId/, 'POST', '/v2/customers/create', { email: 'a@b.com', taxId: '123' });
+await errv2(422, /email/, 'POST', '/v2/customers/create', { name: 'Sem email' });
+await errv2(400, /address.state must be 2/, 'POST', '/v2/customers/create', { email: 'end@b.com', address: { zipCode: '01310-100', street: 'Av Paulista', number: '1000', neighborhood: 'Bela Vista', city: 'São Paulo', state: 'SPP' } });
+const joao = await sp2.customers.create({ email: 'joao@exemplo.com', name: 'João', zipCode: '01310-100' });
+assert.equal(joao.zipCode, '01310100');
+assert.equal((await sp2.customers.get({ taxId: '529.982.247-25' })).id, maria.id);
+assert.equal((await sp2.customers.get({ email: 'joao@exemplo.com' })).id, joao.id);
+assert.equal((await sp2.customers.list()).data.length, 2);
+assert.ok((await sp2.customers.delete(joao.id)).id);
+await errv2(400, /Customer not found/, 'GET', '/v2/customers/get?email=joao@exemplo.com');
+assert.equal((await sp2.customers.list()).data.length, 1);
+console.log('✔ v2 clientes: upsert por CPF/CNPJ > e-mail > celular, get, list, delete (soft)');
+
+// ---------- cupons ----------
+const dez = await sp2.coupons.create({ code: 'bemvindo10', discountKind: 'PERCENTAGE', discount: 1000, maxRedeems: 3, notes: 'boas-vindas' });
+assert.equal(dez.id, 'BEMVINDO10'); assert.equal(dez.status, 'ACTIVE'); assert.equal(dez.redeemsCount, 0);
+const dezDeNovo = await sp2.coupons.create({ code: 'BEMVINDO10', discountKind: 'FIXED', discount: 5000, maxRedeems: -1 });
+assert.equal(dezDeNovo.discountKind, 'PERCENTAGE'); assert.equal(dezDeNovo.discount, 1000); // idempotente
+await errv2(400, /Discount must be greater than 100/, 'POST', '/v2/coupons/create', { code: 'F1', discountKind: 'FIXED', discount: 50, maxRedeems: -1 });
+await errv2(400, /maxRedeems must be -1 or a positive integer/, 'POST', '/v2/coupons/create', { code: 'F2', discountKind: 'FIXED', discount: 500, maxRedeems: 0 });
+await errv2(400, /at most 10000/, 'POST', '/v2/coupons/create', { code: 'F3', discountKind: 'PERCENTAGE', discount: 10001, maxRedeems: -1 });
+await errv2(400, /start date must be after today/, 'POST', '/v2/coupons/create', { code: 'F4', discountKind: 'FIXED', discount: 500, maxRedeems: -1, startsAt: '2020-01-01T00:00:00-03:00' });
+await errv2(400, /Invalid expiresAt/, 'POST', '/v2/coupons/create', { code: 'F5', discountKind: 'FIXED', discount: 500, maxRedeems: -1, expiresAt: 'amanhã' });
+const natal = await sp2.coupons.create({ code: 'NATAL20', discountKind: 'FIXED', discount: 2000, maxRedeems: 50, expiresAt: addMonths(todaySP(), 1) + 'T23:59:59-03:00' });
+assert.ok(natal.expiresAt);
+await sp2.coupons.create({ code: 'GRATIS', discountKind: 'PERCENTAGE', discount: 10000, maxRedeems: -1 });
+await sp2.coupons.create({ code: 'UMAVEZ', discountKind: 'FIXED', discount: 100, maxRedeems: 1 });
+assert.equal((await sp2.coupons.toggle('natal20')).status, 'DISABLED');
+assert.equal((await sp2.coupons.list({ status: 'DISABLED' })).data[0].id, 'NATAL20');
+assert.equal((await sp2.coupons.toggle('NATAL20')).status, 'ACTIVE');
+await sp2.coupons.create({ code: 'APAGAR', discountKind: 'FIXED', discount: 100, maxRedeems: -1 });
+assert.equal((await sp2.coupons.delete('APAGAR')).id, 'APAGAR');
+await errv2(400, /Coupon not found/, 'GET', '/v2/coupons/get?id=APAGAR');
+assert.equal((await sp2.coupons.get('bemvindo10')).notes, 'boas-vindas');
+assert.equal((await sp2.coupons.list()).data.length, 4);
+console.log('✔ v2 cupons: create (idempotente por código), list, get, toggle, delete; PERCENTAGE e FIXED');
+
+// ---------- checkout hospedado ----------
+const ck = await sp2.checkouts.create({
+  items: [{ id: camiseta.id, quantity: 2 }, { id: 'caneca' }, { id: camiseta.id, quantity: 9 }],
+  methods: ['PIX', 'BOLETO'], coupons: ['bemvindo10'], externalId: 'pedido-1', metadata: { pedido: 1 },
+  completionUrl: 'https://loja.exemplo/obrigado', returnUrl: 'https://loja.exemplo/carrinho',
+});
+assert.ok(ck.id.startsWith('bill_')); assert.equal(ck.status, 'PENDING'); assert.equal(ck.frequency, 'ONE_TIME');
+assert.equal(ck.amount, 8990 * 2 + 3500); // item repetido: vale o primeiro
+assert.deepEqual(ck.items, [{ id: camiseta.id, quantity: 2 }, { id: caneca.id, quantity: 1 }]);
+assert.equal(ck.url, `/pay/${ck.id}`.replace(/^/, ck.url.slice(0, ck.url.indexOf('/pay/'))));
+assert.equal((await sp2.checkouts.create({ items: [{ id: caneca.id }], externalId: 'pedido-1' })).id, ck.id); // dedupe por externalId
+await errv2(400, /CARD not available yet/, 'POST', '/v2/checkouts/create', { items: [{ id: caneca.id, quantity: 1 }], methods: ['PIX', 'CARD'] });
+await errv2(400, /Product prod_nao not found/, 'POST', '/v2/checkouts/create', { items: [{ id: 'prod_nao', quantity: 1 }] });
+await errv2(400, /Could not find coupons NAOEXISTE/, 'POST', '/v2/checkouts/create', { items: [{ id: caneca.id, quantity: 1 }], coupons: ['naoexiste'] });
+await errv2(400, /dueDate requires BOLETO/, 'POST', '/v2/checkouts/create', { items: [{ id: caneca.id, quantity: 1 }], dueDate: addMonths(todaySP(), 1) });
+await errv2(400, /Customer not found/, 'POST', '/v2/checkouts/create', { items: [{ id: caneca.id, quantity: 1 }], customerId: 'cust_x' });
+await errv2(422, /items/, 'POST', '/v2/checkouts/create', { methods: ['PIX'] });
+
+const page = await fetch(`${B}/pay/${ck.id}`).then(r => r.text());
+assert.ok(page.includes('Pagamento para') && page.includes('Loja') && page.includes('Camiseta Premium') && page.includes('× 2'));
+assert.ok(page.includes('Cupom de desconto') && page.includes('Seus dados') && page.includes('Boleto') && page.includes('Ambiente de teste'));
+const quote = await fetch(`${B}/pay/${ck.id}/quote?coupon=bemvindo10`).then(r => r.json());
+assert.deepEqual(quote.data, { subtotal: 21480, discount: 2148, total: 19332, coupon: 'BEMVINDO10' });
+assert.match((await fetch(`${B}/pay/${ck.id}/quote?coupon=NATAL20`).then(r => r.json())).error, /Cupom não encontrado/); // não liberado neste checkout
+const startBad = await fetch(`${B}/pay/${ck.id}/start`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ method: 'PIX', customer: { name: 'Ana', email: 'ana@x.com', taxId: '111' } }) }).then(r => r.json());
+assert.match(startBad.error, /CPF ou CNPJ/);
+const start = await fetch(`${B}/pay/${ck.id}/start`, {
+  method: 'POST', headers: { 'Content-Type': 'application/json' },
+  body: JSON.stringify({ method: 'PIX', coupon: 'BEMVINDO10', customer: { name: 'Ana Souza', email: 'ana@exemplo.com', taxId: '65.822.139/0001-66' }, utm: { source: 'instagram', campaign: 'black-friday' } }),
+}).then(r => r.json());
+assert.ok(start.data.url.startsWith('/pay/pix_char_'), JSON.stringify(start));
+const ckChargeId = start.data.chargeId as string;
+const chargePage = await fetch(B + start.data.url).then(r => r.text());
+assert.ok(chargePage.includes('R$\u00a0193,32') && chargePage.includes('COPIAR CÓDIGO PIX'));
+const ckCharge = await sp.pix.get(ckChargeId);
+assert.equal(ckCharge.amount, 19332); assert.ok(isValidBrCode(ckCharge.brCode!));
+const ana = await sp2.customers.get({ taxId: '65822139000166' });
+assert.equal(ana.name, 'Ana Souza');
+assert.equal((await sp2.checkouts.get({ id: ck.id })).customerId, ana.id);
+await errv2(400, /Só é possível reembolsar cobranças pagas/, 'POST', '/v2/checkouts/refund', { id: ck.id });
+
+await sp.pix.simulatePayment(ckChargeId); // pagamento confirmado pelo PSP (aqui, simulado)
+const ckPaid = await sp2.checkouts.get({ externalId: 'pedido-1' });
+assert.equal(ckPaid.status, 'PAID'); assert.equal(ckPaid.paidAmount, 19332);
+assert.equal((await sp2.coupons.get('BEMVINDO10')).redeemsCount, 1);
+assert.equal((await sp2.checkouts.list({ status: 'PAID' })).data[0].id, ck.id);
+assert.equal((await sp2.checkouts.get({ customerId: ana.id })).id, ck.id);
+assert.ok((await fetch(`${B}/pay/${ck.id}`).then(r => r.text())).includes('Pagamento confirmado'));
+assert.ok((await fetch(`${B}/pay/${ckChargeId}`).then(r => r.text())).includes('https://loja.exemplo/obrigado'));
+const again = await fetch(`${B}/pay/${ck.id}/start`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ method: 'PIX' }) }).then(r => r.json());
+assert.match(again.error, /já foi concluído/);
+
+await waitEvents(1);
+const evPaid = v2Events()[0];
+assert.ok(SniperPay.verifyWebhook(evPaid.body, { timestamp: evPaid.ts, signature: evPaid.sig }, secret));
+assert.equal(evPaid.json.event, 'checkout.completed'); assert.ok(evPaid.json.id.startsWith('log_')); assert.equal(evPaid.json.devMode, true);
+assert.equal(evPaid.json.data.checkout.id, ck.id); assert.equal(evPaid.json.data.checkout.status, 'PAID'); assert.equal(evPaid.json.data.checkout.amount, 19332);
+assert.equal(evPaid.json.data.checkout.externalId, 'pedido-1'); assert.deepEqual(evPaid.json.data.checkout.metadata, { pedido: 1 });
+assert.deepEqual(evPaid.json.data.payerInformation.utms, { source: 'instagram', medium: null, campaign: 'black-friday', term: null, content: null });
+assert.equal(evPaid.json.data.payerInformation.method, 'PIX');
+assert.equal(evPaid.json.data.customer.taxId, '65.***.139/0001-**');
+console.log('✔ v2 checkout: create (dedupe por externalId), página /pay com itens, cupom, dados do cliente e UTM, pagamento, webhook checkout.completed');
+
+const ref = await sp2.checkouts.refund(ck.id, 'Cliente desistiu');
+assert.ok(ref.id.startsWith('tran_')); assert.equal(ref.status, 'COMPLETE'); assert.equal(ref.amount, 19332); assert.equal(ref.originalId, ck.id);
+assert.equal((await sp2.checkouts.get({ id: ck.id })).status, 'REFUNDED');
+assert.equal((await sp.pix.get(ckChargeId)).status, 'REFUNDED');
+await errv2(400, /Só é possível reembolsar/, 'POST', '/v2/checkouts/refund', { id: ckChargeId });
+await errv2(400, /Identificador inválido/, 'POST', '/v2/checkouts/refund', { id: 'xyz_1' });
+await waitEvents(2);
+const evRef = v2Events()[1].json;
+assert.equal(evRef.event, 'checkout.refunded'); assert.equal(evRef.data.reason, 'Cliente desistiu'); assert.equal(evRef.data.checkout.status, 'REFUNDED');
+console.log('✔ v2 checkout: refund (teste marca REFUNDED) + webhook checkout.refunded');
+
+// boleto pelo checkout, com cliente cadastrado
+const ckBol = await sp2.checkouts.create({ items: [{ id: caneca.id, quantity: 1 }], methods: ['BOLETO'], customerId: maria.id, interest: { value: 100 }, fine: { value: 200, type: 'PERCENTAGE' } });
+const pageBol = await fetch(`${B}/pay/${ckBol.id}`).then(r => r.text());
+assert.ok(!pageBol.includes('Seus dados') && !pageBol.includes('Cupom de desconto')); // cliente completo e sem cupons
+const stBol = await fetch(`${B}/pay/${ckBol.id}/start`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ method: 'BOLETO' }) }).then(r => r.json());
+assert.ok(stBol.data.url.startsWith('/pay/bole_'), JSON.stringify(stBol));
+const bolCharge = await sp.boletos.get(stBol.data.chargeId);
+assert.ok(isValidBarcode(bolCharge.boleto!.barcode)); assert.equal(bolCharge.customer!.taxId, '52998224725');
+await sp.boletos.simulatePayment(bolCharge.id);
+await errv2(400, /Boleto não tem reembolso/, 'POST', '/v2/checkouts/refund', { id: ckBol.id });
+await waitEvents(3);
+assert.equal(v2Events()[2].json.data.payerInformation.method, 'BOLETO');
+console.log('✔ v2 checkout com boleto (juros e multa) e cliente cadastrado; boleto sem reembolso');
+
+// cupom de 100%
+const ckFree = await sp2.checkouts.create({ items: [{ id: caneca.id, quantity: 1 }], coupons: ['GRATIS'] });
+const stFree = await fetch(`${B}/pay/${ckFree.id}/start`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ method: 'PIX', coupon: 'gratis', customer: { name: 'Leo Lima', email: 'leo@x.com', taxId: '52998224725' } }) }).then(r => r.json());
+assert.ok(stFree.data.url.includes('redeemed=1'));
+assert.equal((await sp2.checkouts.get({ id: ckFree.id })).status, 'REDEEMED');
+assert.ok((await fetch(B + stFree.data.url).then(r => r.text())).includes('Pedido confirmado'));
+await waitEvents(4);
+assert.equal(v2Events()[3].json.data.checkout.status, 'REDEEMED'); assert.equal(v2Events()[3].json.data.checkout.amount, 0);
+console.log('✔ v2 cupom de 100% fecha o checkout como REDEEMED');
+
+// ---------- links de pagamento ----------
+await errv2(400, /cannot pass a customer/, 'POST', '/v2/payment-links/create', { items: [{ id: caneca.id, quantity: 1 }], customerId: maria.id });
+const link = await sp2.paymentLinks.create({ items: [{ id: 'caneca', quantity: 1 }], externalId: 'campanha-1', coupons: ['NATAL20'] });
+assert.equal(link.frequency, 'MULTIPLE_PAYMENTS'); assert.equal(link.status, 'ACTIVE');
+assert.equal((await sp2.paymentLinks.create({ items: [{ id: camiseta.id }], externalId: 'campanha-1' })).id, link.id);
+await errv2(400, /Billing not found/, 'GET', `/v2/checkouts/get?id=${link.id}`);
+const payLink = async (body: unknown) => fetch(`${B}/pay/${link.id}/start`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }).then(r => r.json());
+const l1 = await payLink({ method: 'PIX', coupon: 'NATAL20', customer: { name: 'Bia Costa', email: 'bia@x.com', taxId: '52998224725' } });
+const l2 = await payLink({ method: 'PIX', skipCustomer: true });
+assert.ok(l1.data && l2.data, JSON.stringify([l1, l2]));
+assert.equal((await sp.pix.get(l1.data.chargeId)).amount, 1500);
+assert.equal((await sp.pix.get(l2.data.chargeId)).customer, null);
+await sp.pix.simulatePayment(l1.data.chargeId); await sp.pix.simulatePayment(l2.data.chargeId);
+const linkNow = await sp2.paymentLinks.get({ externalId: 'campanha-1' });
+assert.equal(linkNow.status, 'ACTIVE'); assert.equal(linkNow.paidAmount, null);
+assert.ok((await fetch(`${B}/pay/${link.id}`).then(r => r.text())).includes('Cupom de desconto')); // continua aceitando
+await errv2(400, /publicId da cobrança individual/, 'POST', '/v2/payment-links/refund', { id: link.id });
+await errv2(400, /payment-links\/refund/, 'POST', '/v2/checkouts/refund', { id: l1.data.chargeId });
+const lref = await sp2.paymentLinks.refund(l1.data.chargeId, 'duplicado');
+assert.equal(lref.originalId, l1.data.chargeId); assert.equal(lref.amount, 1500);
+assert.equal((await sp2.paymentLinks.list()).data.length, 1);
+await waitEvents(7);
+const linkEvents = v2Events().slice(4).map(e => e.json);
+assert.deepEqual(linkEvents.map(e => e.event), ['checkout.completed', 'checkout.completed', 'checkout.refunded']);
+assert.ok(linkEvents.every(e => e.data.checkout.frequency === 'MULTIPLE_PAYMENTS' && e.data.checkout.status === 'ACTIVE'));
+assert.equal(linkEvents[0].data.payment.id, l1.data.chargeId);
+console.log('✔ v2 links de pagamento: vários clientes pagam o mesmo link, cupom, refund por pagamento');
+
+// ---------- checkout transparente ----------
+const tx = await sp2.transparents.create({ method: 'PIX', data: {
+  amount: 10000, description: 'Pedido 123', externalId: 'tx-1', coupon: 'BEMVINDO10', metadata: { pedidoId: 'tx-1' },
+  customer: { name: 'Carlos Dias', taxId: '529.982.247-25', email: 'carlos@x.com' }, utm: { source: 'newsletter', medium: 'email' },
+} });
+assert.ok(tx.id.startsWith('pix_char_')); assert.equal(tx.status, 'PENDING'); assert.equal(tx.amount, 9000); assert.equal(tx.platformFee, 81);
+assert.ok(isValidBrCode(tx.brCode!) && tx.brCodeBase64!.startsWith('data:image/png;base64,')); assert.equal(tx.customerId, maria.id);
+assert.equal((await sp2.transparents.create({ method: 'PIX', data: { amount: 10000, externalId: 'tx-1' } })).id, tx.id); // pendente: devolve a mesma
+assert.equal((await sp2.transparents.check(tx.id)).status, 'PENDING');
+await errv2(400, /CARD not available yet/, 'POST', '/v2/transparents/create', { method: 'CARD', data: { amount: 1000 } });
+await errv2(400, /expiresIn must be at least 300/, 'POST', '/v2/transparents/create', { method: 'PIX', data: { amount: 1000, expiresIn: 60 } });
+await errv2(400, /Invalid taxId/, 'POST', '/v2/transparents/create', { method: 'PIX', data: { amount: 1000, customer: { name: 'X', taxId: '1' } } });
+await errv2(400, /ensureSameTaxId requires/, 'POST', '/v2/transparents/create', { method: 'PIX', data: { amount: 1000, ensureSameTaxId: true } });
+await errv2(400, /Split/, 'POST', '/v2/transparents/create', { method: 'PIX', data: { amount: 1000, splits: [{ subAccountId: 'sacc_1', amount: 10 }] } });
+await errv2(400, /cannot make a transparent charge free/, 'POST', '/v2/transparents/create', { method: 'PIX', data: { amount: 1000, coupon: 'GRATIS' } });
+await errv2(400, /Could not find coupon XYZ/, 'POST', '/v2/transparents/create', { method: 'PIX', data: { amount: 1000, coupon: 'XYZ' } });
+await errv2(422, /data/, 'POST', '/v2/transparents/create', { method: 'PIX' });
+assert.equal((await sp2.transparents.simulatePayment(tx.id)).status, 'PAID');
+await errv2(400, /Pix QR Code not found/, 'POST', `/v2/transparents/simulate-payment?id=${tx.id}`);
+assert.equal((await sp2.coupons.get('BEMVINDO10')).redeemsCount, 2);
+await waitEvents(8);
+const evTx = v2Events()[7].json;
+assert.equal(evTx.event, 'transparent.completed'); assert.equal(evTx.data.transparent.id, tx.id); assert.equal(evTx.data.transparent.status, 'PAID');
+assert.deepEqual(evTx.data.transparent.metadata, { pedidoId: 'tx-1' }); assert.equal(evTx.data.payerInformation.utms.source, 'newsletter');
+const txRef = await sp2.transparents.refund(tx.id, 'pagou em dobro');
+assert.equal(txRef.originalId, tx.id); assert.equal((await sp2.transparents.get(tx.id)).status, 'REFUNDED');
+await errv2(400, /checkouts\/refund ou \/v2\/payment-links\/refund/, 'POST', '/v2/transparents/refund', { id: l2.data.chargeId });
+await waitEvents(9);
+assert.equal(v2Events()[8].json.event, 'transparent.refunded'); assert.equal(v2Events()[8].json.data.reason, 'pagou em dobro');
+
+const due2 = addMonths(todaySP(), 1);
+const txb = await sp2.transparents.create({ method: 'BOLETO', data: {
+  amount: 5000, dueDate: due2, description: 'Fatura', externalId: 'fatura-1',
+  customer: { name: 'Mariana Costa', taxId: '65822139000166' }, interest: { value: 100 }, fine: { value: 1000, type: 'FIXED' },
+} });
+assert.ok(txb.id.startsWith('bole_')); assert.equal(txb.method, 'BOLETO'); assert.equal(txb.dueDate, due2); assert.equal(txb.platformFee, 255);
+assert.match(txb.barCode!, /^\d{44}$/); assert.match(txb.identificationNumber!, /^\d{47}$/); assert.ok(isValidBarcode(txb.barCode!));
+assert.ok(txb.url.endsWith(`/pay/${txb.id}`) && isValidBrCode(txb.brCode!)); assert.deepEqual(txb.fine, { value: 1000, type: 'FIXED' });
+const txb2 = await sp2.transparents.create({ method: 'BOLETO', data: { amount: 300, customer: { name: 'Mariana Costa', taxId: '65822139000166' } } });
+assert.ok(txb2.dueDate! > todaySP()); // padrão: 3 dias úteis
+await errv2(400, /valor mínimo para boleto/, 'POST', '/v2/transparents/create', { method: 'BOLETO', data: { amount: 299, customer: { name: 'M', taxId: '65822139000166' } } });
+await errv2(400, /dueDate cannot be in the past/, 'POST', '/v2/transparents/create', { method: 'BOLETO', data: { amount: 500, dueDate: '2020-01-01', customer: { name: 'M', taxId: '65822139000166' } } });
+await errv2(400, /requires customer/, 'POST', '/v2/transparents/create', { method: 'BOLETO', data: { amount: 500 } });
+await errv2(400, /Identificador inválido/, 'POST', '/v2/transparents/refund', { id: txb.id });
+await errv2(400, /Pix QR Code not found/, 'GET', `/v2/transparents/check?id=${txb.id}`);
+assert.deepEqual((await sp2.transparents.list({ method: 'BOLETO' })).data.map(x => x.id).sort(), [txb.id, txb2.id].sort());
+assert.equal((await sp2.transparents.list({ externalId: 'tx-1' })).data[0].id, tx.id);
+assert.equal((await sp2.transparents.list()).data.length, 3); // só cobranças do checkout transparente
+// limite de usos do cupom
+await sp2.transparents.create({ method: 'PIX', data: { amount: 1000, coupon: 'UMAVEZ' } }).then(t => sp2.transparents.simulatePayment(t.id));
+await errv2(400, /Coupon usage limit reached/, 'POST', '/v2/transparents/create', { method: 'PIX', data: { amount: 1000, coupon: 'UMAVEZ' } });
+await sp2.coupons.toggle('NATAL20');
+await errv2(400, /Coupon is not active/, 'POST', '/v2/transparents/create', { method: 'PIX', data: { amount: 5000, coupon: 'NATAL20' } });
+console.log('✔ v2 checkout transparente: Pix e boleto, cupom, externalId, check, simulate-payment, refund, list');
+
+// ---------- permissões ----------
+assert.deepEqual(parsePermissions('customer:read, PRODUCT:CREATE'), ['CUSTOMER:READ', 'PRODUCT:CREATE']);
+assert.throws(() => parsePermissions(['NADA:X']), /Permissões desconhecidas/);
+const readKey = generateApiKey('test');
+await store.createApiKey({ id: newId('key'), merchantId, mode: 'test', hash: hashKey(readKey), prefix: '', permissions: ['CUSTOMER:READ'] });
+assert.equal((await okv2('GET', '/v2/customers/list', undefined, readKey)).length, 2);
+await errv2(401, /^Insufficient permissions$/, 'POST', '/v2/products/create', { externalId: 'p', name: 'p', price: 100 }, readKey);
+await errv2(401, /^Insufficient permissions$/, 'POST', '/v2/transparents/refund', { id: tx.id }, readKey);
+const v1Denied = await fetch(`${B}/v1/pix/charges`, { headers: { Authorization: `Bearer ${readKey}` } });
+assert.equal(v1Denied.status, 401);
+const liveKey = generateApiKey('live');
+await store.createApiKey({ id: newId('key'), merchantId, mode: 'live', hash: hashKey(liveKey), prefix: '' });
+await errv2(400, /only available in dev mode/, 'POST', `/v2/transparents/simulate-payment?id=${tx.id}`, undefined, liveKey);
+assert.equal((await okv2('GET', '/v2/products/list', undefined, liveKey)).length, 0); // ambientes separados
+console.log('✔ v2 permissões por chave (401 Insufficient permissions) e ambientes teste/produção separados');
+
+// ---------- limite de requisições ----------
+const busyId = newId('mer');
+await store.createMerchant({ id: busyId, name: 'Busy', webhookUrl: null, webhookSecret: generateWebhookSecret() });
+const busyKey = generateApiKey('test');
+await store.createApiKey({ id: newId('key'), merchantId: busyId, mode: 'test', hash: hashKey(busyKey), prefix: '' });
+const burst = await Promise.all(Array.from({ length: 120 }, () => fetch('http://localhost:4012/v2/coupons/list', { headers: { Authorization: `Bearer ${busyKey}` } })
+  .then(async r => ({ status: r.status, body: await r.json(), headers: r.headers }))));
+assert.equal(burst[0].headers.get('ratelimit-limit'), '100');
+const limited = burst.filter(r => r.status === 429);
+assert.ok(limited.length >= 1, 'esperava 429');
+assert.equal(limited[0].body.error, 'Too many requests'); assert.equal(limited[0].headers.get('ratelimit-remaining'), '0');
+console.log(`✔ v2 limite: 100 req/s por lojista (${limited.length} de 120 recusadas com 429)`);
+
+// ---------- docs ----------
+const docs2 = await fetch(`${B}/docs`).then(r => r.text());
+for (const r of ['/v2/products/create', '/v2/customers/create', '/v2/coupons/create', '/v2/checkouts/create', '/v2/payment-links/create', '/v2/transparents/create', 'checkout.completed', 'Insufficient permissions'])
+  assert.ok(docs2.includes(r), r);
+console.log('✔ /docs com a seção v2\n\n🎯 Todos os testes passaram');
+
+api.close(); apiLimited.close(); hook.close();
 process.exit(0);

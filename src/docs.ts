@@ -96,6 +96,100 @@ await sp.boletos.getCarne(carne.carnetId); // parcelas pagas e pendentes`)}`],
     ['saldo', 'Saldo', `
       <p><span class="m get">GET</span> <code>/v1/merchant/balance</code>. Valor bruto recebido, taxas, líquido e cobranças pendentes.</p>
       ${code('json', `{ "data": { "paidCount": 2, "gross": 11000, "fees": ${FEES.pix + FEES.boleto}, "net": ${11000 - FEES.pix - FEES.boleto}, "pendingCount": 3, "pendingAmount": 25000 }, "error": null }`)}`],
+    ['v2', 'API v2: visão geral', `
+      <p class="lead">A v2 reúne catálogo, clientes, cupons, checkout pronto, links de pagamento e checkout transparente. Usa a mesma chave da v1 e responde sempre em <code>{ "data": ..., "success": true, "error": null }</code>.</p>
+      ${code('bash', `curl ${B}/v2/products/list -H "Authorization: Bearer sp_test_..."`)}
+      <table><tr><th>HTTP</th><th>Quando</th></tr>
+      <tr><td>200</td><td>Deu certo</td></tr>
+      <tr><td>400</td><td>Regra de negócio recusou ou o registro não existe (ex.: <code>Customer not found</code>)</td></tr>
+      <tr><td>401</td><td><code>Unauthorized</code>, <code>Invalid or inactive API key</code> ou <code>Insufficient permissions</code></td></tr>
+      <tr><td>422</td><td>Corpo fora do formato: campo faltando ou de tipo errado (a mensagem diz qual)</td></tr>
+      <tr><td>429</td><td>Mais de 100 requisições por segundo na loja</td></tr></table>
+      <p>Toda resposta traz <code>RateLimit-Limit</code>, <code>RateLimit-Remaining</code> e <code>RateLimit-Reset</code>.</p>
+      <p><b>Listas</b> aceitam <code>limit</code> (1 a 100, padrão 100), <code>after</code> e <code>before</code> (cursor) e <code>startDate</code>/<code>endDate</code> (<code>YYYY-MM-DD</code>, horário de Brasília). A resposta traz <code>pagination: { hasMore, next, before }</code>; para a próxima página, envie <code>after=next</code>.</p>
+      <div class="note">Valores em centavos. Cartão ainda não está disponível: pedidos com <code>CARD</code> recebem 400 <code>CARD not available yet</code>.</div>`],
+    ['v2-produtos', 'Produtos', `
+      <p>Cadastre o que você vende e use nos checkouts e links. O <code>externalId</code> é o código do produto no seu sistema e não se repete.</p>
+      ${code('bash', `curl -X POST ${B}/v2/products/create -H "Authorization: Bearer sp_test_..." -H "Content-Type: application/json" \\
+  -d '{"externalId":"camiseta-premium","name":"Camiseta Premium","price":8990,"currency":"BRL"}'`)}
+      <table><tr><th>Rota</th><th></th></tr>
+      <tr><td><span class="m post">POST</span> <code>/v2/products/create</code></td><td><code>externalId</code>, <code>name</code>, <code>price</code>, <code>currency</code> e, se quiser, <code>description</code>, <code>imageUrl</code>, <code>cycle</code> (<code>WEEKLY</code>, <code>MONTHLY</code>, <code>QUARTERLY</code>, <code>SEMIANNUALLY</code>, <code>ANNUALLY</code>) e <code>trialDays</code>. O ciclo fica guardado para as assinaturas, que chegam numa próxima fase.</td></tr>
+      <tr><td><span class="m get">GET</span> <code>/v2/products/list</code></td><td>Filtros: <code>id</code>, <code>externalId</code>, <code>name</code>, <code>status</code> (<code>ACTIVE</code> ou <code>ARCHIVED</code>)</td></tr>
+      <tr><td><span class="m get">GET</span> <code>/v2/products/get</code></td><td>Por <code>id</code>, <code>externalId</code> ou <code>name</code></td></tr>
+      <tr><td><span class="m post">POST</span> <code>/v2/products/delete?id=</code></td><td>Arquiva o produto: ele sai da lista e não entra em checkouts novos</td></tr></table>`],
+    ['v2-clientes', 'Clientes', `
+      <p><span class="m post">POST</span> <code>/v2/customers/create</code>. Só <code>email</code> é obrigatório. Se o cliente já existe (procuramos pelo CPF/CNPJ, depois pelo e-mail, depois pelo celular), os dados são atualizados e o cadastro existente volta. O <code>metadata</code> não muda depois de criado e só aceita texto.</p>
+      ${code('json', `{ "email": "joao@exemplo.com", "name": "João Silva", "taxId": "111.444.777-35", "cellphone": "(11) 99999-9999",
+  "zipCode": "01310-100", "metadata": { "plano": "premium" } }`)}
+      <p>Também: <span class="m get">GET</span> <code>/v2/customers/list</code>, <span class="m get">GET</span> <code>/v2/customers/get</code> (por <code>id</code>, <code>email</code> ou <code>taxId</code>) e <span class="m post">POST</span> <code>/v2/customers/delete?id=</code>, que tira o cliente da lista sem apagar as cobranças dele.</p>`],
+    ['v2-cupons', 'Cupons', `
+      <p><span class="m post">POST</span> <code>/v2/coupons/create</code>. O código vira o <code>id</code> do cupom e é guardado em maiúsculas. Criar de novo com o mesmo código devolve o cupom existente.</p>
+      ${code('json', `{ "code": "BEMVINDO10", "discountKind": "PERCENTAGE", "discount": 1000, "maxRedeems": -1 }`)}
+      <table><tr><th>Campo</th><th></th></tr>
+      <tr><td><code>discountKind</code></td><td><code>PERCENTAGE</code>: <code>discount</code> em centésimos de ponto percentual (<code>1000</code> = 10%, máximo <code>10000</code>). <code>FIXED</code>: <code>discount</code> em centavos (mínimo <code>100</code>).</td></tr>
+      <tr><td><code>maxRedeems</code></td><td><code>-1</code> = sem limite. Cada pagamento confirmado conta um uso.</td></tr>
+      <tr><td><code>startsAt</code>, <code>expiresAt</code></td><td>Opcionais, ISO 8601 (ex.: <code>2026-12-31T23:59:59-03:00</code>), a partir do dia seguinte</td></tr></table>
+      <p>Também: <span class="m get">GET</span> <code>/v2/coupons/list</code>, <span class="m get">GET</span> <code>/v2/coupons/get?id=</code>, <span class="m post">POST</span> <code>/v2/coupons/toggle</code> (<code>{"id":"BEMVINDO10"}</code>, alterna entre <code>ACTIVE</code> e <code>DISABLED</code>) e <span class="m post">POST</span> <code>/v2/coupons/delete?id=</code>.</p>
+      <div class="note">No checkout e no link, o cliente só pode usar os códigos listados em <code>coupons</code>. Sem a lista, o campo de cupom não aparece. Um cupom de 100% fecha o checkout sem cobrança, com status <code>REDEEMED</code>.</div>`],
+    ['v2-checkout', 'Checkout pronto', `
+      <p><span class="m post">POST</span> <code>/v2/checkouts/create</code>. Você envia os produtos e recebe a <code>url</code> de uma página de pagamento com a lista de itens, o campo de cupom, os dados do cliente e a escolha entre Pix e boleto. Cada checkout aceita um pagamento.</p>
+      ${code('ts', `const checkout = await sp.v2.checkouts.create({
+  items: [{ id: 'prod_...', quantity: 1 }],     // id ou externalId do produto
+  methods: ['PIX', 'BOLETO'],                   // padrão: ['PIX']
+  coupons: ['BEMVINDO10'],
+  externalId: 'pedido-123',                     // repetir devolve o mesmo checkout
+  completionUrl: 'https://seusite.com/obrigado',
+  metadata: { pedido: 123 },
+});
+checkout.url; // envie ao cliente`)}
+      <table><tr><th>Campo</th><th></th></tr>
+      <tr><td><code>customerId</code></td><td>Cliente cadastrado com nome, e-mail e CPF/CNPJ: a página não pede os dados de novo</td></tr>
+      <tr><td><code>dueDate</code>, <code>interest</code>, <code>fine</code></td><td>Só com <code>BOLETO</code>. <code>interest.value</code> em centésimos de % ao mês (<code>100</code> = 1%); <code>fine</code> com <code>type</code> <code>PERCENTAGE</code> (centésimos de %, até 2%) ou <code>FIXED</code> (centavos). Sem <code>dueDate</code>, o boleto vence em 3 dias úteis.</td></tr>
+      <tr><td><code>returnUrl</code>, <code>completionUrl</code></td><td>Link "Voltar" e link depois do pagamento</td></tr></table>
+      <p>Status: <code>PENDING</code>, <code>PAID</code>, <code>REFUNDED</code> ou <code>REDEEMED</code>. Também: <span class="m get">GET</span> <code>/v2/checkouts/list</code> (filtros <code>status</code>, <code>externalId</code>, <code>customerId</code>), <span class="m get">GET</span> <code>/v2/checkouts/get</code> (por <code>id</code>, <code>externalId</code> ou <code>customerId</code>) e <span class="m post">POST</span> <code>/v2/checkouts/refund</code>.</p>
+      <p><b>UTM:</b> acrescente <code>utm_source</code>, <code>utm_medium</code>, <code>utm_campaign</code>, <code>utm_term</code> e <code>utm_content</code> à <code>url</code>. Os valores ficam no pagamento e chegam no webhook. Com <code>?skip_customer=true</code>, o Pix sai sem pedir os dados do cliente.</p>`],
+    ['v2-links', 'Links de pagamento', `
+      <p><span class="m post">POST</span> <code>/v2/payment-links/create</code>. Mesmo corpo do checkout, sem <code>customerId</code>. O link fica <code>ACTIVE</code> e aceita pagamentos de quantos clientes quiser: cada pagamento gera um webhook <code>checkout.completed</code> com o id dele em <code>data.payment.id</code>.</p>
+      <p>Também: <span class="m get">GET</span> <code>/v2/payment-links/list</code>, <span class="m get">GET</span> <code>/v2/payment-links/get</code> e <span class="m post">POST</span> <code>/v2/payment-links/refund</code>, que recebe o id do pagamento (<code>pix_char_...</code>), não o do link.</p>`],
+    ['v2-transparente', 'Checkout transparente', `
+      <p><span class="m post">POST</span> <code>/v2/transparents/create</code>. Gera o Pix ou o boleto na hora, para você mostrar dentro do seu site ou app.</p>
+      ${code('json', `{ "method": "PIX",
+  "data": { "amount": 10000, "description": "Pedido 123", "expiresIn": 3600, "externalId": "pedido-123",
+            "customer": { "name": "Maria", "taxId": "529.982.247-25", "email": "maria@x.com" },
+            "coupon": "BEMVINDO10", "metadata": { "pedido": 123 }, "utm": { "source": "newsletter" } } }`)}
+      <p>Pix devolve <code>brCode</code> (copia e cola) e <code>brCodeBase64</code> (QR Code). Boleto (<code>"method": "BOLETO"</code>, mínimo R$ 3,00, <code>customer</code> com nome e CPF/CNPJ obrigatório) devolve também <code>barCode</code>, <code>identificationNumber</code> (linha digitável) e <code>url</code>. Repetir o <code>externalId</code> de um Pix ainda pendente devolve o mesmo Pix.</p>
+      <p>Também: <span class="m get">GET</span> <code>/v2/transparents/list</code>, <span class="m get">GET</span> <code>/v2/transparents/get?id=</code>, <span class="m get">GET</span> <code>/v2/transparents/check?id=</code> (status do Pix), <span class="m post">POST</span> <code>/v2/transparents/simulate-payment?id=</code> (só com <code>sp_test_</code>) e <span class="m post">POST</span> <code>/v2/transparents/refund</code>.</p>`],
+    ['v2-reembolso', 'Reembolso', `
+      <p>Sempre do valor total, só para Pix pago. Boleto não tem reembolso.</p>
+      ${code('http', `POST /v2/checkouts/refund      { "id": "bill_...", "reason": "Pedido cancelado" }
+POST /v2/payment-links/refund  { "id": "pix_char_..." }
+POST /v2/transparents/refund   { "id": "pix_char_..." }`)}
+      <p>Com chave de teste o reembolso é imediato. Em produção, a devolução é pedida ao banco (exige <code>PIX_PROVIDER=efi</code>). A resposta traz <code>id</code> (<code>tran_...</code>), <code>status</code>, <code>amount</code>, <code>reason</code> e <code>originalId</code>.</p>`],
+    ['v2-webhooks', 'Webhooks da v2', `
+      <p>As cobranças da v2 usam a mesma URL e a mesma assinatura (<code>X-SniperPay-Signature</code>) da v1, com estes eventos:</p>
+      <table><tr><th>Evento</th><th>Quando</th></tr>
+      <tr><td><code>checkout.completed</code></td><td>Pagamento confirmado num checkout ou link (também no cupom de 100%)</td></tr>
+      <tr><td><code>checkout.refunded</code></td><td>Pagamento de checkout ou link reembolsado</td></tr>
+      <tr><td><code>transparent.completed</code></td><td>Cobrança do checkout transparente paga</td></tr>
+      <tr><td><code>transparent.refunded</code></td><td>Cobrança do checkout transparente reembolsada</td></tr></table>
+      ${code('json', `{ "id": "log_...", "event": "checkout.completed", "apiVersion": 2, "devMode": false,
+  "data": {
+    "checkout": { "id": "bill_...", "externalId": "pedido-123", "amount": 10000, "status": "PAID", "frequency": "ONE_TIME", ... },
+    "customer": { "id": "cust_...", "name": "Maria", "email": "maria@x.com", "taxId": "529.***.247-**" },
+    "payerInformation": { "method": "PIX", "utms": { "source": "instagram", "medium": null, ... } },
+    "payment": { "id": "pix_char_...", "method": "PIX", "amount": 10000 } } }`)}
+      <p>Nos eventos de reembolso vem também <code>data.reason</code>.</p>`],
+    ['v2-permissoes', 'Permissões das chaves', `
+      <p>Cada chave pode ter só as permissões que a integração usa. Chaves sem lista têm acesso total. Sem a permissão da rota, a API responde 401 <code>Insufficient permissions</code>. As permissões não mudam depois: para trocar o acesso, emita outra chave.</p>
+      <table><tr><th>Permissão</th><th>Rotas</th></tr>
+      <tr><td><code>PRODUCT:CREATE</code> · <code>READ</code> · <code>DELETE</code></td><td>produtos</td></tr>
+      <tr><td><code>CUSTOMER:CREATE</code> · <code>READ</code> · <code>DELETE</code></td><td>clientes</td></tr>
+      <tr><td><code>COUPON:CREATE</code> · <code>READ</code> · <code>UPDATE</code> · <code>DELETE</code></td><td>cupons (<code>UPDATE</code> = toggle)</td></tr>
+      <tr><td><code>CHECKOUT:CREATE</code> · <code>READ</code></td><td>checkouts e links de pagamento</td></tr>
+      <tr><td><code>TRANSPARENT:CREATE</code> · <code>READ</code></td><td>checkout transparente (inclui simulate-payment)</td></tr>
+      <tr><td><code>REFUND:CREATE</code></td><td>os três reembolsos</td></tr>
+      <tr><td><code>V1:ALL</code></td><td>todas as rotas <code>/v1</code></td></tr></table>
+      ${code('bash', `npm run create-key -- --merchant mer_... --mode live --permissions CHECKOUT:CREATE,CHECKOUT:READ`)}`],
     ['erros', 'Erros', `
       <table><tr><th>HTTP</th><th>Significado</th></tr>
       <tr><td>400</td><td>Campo inválido (a mensagem diz qual)</td></tr>
@@ -103,7 +197,8 @@ await sp.boletos.getCarne(carne.carnetId); // parcelas pagas e pendentes`)}`],
       <tr><td>403</td><td>Ação só permitida em teste</td></tr>
       <tr><td>404</td><td>Cobrança não encontrada</td></tr>
       <tr><td>409</td><td>A cobrança não está mais pendente</td></tr>
-      <tr><td>501</td><td>Recurso ainda não habilitado na sua conta</td></tr></table>`],
+      <tr><td>501</td><td>Recurso ainda não habilitado na sua conta</td></tr></table>
+      <p>Estes códigos valem para a v1. A v2 segue a tabela em <a href="#v2">API v2: visão geral</a>.</p>`],
   ];
 
   const nav = sections.map(([id, t]) => `<a href="#${id}">${t}</a>`).join('');
@@ -113,7 +208,7 @@ await sp.boletos.getCarne(carne.carnetId); // parcelas pagas e pendentes`)}`],
 <html lang="pt-BR"><head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Documentação · SniperPay</title>
-${brandHead({ title: 'Documentação · SniperPay', description: 'API de Pix, boleto e carnê: guia completo com exemplos.', baseUrl: B, path: '/docs' })}
+${brandHead({ title: 'Documentação · SniperPay', description: 'API de Pix, boleto, carnê, checkout e links de pagamento: guia completo com exemplos.', baseUrl: B, path: '/docs' })}
 <style>
   :root{--bg:#030602;--panel:#0a0d09;--line:#1f231d;--txt:#ecece8;--mut:#9a9a92;--acc:#c9c9b4;--ok:#4ade80;--warn:#e5c07b}
   *{box-sizing:border-box;margin:0}
@@ -139,6 +234,7 @@ ${brandHead({ title: 'Documentação · SniperPay', description: 'API de Pix, bo
   th,td{text-align:left;padding:9px 10px;border-bottom:1px solid var(--line);vertical-align:top} th{color:var(--mut);font-weight:600;font-size:12px;text-transform:uppercase;letter-spacing:.6px}
   .note{background:var(--panel);border-left:3px solid var(--acc);padding:10px 14px;border-radius:8px;margin:14px 0;font-size:14px}
   .note.warn{border-color:var(--warn)}
+  main a{color:var(--txt);text-underline-offset:3px}
   .m{font:700 11px ui-monospace,monospace;padding:2px 6px;border-radius:5px;margin-right:4px}
   .post{background:#1d2b14;color:#a3e07a} .get{background:#14232b;color:#7ac4e0} .put{background:#2b2414;color:#e0c47a}
   .fees{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:12px;margin:16px 0}
@@ -147,7 +243,7 @@ ${brandHead({ title: 'Documentação · SniperPay', description: 'API de Pix, bo
   .fee small{color:var(--mut)}
   @media(max-width:820px){.wrap{grid-template-columns:1fr} nav{position:static;height:auto;display:flex;gap:4px;overflow-x:auto;border-right:0;border-bottom:1px solid var(--line);padding:10px} nav a{white-space:nowrap} main{padding:16px 18px 60px}}
 </style></head><body>
-<header><img src="/logo.png" alt="SniperPay"><span class="t">Documentação da API</span><span class="v">v1.1</span></header>
+<header><img src="/logo.png" alt="SniperPay"><span class="t">Documentação da API</span><span class="v">v1 · v2</span></header>
 <div class="wrap"><nav>${nav}</nav><main>${body}</main></div>
 <script>
   document.querySelectorAll('.cp').forEach(b=>b.onclick=()=>{navigator.clipboard.writeText(b.nextElementSibling.innerText);b.textContent='Copiado';setTimeout(()=>b.textContent='Copiar',1500)});
