@@ -65,7 +65,7 @@ assert.ok(isValidBrCode(st.brCode) && st.brCode.includes('financeiro@vertal.comp
 console.log('✔ QR Pix com valor fixo');
 
 // cobrança Pix
-const charge = await sp.pix.create({ amount: 1000, description: 'Plano KUBO Vibe', metadata: { pedido: 42 } });
+const charge = await sp.pix.create({ amount: 1000, description: 'Plano VERTAL', metadata: { pedido: 42 } });
 assert.equal(charge.status, 'PENDING'); assert.equal(charge.fee, 81); assert.equal(charge.netAmount, 919);
 assert.ok(isValidBrCode(charge.brCode!) && charge.brCode!.includes('financeiro@vertal.company'));
 await assert.rejects(sp.pix.create({ amount: 50 }), /mínimo/);
@@ -85,7 +85,7 @@ assert.ok(isValidBrCode(bol.brCode!)); // boleto híbrido: também paga com Pix
 console.log('✔ Boleto:', bol.boleto!.digitableLine);
 
 // carnê
-const car = await sp.boletos.createCarne({ totalAmount: 120000, installments: 12, firstDueDate: due, description: 'Curso KUBO', customer });
+const car = await sp.boletos.createCarne({ totalAmount: 120000, installments: 12, firstDueDate: due, description: 'Curso VERTAL', customer });
 assert.equal(car.parcels.length, 12);
 assert.equal(car.parcels.reduce((s, p) => s + p.amount, 0), 120000);
 assert.equal(car.parcels[11].boleto!.dueDate, addMonths(due, 11));

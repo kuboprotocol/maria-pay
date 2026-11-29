@@ -56,11 +56,11 @@ npm test             # teste ponta a ponta (API + SDK + webhook assinado)
    Para cadastrar um lojista e receber as chaves `sp_test_` e `sp_live_`:
    ```bash
    curl -X POST https://SEU_HOST/admin/merchants -H "Authorization: Bearer $ADMIN_TOKEN" \
-     -H "Content-Type: application/json" -d '{"name":"KUBO Vibe"}'
+     -H "Content-Type: application/json" -d '{"name":"VERTAL COMPANY"}'
    ```
    Ou pela linha de comando:
    ```bash
-   npm run create-key -- --name "KUBO Vibe" --mode test
+   npm run create-key -- --name "VERTAL COMPANY" --mode test
    npm run create-key -- --merchant mer_XXXX --mode live
    ```
 4. Faça o deploy no Railway (o `Dockerfile` já está incluído) com as mesmas variáveis.
