@@ -17,6 +17,8 @@ export interface PixProvider {
   getStatus(txid: string): Promise<{ paid: boolean; endToEndId?: string } | null>;
   /** cria uma chave Pix aleatória (EVP) no PSP, se suportado */
   createRandomKey?(): Promise<string>;
+  /** devolução (reembolso) de um Pix recebido, se suportado pelo PSP */
+  refund?(input: { endToEndId: string; refundId: string; amountCents: number; reason?: string }): Promise<{ providerId: string; status: 'COMPLETE' | 'PROCESSING' }>;
 }
 
 export interface BoletoCustomer { name: string; taxId: string; email?: string; cellphone?: string }

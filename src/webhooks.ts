@@ -16,8 +16,13 @@ const RETRIES_MS = [0, 5_000, 30_000, 120_000];
 
 /** Envia evento ao lojista com assinatura HMAC e retentativas. Não bloqueia a requisição. */
 export function dispatchWebhook(merchant: Merchant, event: string, data: unknown) {
+  dispatchWebhookPayload(merchant, event, { event, data, sentAt: new Date().toISOString() });
+}
+
+/** Envia um corpo pronto (usado pelos eventos da v2, que têm envelope próprio). Mesma assinatura e retentativas. */
+export function dispatchWebhookPayload(merchant: Merchant, event: string, payload: unknown) {
   if (!merchant.webhookUrl || !merchant.webhookSecret) return;
-  const body = JSON.stringify({ event, data, sentAt: new Date().toISOString() });
+  const body = JSON.stringify(payload);
   const attempt = async (n: number): Promise<void> => {
     const ts = String(Math.floor(Date.now() / 1000));
     try {

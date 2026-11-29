@@ -69,6 +69,16 @@ export function efiProvider(): PixProvider {
       const r = await call('POST', '/v2/gn/evp');
       return r.chave as string;
     },
+    // Devolução Pix (padrão Bacen): PUT /v2/pix/:e2eId/devolucao/:id — id com até 35 caracteres [a-zA-Z0-9]
+    async refund({ endToEndId, refundId, amountCents, reason }) {
+      const id = refundId.replace(/[^A-Za-z0-9]/g, '').slice(0, 35);
+      const r = await call('PUT', `/v2/pix/${encodeURIComponent(endToEndId)}/devolucao/${id}`, {
+        valor: (amountCents / 100).toFixed(2),
+        ...(reason ? { descricao: reason.slice(0, 140) } : {}),
+      });
+      if (r.status === 'NAO_REALIZADO') throw new Error(`Efí recusou a devolução: ${r.motivo ?? 'NAO_REALIZADO'}`);
+      return { providerId: String(r.rtrId ?? r.id ?? id), status: r.status === 'DEVOLVIDO' ? 'COMPLETE' : 'PROCESSING' };
+    },
   };
 }
 

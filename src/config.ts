@@ -20,4 +20,6 @@ export const config = {
   pspWebhookToken: process.env.PSP_WEBHOOK_TOKEN ?? '',
   publicUrl: process.env.PUBLIC_URL ?? '',
   adminToken: process.env.ADMIN_TOKEN ?? '',
+  /** requisições por segundo por lojista (todas as chaves somadas) */
+  rateLimitPerSecond: Number(process.env.RATE_LIMIT_PER_SECOND ?? 100),
 };
