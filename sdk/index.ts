@@ -1,6 +1,13 @@
 // SDK oficial SniperPay — zero dependências (Node 18+, Deno, Bun, Edge)
 import { createHmac, timingSafeEqual } from 'node:crypto';
 
+/**
+ * Chave pública de assinatura dos webhooks da SniperPay. Igual para todas as contas:
+ * X-Webhook-Signature = base64(HMAC-SHA256(corpo cru, esta chave)).
+ */
+export const SNIPERPAY_WEBHOOK_PUBLIC_KEY =
+  '5I3sRLuE2aSbSx3PtKzAiWgfK39zN2hp8B7Jhi2xn3QUmpT14ZIaWGNXsm6upvRFoiszscwi9CntL1k3reX0DM6PPam89xz0may1j6cccdmAsd59lsec334CMusPBNcQMGajPLSnMbJO8vm7ERYauGYRB1aJjZkQLwUsYoXl72uRhApzI1l10lYR2QbH33ldJEJfCZfBsYa9KacCigrqIKMh1pUk5oU7362svTjneZskovToAXpx4RuShiBlrEfn';
+
 export type ChargeStatus = 'PENDING' | 'PAID' | 'EXPIRED' | 'CANCELLED' | 'REFUNDED';
 
 export interface BoletoInfo {
@@ -130,6 +137,20 @@ export interface V2Transparent {
   barCode?: string; identificationNumber?: string; dueDate?: string; interest?: Interest | null; fine?: Fine | null;
   expiresAt: string; createdAt: string; updatedAt: string; paidAt: string | null; metadata: Record<string, unknown>;
 }
+export type WebhookEvent =
+  | 'checkout.completed' | 'checkout.refunded' | 'checkout.disputed' | 'checkout.lost'
+  | 'transparent.completed' | 'transparent.refunded' | 'transparent.disputed' | 'transparent.lost'
+  | 'subscription.completed' | 'subscription.trial_started' | 'subscription.cancelled' | 'subscription.renewed'
+  | 'payout.completed' | 'payout.failed' | 'transfer.completed' | 'transfer.failed' | 'pix_key.received' | 'pix_key.refunded';
+export interface CreateWebhook {
+  name: string;
+  /** URL HTTPS pública */
+  endpoint: string;
+  /** 32+ caracteres; sem ele, a SniperPay gera um e devolve em `secret` só nesta resposta */
+  secret?: string;
+  events: WebhookEvent[];
+}
+export interface V2Webhook { id: string; name: string; endpoint: string; events: WebhookEvent[]; devMode: boolean; v2: true; createdAt: string; updatedAt: string; secret?: string }
 export interface V2Refund { id: string; status: 'COMPLETE' | 'PROCESSING'; amount: number; reason: string | null; originalId: string; createdAt: string }
 
 export class SniperPayError extends Error {
@@ -193,7 +214,8 @@ export class SniperPay {
   };
 
   fees = () => this.req<{ method: string; fee: number; feeFormatted: string; chargedWhen: string }[]>('GET', '/v1/fees');
-  balance = () => this.req<{ paidCount: number; gross: number; fees: number; net: number; pendingCount: number; pendingAmount: number }>('GET', '/v1/merchant/balance');
+  /** saldo: net = gross - fees - refunded (a taxa da venda reembolsada não volta) */
+  balance = () => this.req<{ paidCount: number; gross: number; fees: number; refundedCount: number; refunded: number; net: number; pendingCount: number; pendingAmount: number }>('GET', '/v1/merchant/balance');
 
   /** API v2: produtos, clientes, cupons, checkout, links de pagamento e checkout transparente */
   v2 = {
@@ -241,19 +263,55 @@ export class SniperPay {
       simulatePayment: (id: string) => this.req<V2Transparent>('POST', '/v2/transparents/simulate-payment' + this.qs({ id })),
       refund: (id: string, reason?: string) => this.req<V2Refund>('POST', '/v2/transparents/refund', { id, reason }),
     },
+    webhooks: {
+      create: (input: CreateWebhook) => this.req<V2Webhook>('POST', '/v2/webhooks/create', input),
+      list: (p?: ListParams & { search?: string }) => this.page<V2Webhook>('/v2/webhooks/list', p),
+      get: (id: string) => this.req<V2Webhook>('GET', '/v2/webhooks/get' + this.qs({ id })),
+      delete: async (id: string) => { await this.raw<undefined>('POST', '/v2/webhooks/delete' + this.qs({ id })); },
+    },
   };
 
   webhooks = {
     setUrl: (url: string | null) => this.req<{ url: string | null; secret: string }>('PUT', '/v1/merchant/webhook', { url }),
   };
 
-  /** Valida a assinatura de um webhook recebido. Use o corpo CRU (string), não o JSON parseado. */
-  static verifyWebhook(rawBody: string, headers: { timestamp: string; signature: string }, secret: string, toleranceSec = 300): boolean {
-    if (Math.abs(Date.now() / 1000 - Number(headers.timestamp)) > toleranceSec) return false;
-    const expected = Buffer.from('sha256=' + createHmac('sha256', secret).update(`${headers.timestamp}.${rawBody}`).digest('hex'));
-    const got = Buffer.from(headers.signature);
-    return expected.length === got.length && timingSafeEqual(expected, got);
+  /**
+   * Confere um webhook recebido: o secret (header X-Webhook-Secret ou ?webhookSecret=) em tempo constante
+   * e a assinatura X-Webhook-Signature sobre o corpo CRU (antes do JSON.parse).
+   *
+   *   SniperPay.verifyWebhook(rawBody, {
+   *     secret: req.get('X-Webhook-Secret') ?? req.query.webhookSecret,
+   *     signature: req.get('X-Webhook-Signature'),
+   *   }, process.env.SNIPERPAY_WEBHOOK_SECRET!)
+   *
+   * Compatível com o formato antigo da v1: passe { timestamp, signature } com X-SniperPay-Timestamp/Signature.
+   */
+  static verifyWebhook(
+    rawBody: string | Uint8Array,
+    received: { secret?: string | null; signature?: string | null } | { timestamp: string; signature: string },
+    expectedSecret: string,
+    opts: { publicKey?: string; toleranceSec?: number } = {},
+  ): boolean {
+    if ('timestamp' in received) {
+      const tol = opts.toleranceSec ?? 300;
+      if (Math.abs(Date.now() / 1000 - Number(received.timestamp)) > tol) return false;
+      const body = typeof rawBody === 'string' ? rawBody : Buffer.from(rawBody).toString('utf8');
+      return safeEqual('sha256=' + createHmac('sha256', expectedSecret).update(`${received.timestamp}.${body}`).digest('hex'), received.signature);
+    }
+    if (!received.secret || !received.signature || !expectedSecret) return false;
+    return safeEqual(received.secret, expectedSecret) && SniperPay.verifyWebhookSignature(rawBody, received.signature, opts.publicKey);
   }
+
+  /** Só a assinatura: base64(HMAC-SHA256(corpo cru, chave pública da SniperPay)) === X-Webhook-Signature */
+  static verifyWebhookSignature(rawBody: string | Uint8Array, signature: string, publicKey = SNIPERPAY_WEBHOOK_PUBLIC_KEY): boolean {
+    const expected = createHmac('sha256', publicKey).update(rawBody).digest('base64');
+    return safeEqual(expected, signature ?? '');
+  }
+}
+
+function safeEqual(a: string, b: string) {
+  const A = Buffer.from(a, 'utf8'), B = Buffer.from(b, 'utf8');
+  return A.length === B.length && timingSafeEqual(A, B);
 }
 
 export default SniperPay;

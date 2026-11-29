@@ -17,7 +17,7 @@ import { staticProvider } from './providers/static.js';
 import type { BoletoProvider, BoletoResult, PixProvider } from './providers/types.js';
 import type { Charge, Store } from './store.js';
 import { isTaxId, pixKeyType, todaySP } from './validate.js';
-import { dispatchWebhook } from './webhooks.js';
+import { dispatchWebhook, validateWebhookUrl } from './webhooks.js';
 import { HttpError } from './errors.js';
 import { hasPermission, rateLimiter } from './permissions.js';
 import { createV2 } from './v2.js';
@@ -27,7 +27,14 @@ type C = Context<{ Variables: Vars }>;
 
 export { HttpError };
 
-export function createApp(store: Store, opts: { rateLimitPerSecond?: number } = {}) {
+export interface AppOptions {
+  rateLimitPerSecond?: number;
+  /** aceita URL de webhook http:// e localhost. Só para testes e modo memória; em produção, só HTTPS público. */
+  allowInsecureWebhooks?: boolean;
+}
+
+export function createApp(store: Store, opts: AppOptions = {}) {
+  const allowInsecureWebhooks = opts.allowInsecureWebhooks ?? config.allowInsecureWebhooks;
   // ---------- Provedores ----------
   const pix: Record<string, PixProvider> = {
     test: staticProvider(config.pixKey || 'teste@sniperpay.dev', true),
@@ -45,7 +52,7 @@ export function createApp(store: Store, opts: { rateLimitPerSecond?: number } = 
     throw new HttpError(501, 'Boleto em produção exige BOLETO_PROVIDER=efi');
   };
   const merchantKey = async (merchantId: string, mode: Mode) => (await store.listPixKeys(merchantId, mode))[0]?.key;
-  const v2 = createV2({ store, pixFor, boletoFor, merchantKey, baseUrl: () => baseUrl(), refresh: ch => refresh(ch), markPaid: (ch, e) => markPaid(ch, e) });
+  const v2 = createV2({ store, pixFor, boletoFor, merchantKey, baseUrl: () => baseUrl(), refresh: ch => refresh(ch), markPaid: (ch, e) => markPaid(ch, e), allowInsecureWebhooks });
 
   const app = new Hono<{ Variables: Vars }>();
   app.use('*', cors());
@@ -370,15 +377,16 @@ export function createApp(store: Store, opts: { rateLimitPerSecond?: number } = 
   // ---------- Lojista ----------
   app.put('/v1/merchant/webhook', async c => {
     const b = await body(c, z.object({ url: z.string().url().nullable() }));
+    const url = b.url ? await validateWebhookUrl(b.url, { allowInsecure: allowInsecureWebhooks }) : null;
     const m = await store.getMerchant(c.get('merchantId'));
     const secret = m?.webhookSecret ?? generateWebhookSecret();
-    await store.updateMerchantWebhook(c.get('merchantId'), b.url, secret);
-    return c.json(ok({ url: b.url, secret }));
+    await store.updateMerchantWebhook(c.get('merchantId'), url, secret);
+    return c.json(ok({ url, secret }));
   });
 
   app.get('/v1/merchant/balance', async c => {
     const s = await store.summary(c.get('merchantId'), c.get('mode'));
-    return c.json(ok({ ...s, grossFormatted: brl(s.gross), feesFormatted: brl(s.fees), netFormatted: brl(s.net) }));
+    return c.json(ok({ ...s, grossFormatted: brl(s.gross), feesFormatted: brl(s.fees), refundedFormatted: brl(s.refunded), netFormatted: brl(s.net) }));
   });
 
   // ---------- Webhooks de entrada dos PSPs ----------

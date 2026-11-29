@@ -21,7 +21,7 @@ async function main() {
     console.log(`\n⚡ SniperPay em modo memória (sem DATABASE_URL)\n   Chave de teste: ${key}\n`);
   }
 
-  serve({ fetch: createApp(store).fetch, port: config.port }, info =>
+  serve({ fetch: createApp(store, { allowInsecureWebhooks: config.allowInsecureWebhooks || !config.databaseUrl }).fetch, port: config.port }, info =>
     console.log(`🎯 SniperPay rodando em http://localhost:${info.port} — provedor live: ${config.pixProvider}`),
   );
 }

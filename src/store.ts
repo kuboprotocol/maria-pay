@@ -52,7 +52,14 @@ export interface Charge {
 }
 
 export interface Utm { source?: string | null; medium?: string | null; campaign?: string | null; term?: string | null; content?: string | null; src?: string | null; sck?: string | null }
-export interface RefundInfo { id: string; status: string; amount: number; reason: string | null; providerId?: string | null; createdAt: string }
+/** feeReturned: se a taxa da venda voltou ao lojista neste reembolso (REFUND_RETURNS_FEE na hora do reembolso) */
+export interface RefundInfo { id: string; status: string; amount: number; reason: string | null; providerId?: string | null; feeReturned?: boolean; createdAt: string }
+
+/** Webhook cadastrado pela v2 (POST /v2/webhooks/create). id: webh_dev_... (teste) ou webh_prod_... (produção) */
+export interface WebhookRecord {
+  id: string; merchantId: string; mode: Mode; name: string; endpoint: string; secret: string; events: string[];
+  disabledAt: Date | null; deletedAt: Date | null; createdAt: Date; updatedAt: Date;
+}
 
 export type ProductCycle = 'WEEKLY' | 'MONTHLY' | 'QUARTERLY' | 'SEMIANNUALLY' | 'ANNUALLY';
 export interface Product {
@@ -211,7 +218,12 @@ export interface Merchant { id: string; name: string; webhookUrl: string | null;
 /** permissions: null = todas (chaves antigas) */
 export interface ApiKeyRecord { id: string; merchantId: string; mode: Mode; permissions?: string[] | null }
 export interface PixKey { id: string; merchantId: string; mode: Mode; key: string; type: string; createdAt: Date }
-export interface Summary { paidCount: number; gross: number; fees: number; net: number; pendingCount: number; pendingAmount: number }
+/**
+ * Saldo do lojista: gross = tudo que foi pago (inclui o que depois foi reembolsado), fees = taxas cobradas
+ * (a taxa da venda reembolsada continua cobrada, salvo refund.feeReturned), refunded = valor devolvido aos clientes.
+ * net = gross - fees - refunded é o saldo disponível, de onde sai cada reembolso.
+ */
+export interface Summary { paidCount: number; gross: number; fees: number; refundedCount: number; refunded: number; net: number; pendingCount: number; pendingAmount: number }
 
 export interface ListFilter { kind?: ChargeKind; carnetId?: string; limit: number }
 
@@ -239,16 +251,22 @@ export interface Store {
   checkouts: Repo<Checkout>;
   /** consultas da v2 sobre sp_charges (filtros por origem, checkout, externalId, status) */
   chargeRepo: Repo<Charge>;
+  webhooks: Repo<WebhookRecord>;
   /** soma 1 uso ao cupom (respeitando maxRedeems). false se o limite já foi atingido. */
   redeemCoupon(id: string): Promise<boolean>;
 }
 
 const summarize = (cs: Charge[]): Summary => {
   const paid = cs.filter(c => c.status === 'PAID');
+  const refundedCs = cs.filter(c => c.status === 'REFUNDED');
   const pend = cs.filter(c => c.status === 'PENDING');
-  const gross = paid.reduce((s, c) => s + c.amount, 0);
-  const fees = paid.reduce((s, c) => s + c.fee, 0);
-  return { paidCount: paid.length, gross, fees, net: gross - fees, pendingCount: pend.length, pendingAmount: pend.reduce((s, c) => s + c.amount, 0) };
+  const gross = [...paid, ...refundedCs].reduce((s, c) => s + c.amount, 0);
+  const fees = paid.reduce((s, c) => s + c.fee, 0) + refundedCs.reduce((s, c) => s + (c.refund?.feeReturned ? 0 : c.fee), 0);
+  const refunded = refundedCs.reduce((s, c) => s + (c.refund?.amount ?? c.amount), 0);
+  return {
+    paidCount: paid.length, gross, fees, refundedCount: refundedCs.length, refunded, net: gross - fees - refunded,
+    pendingCount: pend.length, pendingAmount: pend.reduce((s, c) => s + c.amount, 0),
+  };
 };
 
 // ---------- Memória (dev / testes) ----------
@@ -263,6 +281,7 @@ export class MemoryStore implements Store {
   coupons = new MemoryRepo<Coupon>();
   checkouts = new MemoryRepo<Checkout>();
   chargeRepo = new MemoryRepo<Charge>(this.charges);
+  webhooks = new MemoryRepo<WebhookRecord>();
 
   async findApiKey(h: string) { return this.keys.get(h) ?? null; }
   async createMerchant(m: Merchant) { this.merchants.set(m.id, { ...m }); }
@@ -335,6 +354,7 @@ export class PgStore implements Store {
   coupons: Repo<Coupon>;
   checkouts: Repo<Checkout>;
   chargeRepo: Repo<Charge>;
+  webhooks: Repo<WebhookRecord>;
   constructor(url: string, opts: { max?: number } = {}) {
     this.sql = postgres(url, { max: opts.max ?? 10, onnotice: () => {} });
     const dated = (keys: string[]) => (r: any): any => toDates(Object.fromEntries(Object.entries(r).map(([k, v]) => [k.replace(/_([a-z])/g, (_, c) => c.toUpperCase()), v])), keys);
@@ -362,6 +382,11 @@ export class PgStore implements Store {
     });
     this.chargeRepo = new PgRepo<Charge>(this.sql, {
       table: 'sp_charges', cols: CHARGE_COLS, json: ['boleto', 'customer', 'metadata', 'utm', 'extra', 'refund'], fromRow: toCharge,
+    });
+    this.webhooks = new PgRepo<WebhookRecord>(this.sql, {
+      table: 'sp_webhooks', json: ['events'],
+      cols: colsOf(['id', 'merchantId', 'mode', 'name', 'endpoint', 'secret', 'events', 'disabledAt', 'deletedAt', 'createdAt', 'updatedAt']),
+      fromRow: dated(['disabledAt', 'deletedAt', 'createdAt', 'updatedAt']),
     });
   }
   async redeemCoupon(id: string) {
@@ -446,12 +471,17 @@ export class PgStore implements Store {
   async summary(merchantId: string, mode: Mode) {
     const [r] = await this.sql`select
         count(*) filter (where status = 'PAID') as paid_count,
-        coalesce(sum(amount) filter (where status = 'PAID'), 0) as gross,
-        coalesce(sum(fee) filter (where status = 'PAID'), 0) as fees,
+        coalesce(sum(amount) filter (where status in ('PAID','REFUNDED')), 0) as gross,
+        coalesce(sum(fee) filter (where status = 'PAID' or (status = 'REFUNDED' and coalesce((refund->>'feeReturned')::boolean, false) = false)), 0) as fees,
+        count(*) filter (where status = 'REFUNDED') as refunded_count,
+        coalesce(sum(coalesce((refund->>'amount')::bigint, amount)) filter (where status = 'REFUNDED'), 0) as refunded,
         count(*) filter (where status = 'PENDING') as pending_count,
         coalesce(sum(amount) filter (where status = 'PENDING'), 0) as pending_amount
       from sp_charges where merchant_id = ${merchantId} and mode = ${mode}`;
-    const gross = Number(r.gross), fees = Number(r.fees);
-    return { paidCount: Number(r.paid_count), gross, fees, net: gross - fees, pendingCount: Number(r.pending_count), pendingAmount: Number(r.pending_amount) };
+    const gross = Number(r.gross), fees = Number(r.fees), refunded = Number(r.refunded);
+    return {
+      paidCount: Number(r.paid_count), gross, fees, refundedCount: Number(r.refunded_count), refunded, net: gross - fees - refunded,
+      pendingCount: Number(r.pending_count), pendingAmount: Number(r.pending_amount),
+    };
   }
 }

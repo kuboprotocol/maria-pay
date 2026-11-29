@@ -10,7 +10,9 @@ import { generateApiKey, generateWebhookSecret, hashKey, newId } from '../src/id
 import { MemoryStore } from '../src/store.js';
 import { isCNPJ, isCPF, todaySP } from '../src/validate.js';
 import { parsePermissions } from '../src/permissions.js';
-import { SniperPay } from '../sdk/index.js';
+import { SniperPay, SNIPERPAY_WEBHOOK_PUBLIC_KEY as SDK_PUBLIC_KEY } from '../sdk/index.js';
+import { createHmac } from 'node:crypto';
+import { isPrivateIp, setWebhookRetrySchedule, signBody, SNIPERPAY_WEBHOOK_PUBLIC_KEY, verifyWebhook, webhookSignatureKey } from '../src/webhooks.js';
 
 // ---------- unidades ----------
 assert.equal(crc16('123456789'), '29B1');
@@ -26,7 +28,22 @@ assert.deepEqual(splitInstallments(1000, 3), [334, 333, 333]);
 assert.equal(addMonths('2026-01-31', 1), '2026-02-28');
 assert.ok(isCPF('529.982.247-25') && !isCPF('111.111.111-11') && isCNPJ('65.822.139/0001-66'));
 assert.equal(FEES.pix, 81); assert.equal(FEES.boleto, 255);
-console.log('✔ Unidades: BR Code, boleto FEBRABAN, CPF/CNPJ, taxas');
+// assinatura dos webhooks: chave pública fixa de 256 caracteres, base64(HMAC-SHA256(corpo, chave))
+assert.match(SNIPERPAY_WEBHOOK_PUBLIC_KEY, /^[A-Za-z0-9]{256}$/);
+assert.equal(SDK_PUBLIC_KEY, SNIPERPAY_WEBHOOK_PUBLIC_KEY);
+assert.equal(webhookSignatureKey(), SNIPERPAY_WEBHOOK_PUBLIC_KEY);
+assert.equal(signBody('{"a":1}'), createHmac('sha256', SNIPERPAY_WEBHOOK_PUBLIC_KEY).update('{"a":1}').digest('base64'));
+process.env.WEBHOOK_SIGNATURE_KEY = 'outra-chave';
+assert.notEqual(signBody('{"a":1}'), createHmac('sha256', SNIPERPAY_WEBHOOK_PUBLIC_KEY).update('{"a":1}').digest('base64'));
+delete process.env.WEBHOOK_SIGNATURE_KEY;
+const sec32 = 'x'.repeat(32);
+assert.ok(verifyWebhook('{"a":1}', { secret: sec32, signature: signBody('{"a":1}') }, sec32));
+assert.ok(!verifyWebhook('{"a":2}', { secret: sec32, signature: signBody('{"a":1}') }, sec32));
+assert.ok(!verifyWebhook('{"a":1}', { secret: 'y'.repeat(32), signature: signBody('{"a":1}') }, sec32));
+for (const ip of ['127.0.0.1', '10.1.2.3', '172.20.0.1', '192.168.0.10', '169.254.169.254', '100.64.0.1', '0.0.0.0', '::1', 'fd00::1', 'fe80::1', '::ffff:127.0.0.1'])
+  assert.ok(isPrivateIp(ip), ip);
+for (const ip of ['8.8.8.8', '93.184.216.34', '172.32.0.1', '2606:4700:4700::1111']) assert.ok(!isPrivateIp(ip), ip);
+console.log('✔ Unidades: BR Code, boleto FEBRABAN, CPF/CNPJ, taxas, assinatura de webhook, IPs privados');
 
 // ---------- servidor ----------
 const store = new MemoryStore();
@@ -35,13 +52,29 @@ await store.createMerchant({ id: merchantId, name: 'Loja', webhookUrl: null, web
 const testKey = generateApiKey('test');
 await store.createApiKey({ id: newId('key'), merchantId, mode: 'test', hash: hashKey(testKey), prefix: '' });
 // a suíte faz mais de 100 req/s; o limite real é testado num segundo servidor (porta 4012)
-const api = serve({ fetch: createApp(store, { rateLimitPerSecond: 1_000_000 }).fetch, port: 4010 });
-const apiLimited = serve({ fetch: createApp(store).fetch, port: 4012 });
+// http://localhost só é aceito com allowInsecureWebhooks (testes / modo memória); o servidor 4013 é o de produção (só HTTPS público)
+const api = serve({ fetch: createApp(store, { rateLimitPerSecond: 1_000_000, allowInsecureWebhooks: true }).fetch, port: 4010 });
+const apiLimited = serve({ fetch: createApp(store, { allowInsecureWebhooks: true }).fetch, port: 4012 });
+const apiStrict = serve({ fetch: createApp(store, { rateLimitPerSecond: 1_000_000 }).fetch, port: 4013 });
 
-const events: { body: string; ts: string; sig: string }[] = [];
+interface Hit { path: string; body: string; ts: string; sig: string; secretHeader: string; secretQuery: string | null; signature: string; ua: string }
+const hits: Hit[] = [];
+const hitsOn = (path: string) => hits.filter(h => h.path === path);
+const events: Hit[] = []; // URL da v1 (/hook)
+const STATUS: Record<string, number> = { '/h401': 401, '/h500': 500, '/h410': 410 };
 const hook = createServer((req, res) => {
   let body = ''; req.on('data', d => (body += d));
-  req.on('end', () => { events.push({ body, ts: String(req.headers['x-sniperpay-timestamp']), sig: String(req.headers['x-sniperpay-signature']) }); res.end('ok'); });
+  req.on('end', () => {
+    const u = new URL(req.url!, 'http://localhost');
+    const h: Hit = {
+      path: u.pathname, body, ts: String(req.headers['x-sniperpay-timestamp']), sig: String(req.headers['x-sniperpay-signature']),
+      secretHeader: String(req.headers['x-webhook-secret']), secretQuery: u.searchParams.get('webhookSecret'),
+      signature: String(req.headers['x-webhook-signature']), ua: String(req.headers['user-agent']),
+    };
+    hits.push(h);
+    if (h.path === '/hook') events.push(h);
+    res.statusCode = STATUS[h.path] ?? 200; res.end('ok');
+  });
 }).listen(4011);
 
 const sp = new SniperPay(testKey, { baseUrl: 'http://localhost:4010' });
@@ -111,9 +144,14 @@ console.log(`✔ Saldo: bruto R$ ${bal.gross / 100} · taxas R$ ${bal.fees / 100
 // webhooks
 await new Promise(r => setTimeout(r, 300));
 assert.equal(events.length, 2);
-for (const e of events) assert.ok(SniperPay.verifyWebhook(e.body, { timestamp: e.ts, signature: e.sig }, secret));
+for (const e of events) {
+  assert.ok(SniperPay.verifyWebhook(e.body, { timestamp: e.ts, signature: e.sig }, secret)); // headers antigos da v1 continuam
+  assert.ok(SniperPay.verifyWebhook(e.body, { secret: e.secretHeader, signature: e.signature }, secret)); // esquema novo também
+  assert.equal(e.secretQuery, secret); assert.ok(e.ua.startsWith('SniperPay/'));
+}
+assert.ok(!SniperPay.verifyWebhook(events[0].body + ' ', { secret: events[0].secretHeader, signature: events[0].signature }, secret));
 assert.deepEqual(events.map(e => JSON.parse(e.body).data.kind).sort(), ['boleto', 'pix']);
-console.log('✔ Webhooks assinados (pix e boleto)');
+console.log('✔ Webhooks v1 (pix e boleto): headers antigos + X-Webhook-Secret, ?webhookSecret= e X-Webhook-Signature');
 
 // checkout
 const pPix = await fetch(`http://localhost:4010/pay/${charge.id}`).then(r => r.text());
@@ -297,7 +335,9 @@ assert.match(again.error, /já foi concluído/);
 
 await waitEvents(1);
 const evPaid = v2Events()[0];
-assert.ok(SniperPay.verifyWebhook(evPaid.body, { timestamp: evPaid.ts, signature: evPaid.sig }, secret));
+assert.ok(SniperPay.verifyWebhook(evPaid.body, { secret: evPaid.secretHeader, signature: evPaid.signature }, secret));
+assert.equal(evPaid.secretQuery, secret);
+assert.equal(evPaid.ts, 'undefined'); // eventos da v2 só usam o esquema novo
 assert.equal(evPaid.json.event, 'checkout.completed'); assert.ok(evPaid.json.id.startsWith('log_')); assert.equal(evPaid.json.devMode, true);
 assert.equal(evPaid.json.data.checkout.id, ck.id); assert.equal(evPaid.json.data.checkout.status, 'PAID'); assert.equal(evPaid.json.data.checkout.amount, 19332);
 assert.equal(evPaid.json.data.checkout.externalId, 'pedido-1'); assert.deepEqual(evPaid.json.data.checkout.metadata, { pedido: 1 });
@@ -310,7 +350,9 @@ const ref = await sp2.checkouts.refund(ck.id, 'Cliente desistiu');
 assert.ok(ref.id.startsWith('tran_')); assert.equal(ref.status, 'COMPLETE'); assert.equal(ref.amount, 19332); assert.equal(ref.originalId, ck.id);
 assert.equal((await sp2.checkouts.get({ id: ck.id })).status, 'REFUNDED');
 assert.equal((await sp.pix.get(ckChargeId)).status, 'REFUNDED');
-await errv2(400, /Só é possível reembolsar/, 'POST', '/v2/checkouts/refund', { id: ckChargeId });
+await errv2(400, /^Esta cobrança já foi reembolsada\.$/, 'POST', '/v2/checkouts/refund', { id: ckChargeId });
+await errv2(400, /^Esta cobrança já foi reembolsada\.$/, 'POST', '/v2/checkouts/refund', { id: ck.id });
+await errv2(400, /^Cobrança não encontrada\.$/, 'POST', '/v2/checkouts/refund', { id: 'pix_char_naoexiste' });
 await errv2(400, /Identificador inválido/, 'POST', '/v2/checkouts/refund', { id: 'xyz_1' });
 await waitEvents(2);
 const evRef = v2Events()[1].json;
@@ -326,7 +368,7 @@ assert.ok(stBol.data.url.startsWith('/pay/bole_'), JSON.stringify(stBol));
 const bolCharge = await sp.boletos.get(stBol.data.chargeId);
 assert.ok(isValidBarcode(bolCharge.boleto!.barcode)); assert.equal(bolCharge.customer!.taxId, '52998224725');
 await sp.boletos.simulatePayment(bolCharge.id);
-await errv2(400, /Boleto não tem reembolso/, 'POST', '/v2/checkouts/refund', { id: ckBol.id });
+await errv2(400, /^Método de pagamento não suportado para reembolso\.$/, 'POST', '/v2/checkouts/refund', { id: ckBol.id });
 await waitEvents(3);
 assert.equal(v2Events()[2].json.data.payerInformation.method, 'BOLETO');
 console.log('✔ v2 checkout com boleto (juros e multa) e cliente cadastrado; boleto sem reembolso');
@@ -453,11 +495,115 @@ assert.ok(limited.length >= 1, 'esperava 429');
 assert.equal(limited[0].body.error, 'Too many requests'); assert.equal(limited[0].headers.get('ratelimit-remaining'), '0');
 console.log(`✔ v2 limite: 100 req/s por lojista (${limited.length} de 120 recusadas com 429)`);
 
+// ---------- reembolso: saldo e taxa (como a AbacatePay) ----------
+const shopId = newId('mer');
+await store.createMerchant({ id: shopId, name: 'Loja Reembolso', webhookUrl: null, webhookSecret: generateWebhookSecret() });
+const shopKey = generateApiKey('test');
+await store.createApiKey({ id: newId('key'), merchantId: shopId, mode: 'test', hash: hashKey(shopKey), prefix: '' });
+const shop = new SniperPay(shopKey, { baseUrl: B }).v2;
+const paidTx = async (amount: number) => { const t = await shop.transparents.create({ method: 'PIX', data: { amount } }); await shop.transparents.simulatePayment(t.id); return t.id; };
+const shopBal = () => new SniperPay(shopKey, { baseUrl: B }).balance();
+const r1 = await paidTx(1000);
+assert.equal((await shopBal()).net, 919);
+await errv2(400, /^Saldo insuficiente para realizar o reembolso\.$/, 'POST', '/v2/transparents/refund', { id: r1 }, shopKey);
+assert.equal((await shop.transparents.get(r1)).status, 'PAID');
+await paidTx(5000);
+assert.equal((await shopBal()).net, 919 + 4919);
+const rr = await shop.transparents.refund(r1);
+assert.deepEqual(Object.keys(rr).sort(), ['amount', 'createdAt', 'id', 'originalId', 'reason', 'status']);
+assert.ok(rr.id.startsWith('tran_')); assert.equal(rr.status, 'COMPLETE'); assert.equal(rr.amount, 1000); assert.equal(rr.reason, null); assert.equal(rr.originalId, r1);
+let sb = await shopBal();
+assert.deepEqual([sb.gross, sb.fees, sb.refunded, sb.refundedCount, sb.net], [6000, 162, 1000, 1, 6000 - 162 - 1000]); // a taxa do Pix reembolsado não volta
+await errv2(400, /^Esta cobrança já foi reembolsada\.$/, 'POST', '/v2/transparents/refund', { id: r1 }, shopKey);
+await errv2(400, /^Cobrança não encontrada\.$/, 'POST', '/v2/transparents/refund', { id: 'pix_char_nao' }, shopKey);
+process.env.REFUND_RETURNS_FEE = 'true';
+const r3 = await paidTx(2000);
+await shop.transparents.refund(r3);
+delete process.env.REFUND_RETURNS_FEE;
+sb = await shopBal();
+assert.deepEqual([sb.gross, sb.fees, sb.refunded, sb.net], [8000, 162, 3000, 8000 - 162 - 3000]); // com REFUND_RETURNS_FEE=true a taxa voltou
+assert.equal(sb.net, 4838);
+console.log('✔ Reembolso: valor total, sai do saldo, taxa não volta (REFUND_RETURNS_FEE vira a chave), saldo insuficiente e repetido recusados');
+
+// ---------- webhooks da v2 (CRUD + secret + assinatura) ----------
+const whSecret = 'f72179170ec5a0c845c0fcd18457e241006d09363b2d2a7d296d7bffbcd027c4';
+await errv2(400, /^Webhook secret must be at least 32 characters long$/, 'POST', '/v2/webhooks/create', { name: 'x', endpoint: 'http://localhost:4011/reg', secret: 'curto', events: ['checkout.completed'] });
+await errv2(422, /events/, 'POST', '/v2/webhooks/create', { name: 'x', endpoint: 'http://localhost:4011/reg', secret: whSecret, events: ['nao.existe'] });
+const wh = await sp2.webhooks.create({ name: 'Pagamentos da loja', endpoint: 'http://localhost:4011/reg', secret: whSecret, events: ['transparent.completed', 'transparent.refunded', 'checkout.completed'] });
+assert.ok(wh.id.startsWith('webh_dev_')); assert.equal(wh.v2, true); assert.equal(wh.devMode, true); assert.equal(wh.secret, undefined);
+assert.deepEqual(Object.keys(wh).sort(), ['createdAt', 'devMode', 'endpoint', 'events', 'id', 'name', 'updatedAt', 'v2']);
+await errv2(400, /^A webhook with this configuration already exists$/, 'POST', '/v2/webhooks/create', { name: 'y', endpoint: 'http://localhost:4011/reg', secret: whSecret, events: ['checkout.completed', 'transparent.refunded', 'transparent.completed'] });
+const whGen = await sp2.webhooks.create({ name: 'Saques', endpoint: 'http://localhost:4011/outro', events: ['payout.completed'] });
+assert.match(whGen.secret!, /^[A-Za-z0-9]{64}$/); // gerado pela SniperPay, só nesta resposta
+assert.equal((await sp2.webhooks.get(whGen.id)).secret, undefined);
+assert.equal((await sp2.webhooks.list()).data.length, 2);
+assert.deepEqual((await sp2.webhooks.list({ search: 'pagamentos' })).data.map(w => w.id), [wh.id]);
+const del = await call('POST', `/v2/webhooks/delete?id=${whGen.id}`);
+assert.equal(del.status, 200); assert.deepEqual(del.body, { success: true, error: null });
+await errv2(400, /^Webhook not found$/, 'GET', `/v2/webhooks/get?id=${whGen.id}`);
+await errv2(400, /^Webhook not found$/, 'POST', `/v2/webhooks/delete?id=${whGen.id}`);
+assert.equal((await sp2.webhooks.list()).data.length, 1);
+await errv2(401, /^Insufficient permissions$/, 'POST', '/v2/webhooks/create', { name: 'x', endpoint: 'http://localhost:4011/reg', secret: whSecret, events: ['checkout.completed'] }, readKey);
+assert.equal((await okv2('GET', '/v2/webhooks/list', undefined, liveKey)).length, 0); // webhook de teste não aparece em produção
+
+// URL: só HTTPS e endereço público (servidor sem allowInsecureWebhooks)
+const strict = async (endpoint: string) => {
+  const r = await fetch('http://localhost:4013/v2/webhooks/create', { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${testKey}` }, body: JSON.stringify({ name: 'p', endpoint, secret: whSecret, events: ['checkout.refunded'] }) });
+  return { status: r.status, body: await r.json() as any };
+};
+assert.equal((await strict('http://loja.exemplo/webhook')).body.error, 'URL validation failed: Webhook URL must use HTTPS protocol');
+for (const u of ['https://localhost/w', 'https://127.0.0.1/w', 'https://10.0.0.5/w', 'https://[::1]/w', 'https://169.254.169.254/latest'])
+  assert.equal((await strict(u)).body.error, 'URL validation failed: Webhook URL cannot point to a private or reserved IP address', u);
+assert.equal((await strict('https://nao-existe.invalid/w')).body.error, 'URL validation failed: Webhook URL hostname could not be resolved');
+const pub = await strict('https://93.184.216.34/webhooks/sniperpay');
+assert.equal(pub.status, 200, JSON.stringify(pub.body)); assert.ok(pub.body.data.id.startsWith('webh_dev_'));
+await call('POST', `/v2/webhooks/delete?id=${pub.body.data.id}`);
+const v1Strict = await fetch('http://localhost:4013/v1/merchant/webhook', { method: 'PUT', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${testKey}` }, body: JSON.stringify({ url: 'http://loja.exemplo/hook' }) });
+assert.equal(v1Strict.status, 400); assert.match(((await v1Strict.json()) as any).error, /HTTPS/);
+
+// entrega: secret na URL e no header, assinatura com a chave pública, retentativas (401 não repete, 410 desativa)
+setWebhookRetrySchedule([0, 30, 30, 30]);
+const mk = (path: string) => sp2.webhooks.create({ name: path, endpoint: `http://localhost:4011${path}`, secret: whSecret + path, events: ['transparent.completed'] });
+const [w401, w500, w410] = [await mk('/h401'), await mk('/h500'), await mk('/h410')];
+const before = hits.length;
+const t1 = await sp2.transparents.create({ method: 'PIX', data: { amount: 2500, externalId: 'wh-1' } });
+await sp2.transparents.simulatePayment(t1.id);
+for (let i = 0; i < 40 && hitsOn('/h500').length < 4; i++) await new Promise(r => setTimeout(r, 25));
+await new Promise(r => setTimeout(r, 150));
+const reg = hitsOn('/reg');
+assert.equal(reg.length, 1);
+const regEv = JSON.parse(reg[0].body);
+assert.equal(regEv.event, 'transparent.completed'); assert.equal(regEv.apiVersion, 2); assert.equal(regEv.devMode, true); assert.ok(regEv.id.startsWith('log_'));
+assert.deepEqual(Object.keys(regEv).sort(), ['apiVersion', 'data', 'devMode', 'event', 'id']);
+assert.equal(reg[0].secretHeader, whSecret); assert.equal(reg[0].secretQuery, whSecret);
+assert.equal(reg[0].signature, createHmac('sha256', SNIPERPAY_WEBHOOK_PUBLIC_KEY).update(reg[0].body).digest('base64'));
+assert.ok(SniperPay.verifyWebhook(reg[0].body, { secret: reg[0].secretHeader, signature: reg[0].signature }, whSecret));
+assert.ok(SniperPay.verifyWebhookSignature(Buffer.from(reg[0].body), reg[0].signature));
+assert.ok(!SniperPay.verifyWebhook(reg[0].body.replace('2500', '9999'), { secret: reg[0].secretHeader, signature: reg[0].signature }, whSecret));
+assert.ok(!SniperPay.verifyWebhook(reg[0].body, { secret: 'z'.repeat(64), signature: reg[0].signature }, whSecret));
+assert.equal(reg[0].ts, 'undefined');
+assert.equal(hitsOn('/h401').length, 1);           // 401: não tenta de novo
+const h500 = hitsOn('/h500');
+assert.equal(h500.length, 4);                       // 5xx: 4 tentativas, sempre com o mesmo id
+assert.equal(new Set(h500.map(h => JSON.parse(h.body).id)).size, 1);
+assert.equal(hitsOn('/h410').length, 1);           // 410: desativa
+assert.ok(store.webhooks.rows.get(w410.id)!.disabledAt);
+assert.ok(hits.slice(before).every(h => h.path !== '/outro')); // excluído / outro evento: não recebe
+const t2 = await sp2.transparents.create({ method: 'PIX', data: { amount: 2600 } });
+await sp2.transparents.simulatePayment(t2.id);
+await new Promise(r => setTimeout(r, 200));
+assert.equal(hitsOn('/h410').length, 1); assert.equal(hitsOn('/reg').length, 2);
+await sp2.webhooks.delete(w401.id); await sp2.webhooks.delete(w500.id);
+setWebhookRetrySchedule([0, 5_000, 30_000, 120_000]);
+console.log('✔ v2 webhooks: create/list/get/delete, HTTPS público, secret (URL + header), X-Webhook-Signature, 401 sem retentativa, 410 desativa');
+
 // ---------- docs ----------
 const docs2 = await fetch(`${B}/docs`).then(r => r.text());
-for (const r of ['/v2/products/create', '/v2/customers/create', '/v2/coupons/create', '/v2/checkouts/create', '/v2/payment-links/create', '/v2/transparents/create', 'checkout.completed', 'Insufficient permissions'])
+for (const r of ['/v2/products/create', '/v2/customers/create', '/v2/coupons/create', '/v2/checkouts/create', '/v2/payment-links/create', '/v2/transparents/create', 'checkout.completed', 'Insufficient permissions',
+  '/v2/webhooks/create', '/v2/webhooks/list', '/v2/webhooks/get', '/v2/webhooks/delete', 'X-Webhook-Signature', 'X-Webhook-Secret', 'webhookSecret', SNIPERPAY_WEBHOOK_PUBLIC_KEY,
+  'hmac.compare_digest', 'subtle.ConstantTimeCompare', 'crypto.timingSafeEqual', 'Saldo insuficiente para realizar o reembolso.', 'Esta cobrança já foi reembolsada.', 'REFUND_RETURNS_FEE'])
   assert.ok(docs2.includes(r), r);
 console.log('✔ /docs com a seção v2\n\n🎯 Todos os testes passaram');
 
-api.close(); apiLimited.close(); hook.close();
+api.close(); apiLimited.close(); apiStrict.close(); hook.close();
 process.exit(0);

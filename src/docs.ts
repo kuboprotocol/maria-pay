@@ -1,5 +1,6 @@
 import { brandHead } from './brand.js';
 import { FEES } from './fees.js';
+import { webhookSignatureKey } from './webhooks.js';
 
 const brl = (c: number) => (c / 100).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
 const esc = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
@@ -7,6 +8,7 @@ const code = (lang: string, s: string) => `<pre data-lang="${lang}"><button clas
 
 export function docsPage(baseUrl: string): string {
   const B = baseUrl || 'https://sniperpay-api-production.up.railway.app';
+  const KEY = webhookSignatureKey();
   const sections: [string, string, string][] = [
     ['inicio', 'Início rápido', `
       <p class="lead">A SniperPay recebe por <b>Pix</b>, <b>boleto</b> e <b>carnê</b> com uma API simples. Você cria a cobrança, mostra o QR Code ou o link de pagamento, e recebe um webhook quando o pagamento entra.</p>
@@ -75,27 +77,112 @@ boleto.boleto.digitableLine; boleto.brCode; boleto.paymentUrl;`)}
 });
 await sp.boletos.getCarne(carne.carnetId); // parcelas pagas e pendentes`)}`],
     ['webhooks', 'Webhooks', `
-      <p>Configure a URL com <span class="m put">PUT</span> <code>/v1/merchant/webhook</code>. A resposta traz o <code>secret</code> para validar a assinatura.</p>
-      <table><tr><th>Evento</th><th>Quando</th></tr>
+      <p>Cadastre quantos webhooks quiser com <span class="m post">POST</span> <code>/v2/webhooks/create</code> (veja <a href="#v2-webhooks">Webhooks da v2</a>) ou use a URL única da v1 com <span class="m put">PUT</span> <code>/v1/merchant/webhook</code>, que devolve o <code>secret</code>. A URL precisa ser <b>HTTPS</b> e pública.</p>
+      <table><tr><th>Evento da v1</th><th>Quando</th></tr>
       <tr><td><code>charge.paid</code></td><td>Pagamento confirmado (Pix ou boleto, veja <code>data.kind</code>)</td></tr>
       <tr><td><code>charge.expired</code></td><td>A cobrança venceu sem pagamento</td></tr>
       <tr><td><code>charge.cancelled</code></td><td>A cobrança foi cancelada</td></tr></table>
-      <p>Headers: <code>X-SniperPay-Event</code>, <code>X-SniperPay-Timestamp</code> e <code>X-SniperPay-Signature</code> (HMAC-SHA256 de <code>timestamp.corpo</code>). Se falhar, reenviamos depois de 5 s, 30 s e 2 min.</p>
-      ${code('ts', `app.post('/webhook', express.raw({ type: '*/*' }), (req, res) => {
-  const ok = SniperPay.verifyWebhook(req.body.toString(), {
-    timestamp: req.header('x-sniperpay-timestamp')!,
-    signature: req.header('x-sniperpay-signature')!,
+      <p>Toda entrega é um <code>POST</code> JSON com <code>User-Agent</code> começando com <code>SniperPay/</code> e traz duas provas. Confira as duas antes de processar (detalhes e exemplos em <a href="#seguranca-webhooks">Segurança dos webhooks</a>):</p>
+      <table><tr><th>Prova</th><th>Onde vem</th><th>O que garante</th></tr>
+      <tr><td>Secret</td><td>Na URL (<code>?webhookSecret=</code>) e no header <code>X-Webhook-Secret</code></td><td>Que a requisição veio da SniperPay</td></tr>
+      <tr><td>Assinatura</td><td>Header <code>X-Webhook-Signature</code></td><td>Que o corpo não foi alterado</td></tr></table>
+      <p><b>Entrega e retentativas:</b> qualquer <code>2xx</code> em até 30 s conta como entregue. <code>401</code> não gera nova tentativa (secret recusado). <code>410 Gone</code> desativa o webhook. Qualquer outra resposta, timeout ou erro de rede é tentado de novo depois de 5 s, 30 s e 2 min, sempre com o mesmo <code>id</code>. Redirecionamentos não são seguidos.</p>
+      <p>Na URL da v1, os eventos <code>charge.*</code> continuam trazendo também os headers antigos <code>X-SniperPay-Timestamp</code> e <code>X-SniperPay-Signature</code> (HMAC-SHA256 hex de <code>timestamp.corpo</code> com o secret), para integrações antigas.</p>
+      ${code('ts', `app.post('/webhook', express.raw({ type: 'application/json' }), (req, res) => {
+  const ok = SniperPay.verifyWebhook(req.body, {
+    secret: req.get('X-Webhook-Secret') ?? String(req.query.webhookSecret ?? ''),
+    signature: req.get('X-Webhook-Signature')!,
   }, process.env.SNIPERPAY_WEBHOOK_SECRET!);
   if (!ok) return res.sendStatus(401);
-  const { event, data } = JSON.parse(req.body);
+  const { event, data } = JSON.parse(req.body.toString());
   if (event === 'charge.paid') liberarPedido(data.metadata.pedido);
   res.sendStatus(200);
 });`)}`],
+    ['seguranca-webhooks', 'Segurança dos webhooks', `
+      <p><b>Secret:</b> o valor de 32 caracteres ou mais que você definiu ao criar o webhook (ou que a SniperPay gerou e mostrou uma vez). Chega igual na URL e no header <code>X-Webhook-Secret</code>. Leia de um dos dois (o header não aparece nos logs de URL) e compare sempre em tempo constante.</p>
+      <p><b>Assinatura:</b> <code>X-Webhook-Signature</code> = base64(HMAC-SHA256(corpo cru, chave pública da SniperPay)). A chave abaixo é a mesma para todas as contas e não tem relação com o seu secret: ela prova que o corpo está intacto, e quem prova a origem é o secret. Calcule sobre os bytes exatos que chegaram, antes de qualquer <code>JSON.parse</code> (no Express, <code>express.raw({ type: "application/json" })</code>).</p>
+      ${code('text', KEY)}
+      <p>Quando algo não confere, responda <code>401</code> e não processe nada. Um <code>401</code> não gera nova tentativa.</p>
+      ${code('ts', `import crypto from "node:crypto";
+
+const SNIPERPAY_PUBLIC_KEY =
+  "${KEY}";
+
+function safeEqual(a: string, b: string): boolean {
+  const A = Buffer.from(a, "utf8");
+  const B = Buffer.from(b, "utf8");
+  return A.length === B.length && crypto.timingSafeEqual(A, B);
+}
+
+export function verifySniperPaySignature(rawBody: Buffer | string, signatureFromHeader: string): boolean {
+  const expectedSig = crypto.createHmac("sha256", SNIPERPAY_PUBLIC_KEY).update(rawBody).digest("base64");
+  return safeEqual(expectedSig, signatureFromHeader);
+}
+
+// Express
+app.post("/webhooks/sniperpay", express.raw({ type: "application/json" }), (req, res) => {
+  const received = req.get("X-Webhook-Secret") ?? String(req.query.webhookSecret ?? "");
+  if (!safeEqual(received, process.env.WEBHOOK_SECRET!)) return res.status(401).json({ error: "Unauthorized" });
+  if (!verifySniperPaySignature(req.body, req.get("X-Webhook-Signature") ?? "")) return res.status(401).json({ error: "Unauthorized" });
+  const event = JSON.parse(req.body.toString("utf8"));
+  // guarde event.id para descartar repetidos e responda rápido
+  res.sendStatus(200);
+});`)}
+      ${code('python', `import base64
+import hashlib
+import hmac
+import os
+
+SNIPERPAY_PUBLIC_KEY = "${KEY}"
+
+def secret_is_valid(received: str) -> bool:
+    expected = os.environ["WEBHOOK_SECRET"]
+    return hmac.compare_digest(received.encode("utf-8"), expected.encode("utf-8"))
+
+def verify_sniperpay_signature(raw_body: bytes, signature_from_header: str) -> bool:
+    expected = hmac.new(SNIPERPAY_PUBLIC_KEY.encode("utf-8"), raw_body, hashlib.sha256).digest()
+    expected_b64 = base64.b64encode(expected).decode("utf-8")
+    return hmac.compare_digest(expected_b64, signature_from_header)
+
+# Flask
+received = request.headers.get("X-Webhook-Secret") or request.args.get("webhookSecret", "")
+if not secret_is_valid(received) or not verify_sniperpay_signature(request.get_data(), request.headers.get("X-Webhook-Signature", "")):
+    abort(401)`)}
+      ${code('go', `package webhook
+
+import (
+    "crypto/hmac"
+    "crypto/sha256"
+    "crypto/subtle"
+    "encoding/base64"
+    "net/http"
+    "os"
+)
+
+const sniperPayPublicKey = "${KEY}"
+
+func SecretIsValid(r *http.Request) bool {
+    received := r.Header.Get("X-Webhook-Secret")
+    if received == "" {
+        received = r.URL.Query().Get("webhookSecret")
+    }
+    expected := os.Getenv("WEBHOOK_SECRET")
+    return subtle.ConstantTimeCompare([]byte(received), []byte(expected)) == 1
+}
+
+func VerifySignature(rawBody []byte, signatureFromHeader string) bool {
+    mac := hmac.New(sha256.New, []byte(sniperPayPublicKey))
+    mac.Write(rawBody)
+    expected := base64.StdEncoding.EncodeToString(mac.Sum(nil))
+    return hmac.Equal([]byte(expected), []byte(signatureFromHeader))
+}`)}
+      <p>Com o SDK: <code>SniperPay.verifyWebhook(rawBody, { secret, signature }, process.env.WEBHOOK_SECRET)</code> confere os dois de uma vez.</p>
+      <p><b>Checklist:</b> URL HTTPS · secret aleatório com 32+ caracteres numa variável de ambiente · secret conferido em tempo constante · assinatura validada sobre o corpo cru · <code>401</code> quando algo não confere · eventos repetidos descartados pelo <code>id</code> · nada de schema rígido no payload (campos novos podem aparecer) · se o secret vazar, crie outro webhook e exclua o antigo.</p>`],
     ['checkout', 'Página de pagamento', `
       <p>Toda cobrança tem <code>paymentUrl</code>: uma página pronta com QR Code, copia e cola, linha digitável do boleto e atualização automática quando o pagamento entra. Basta enviar o link ao cliente por WhatsApp, e-mail ou SMS.</p>`],
     ['saldo', 'Saldo', `
-      <p><span class="m get">GET</span> <code>/v1/merchant/balance</code>. Valor bruto recebido, taxas, líquido e cobranças pendentes.</p>
-      ${code('json', `{ "data": { "paidCount": 2, "gross": 11000, "fees": ${FEES.pix + FEES.boleto}, "net": ${11000 - FEES.pix - FEES.boleto}, "pendingCount": 3, "pendingAmount": 25000 }, "error": null }`)}`],
+      <p><span class="m get">GET</span> <code>/v1/merchant/balance</code>. Valor bruto recebido, taxas, reembolsos, saldo líquido e cobranças pendentes. O saldo é <code>net = gross - fees - refunded</code>: um reembolso sai do saldo pelo valor total, e a taxa da venda reembolsada continua cobrada.</p>
+      ${code('json', `{ "data": { "paidCount": 2, "gross": 12000, "fees": ${FEES.pix * 2 + FEES.boleto}, "refundedCount": 1, "refunded": 1000, "net": ${12000 - FEES.pix * 2 - FEES.boleto - 1000}, "pendingCount": 3, "pendingAmount": 25000 }, "error": null }`)}`],
     ['v2', 'API v2: visão geral', `
       <p class="lead">A v2 reúne catálogo, clientes, cupons, checkout pronto, links de pagamento e checkout transparente. Usa a mesma chave da v1 e responde sempre em <code>{ "data": ..., "success": true, "error": null }</code>.</p>
       ${code('bash', `curl ${B}/v2/products/list -H "Authorization: Bearer sp_test_..."`)}
@@ -160,18 +247,53 @@ checkout.url; // envie ao cliente`)}
       <p>Pix devolve <code>brCode</code> (copia e cola) e <code>brCodeBase64</code> (QR Code). Boleto (<code>"method": "BOLETO"</code>, mínimo R$ 3,00, <code>customer</code> com nome e CPF/CNPJ obrigatório) devolve também <code>barCode</code>, <code>identificationNumber</code> (linha digitável) e <code>url</code>. Repetir o <code>externalId</code> de um Pix ainda pendente devolve o mesmo Pix.</p>
       <p>Também: <span class="m get">GET</span> <code>/v2/transparents/list</code>, <span class="m get">GET</span> <code>/v2/transparents/get?id=</code>, <span class="m get">GET</span> <code>/v2/transparents/check?id=</code> (status do Pix), <span class="m post">POST</span> <code>/v2/transparents/simulate-payment?id=</code> (só com <code>sp_test_</code>) e <span class="m post">POST</span> <code>/v2/transparents/refund</code>.</p>`],
     ['v2-reembolso', 'Reembolso', `
-      <p>Sempre do valor total, só para Pix pago. Boleto não tem reembolso.</p>
+      <p>Devolve ao cliente um pagamento por Pix. Regras:</p>
+      <p>• <b>Só o valor total</b>, sem reembolso parcial. • <b>Só pagamento confirmado.</b> Boleto não tem reembolso. • <b>Sai do seu saldo</b> (<code>GET /v1/merchant/balance</code>, campo <code>net</code>); sem saldo suficiente, é recusado. • <b>A taxa não volta:</b> a taxa cobrada na venda continua cobrada. • Repetir o pedido não cria outro reembolso.</p>
       ${code('http', `POST /v2/checkouts/refund      { "id": "bill_...", "reason": "Pedido cancelado" }
 POST /v2/payment-links/refund  { "id": "pix_char_..." }
 POST /v2/transparents/refund   { "id": "pix_char_..." }`)}
-      <p>Com chave de teste o reembolso é imediato. Em produção, a devolução é pedida ao banco (exige <code>PIX_PROVIDER=efi</code>). A resposta traz <code>id</code> (<code>tran_...</code>), <code>status</code>, <code>amount</code>, <code>reason</code> e <code>originalId</code>.</p>`],
+      ${code('json', `{ "data": { "id": "tran_...", "status": "COMPLETE", "amount": 10000, "reason": "Pedido cancelado", "originalId": "bill_...", "createdAt": "2026-11-29T14:30:00.000Z" }, "success": true, "error": null }`)}
+      <p>Com chave de teste o reembolso é imediato. Em produção, a devolução é pedida ao banco (exige <code>PIX_PROVIDER=efi</code>). <code>reason</code> é opcional (até 500 caracteres) e volta <code>null</code> quando não é enviado. Os erros respondem HTTP 400 com a mensagem em <code>error</code>:</p>
+      <table><tr><th>Mensagem</th><th>Quando</th></tr>
+      <tr><td><code>Cobrança não encontrada.</code></td><td>O <code>id</code> não existe nesta loja ou é de outro ambiente</td></tr>
+      <tr><td><code>Esta cobrança já foi reembolsada.</code></td><td>O pagamento já foi reembolsado. Trate como "já reembolsado"</td></tr>
+      <tr><td><code>Só é possível reembolsar cobranças pagas. O status atual desta cobrança não permite reembolso.</code></td><td>O pagamento ainda não foi confirmado</td></tr>
+      <tr><td><code>Método de pagamento não suportado para reembolso.</code></td><td>Boleto</td></tr>
+      <tr><td><code>Saldo insuficiente para realizar o reembolso.</code></td><td>Seu saldo é menor que o valor do pagamento</td></tr>
+      <tr><td><code>Outro reembolso está em andamento para esta loja. Tente novamente em instantes.</code></td><td>Já há um reembolso sendo processado</td></tr>
+      <tr><td><code>Falha ao processar o reembolso.</code></td><td>O banco recusou a devolução. Tente de novo e, se repetir, fale com o suporte</td></tr>
+      <tr><td><code>Não foi possível identificar o Pix desta cobrança para reembolso. Entre em contato com o suporte.</code></td><td>Falta a identificação do Pix original</td></tr></table>
+      <p>Mensagens de rota: <code>Identificador inválido para esta rota. Use bill_, char_, pix_char_ ou card_.</code>, <code>Use a rota /v2/payment-links/refund ...</code>, <code>Use a rota /v2/transparents/refund ...</code> e afins dizem qual rota usar.</p>
+      <p class="note">Operação: <code>REFUND_RETURNS_FEE=true</code> faz a taxa da venda voltar ao lojista nos reembolsos feitos a partir daí (padrão <code>false</code>). Cada reembolso guarda se a taxa voltou, então trocar a variável não muda o saldo de reembolsos antigos.</p>`],
     ['v2-webhooks', 'Webhooks da v2', `
-      <p>As cobranças da v2 usam a mesma URL e a mesma assinatura (<code>X-SniperPay-Signature</code>) da v1, com estes eventos:</p>
+      <p>Cadastre um ou mais webhooks por ambiente (a chave de teste cria <code>webh_dev_...</code>, a de produção <code>webh_prod_...</code>). Cada um recebe só os eventos marcados. Um webhook não é editado: para mudar URL, eventos ou secret, crie outro e exclua o antigo.</p>
+      ${code('bash', `curl -X POST ${B}/v2/webhooks/create \\
+  -H "Authorization: Bearer sp_live_..." -H "Content-Type: application/json" \\
+  -d '{
+    "name": "Pagamentos da loja",
+    "endpoint": "https://meusite.com/webhooks/sniperpay",
+    "secret": "f72179170ec5a0c845c0fcd18457e241006d09363b2d2a7d296d7bffbcd027c4",
+    "events": ["checkout.completed", "transparent.completed"]
+  }'`)}
+      ${code('json', `{ "data": { "id": "webh_prod_...", "name": "Pagamentos da loja", "endpoint": "https://meusite.com/webhooks/sniperpay",
+  "events": ["checkout.completed", "transparent.completed"], "devMode": false, "v2": true,
+  "createdAt": "2026-11-29T00:00:00.000Z", "updatedAt": "2026-11-29T00:00:00.000Z" }, "error": null, "success": true }`)}
+      <p>O <code>secret</code> é seu, com 32 caracteres ou mais (ex.: <code>openssl rand -hex 32</code>). Se não enviar, a SniperPay gera um e devolve em <code>data.secret</code> só nesta resposta. Também: <span class="m get">GET</span> <code>/v2/webhooks/list</code> (<code>search</code> por nome, id ou URL; paginação), <span class="m get">GET</span> <code>/v2/webhooks/get?id=</code> e <span class="m post">POST</span> <code>/v2/webhooks/delete?id=</code> (responde <code>{ "success": true, "error": null }</code>). Permissões: <code>WEBHOOK:CREATE</code>, <code>WEBHOOK:READ</code> e <code>WEBHOOK:DELETE</code>.</p>
+      <table><tr><th>Erro (400)</th><th>Quando</th></tr>
+      <tr><td><code>Webhook secret must be at least 32 characters long</code></td><td>Secret curto</td></tr>
+      <tr><td><code>URL validation failed: Webhook URL must use HTTPS protocol</code></td><td>URL não é HTTPS</td></tr>
+      <tr><td><code>URL validation failed: Webhook URL cannot point to a private or reserved IP address</code></td><td><code>localhost</code> ou IP privado</td></tr>
+      <tr><td><code>URL validation failed: Webhook URL resolves to a private or reserved IP address</code></td><td>O domínio aponta para IP privado</td></tr>
+      <tr><td><code>URL validation failed: Webhook URL hostname could not be resolved</code></td><td>O domínio não existe no DNS</td></tr>
+      <tr><td><code>A webhook with this configuration already exists</code></td><td>Mesma URL e mesmos eventos</td></tr>
+      <tr><td><code>Webhook not found</code></td><td>get/delete de um id inexistente ou excluído</td></tr></table>
+      <p>Eventos emitidos hoje (os demais nomes de evento do padrão de mercado, como assinaturas, saques e disputas, já são aceitos no cadastro):</p>
       <table><tr><th>Evento</th><th>Quando</th></tr>
       <tr><td><code>checkout.completed</code></td><td>Pagamento confirmado num checkout ou link (também no cupom de 100%)</td></tr>
       <tr><td><code>checkout.refunded</code></td><td>Pagamento de checkout ou link reembolsado</td></tr>
       <tr><td><code>transparent.completed</code></td><td>Cobrança do checkout transparente paga</td></tr>
       <tr><td><code>transparent.refunded</code></td><td>Cobrança do checkout transparente reembolsada</td></tr></table>
+      <p>Todo evento chega no mesmo envelope. O <code>id</code> é o mesmo em todas as retentativas: guarde-o para descartar repetidos. A URL da v1 (<code>PUT /v1/merchant/webhook</code>) também recebe os eventos da v2, com o mesmo esquema de secret e assinatura.</p>
       ${code('json', `{ "id": "log_...", "event": "checkout.completed", "apiVersion": 2, "devMode": false,
   "data": {
     "checkout": { "id": "bill_...", "externalId": "pedido-123", "amount": 10000, "status": "PAID", "frequency": "ONE_TIME", ... },
@@ -188,6 +310,7 @@ POST /v2/transparents/refund   { "id": "pix_char_..." }`)}
       <tr><td><code>CHECKOUT:CREATE</code> · <code>READ</code></td><td>checkouts e links de pagamento</td></tr>
       <tr><td><code>TRANSPARENT:CREATE</code> · <code>READ</code></td><td>checkout transparente (inclui simulate-payment)</td></tr>
       <tr><td><code>REFUND:CREATE</code></td><td>os três reembolsos</td></tr>
+      <tr><td><code>WEBHOOK:CREATE</code> · <code>READ</code> · <code>DELETE</code></td><td>webhooks</td></tr>
       <tr><td><code>V1:ALL</code></td><td>todas as rotas <code>/v1</code></td></tr></table>
       ${code('bash', `npm run create-key -- --merchant mer_... --mode live --permissions CHECKOUT:CREATE,CHECKOUT:READ`)}`],
     ['erros', 'Erros', `

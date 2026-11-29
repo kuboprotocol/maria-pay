@@ -6,16 +6,16 @@ import QRCode from 'qrcode';
 import { z } from 'zod';
 import { addMonths } from './boleto.js';
 import { buildStaticBrCode } from './brcode.js';
-import { config } from './config.js';
+import { config, refundReturnsFee } from './config.js';
 import { HttpError } from './errors.js';
 import { feeFor } from './fees.js';
 import { newId, rand, type Mode } from './ids.js';
 import { hasPermission, rateLimiter, type Permission } from './permissions.js';
 import type { BoletoProvider, PixProvider } from './providers/types.js';
 import { hostedCheckoutPage, type HostedState } from './hosted.js';
-import type { Charge, Checkout, Coupon, CustomerRecord, Page, Paged, Product, Store, Utm } from './store.js';
+import type { Charge, Checkout, Coupon, CustomerRecord, Page, Paged, Product, Store, Utm, WebhookRecord } from './store.js';
 import { isTaxId, todaySP } from './validate.js';
-import { dispatchWebhookPayload } from './webhooks.js';
+import { deliver, validateWebhookUrl, WEBHOOK_EVENTS, WEBHOOK_SECRET_MIN } from './webhooks.js';
 
 type Vars = { merchantId: string; mode: Mode; permissions: string[] | null };
 type C = Context<{ Variables: Vars }>;
@@ -28,6 +28,8 @@ export interface V2Deps {
   baseUrl(): string;
   refresh(ch: Charge): Promise<Charge>;
   markPaid(ch: Charge, endToEndId?: string): Promise<Charge>;
+  /** aceita webhook http:// e localhost (testes / modo memória) */
+  allowInsecureWebhooks?: boolean;
 }
 
 const bad = (msg: string) => new HttpError(400, msg);
@@ -137,6 +139,13 @@ const transparentSchema = z.object({
   }),
 });
 const refundSchema = z.object({ id: z.string().min(1), reason: z.string().max(500).optional() });
+const webhookSchema = z.object({
+  name: z.string().min(1).max(200),
+  endpoint: z.string().min(1).max(2048),
+  /** escolhido pelo lojista (32+ caracteres); sem ele, a SniperPay gera um e devolve só na criação */
+  secret: z.string().max(512).optional(),
+  events: z.array(z.enum(WEBHOOK_EVENTS)).min(1),
+});
 const startSchema = z.object({
   method: z.enum(['PIX', 'BOLETO']),
   coupon: z.string().max(100).optional(),
@@ -208,6 +217,10 @@ export function createV2(d: V2Deps) {
       interest: (ch.extra?.interest as object) ?? null, fine: (ch.extra?.fine as object) ?? null,
     };
   };
+  const webhookView = (w: WebhookRecord) => ({
+    id: w.id, name: w.name, endpoint: w.endpoint, events: w.events, devMode: w.mode === 'test', v2: true,
+    createdAt: iso(w.createdAt), updatedAt: iso(w.updatedAt),
+  });
   const refundView = (ch: Charge, originalId: string) => ({
     id: ch.refund!.id, status: ch.refund!.status, amount: ch.refund!.amount, reason: ch.refund!.reason,
     originalId, createdAt: ch.refund!.createdAt,
@@ -341,9 +354,22 @@ export function createV2(d: V2Deps) {
   }
 
   // ---------- Webhooks da v2 ----------
+  /**
+   * Destinos de um evento da v2: os webhooks cadastrados em /v2/webhooks (do mesmo ambiente, com o evento marcado)
+   * e a URL configurada pela v1 em PUT /v1/merchant/webhook. Todos recebem o esquema novo (secret + X-Webhook-Signature).
+   */
+  async function destinations(merchantId: string, mode: Mode, event: string) {
+    const hooks = (await store.webhooks.list({ merchantId, mode, deletedAt: null, disabledAt: null }, { limit: 100 })).items
+      .filter(h => h.events.includes(event));
+    const out: { url: string; secret: string; hook?: WebhookRecord }[] = hooks.map(h => ({ url: h.endpoint, secret: h.secret, hook: h }));
+    const m = await store.getMerchant(merchantId);
+    if (m?.webhookUrl && m.webhookSecret) out.push({ url: m.webhookUrl, secret: m.webhookSecret });
+    return out;
+  }
+
   async function emit(event: string, o: { ch?: Charge | null; ck?: Checkout | null; reason?: string; merchantId: string; mode: Mode; customerId?: string | null }) {
-    const m = await store.getMerchant(o.merchantId);
-    if (!m?.webhookUrl) return;
+    const targets = await destinations(o.merchantId, o.mode, event);
+    if (!targets.length) return;
     const { ch, ck } = o;
     const custId = ch?.customerId ?? o.customerId ?? ck?.customerId ?? null;
     const rec = custId ? await store.customers.get(custId) : null;
@@ -372,7 +398,16 @@ export function createV2(d: V2Deps) {
           customer, payerInformation,
         };
     if (o.reason !== undefined) data.reason = o.reason;
-    dispatchWebhookPayload(m, event, { id: newId('log'), event, apiVersion: 2, devMode: o.mode === 'test', data });
+    for (const t of targets) {
+      const hookId = t.hook?.id;
+      deliver({
+        url: t.url, secret: t.secret, event,
+        // id da entrega: o mesmo em todas as retentativas deste destino
+        payload: { id: newId('log'), event, apiVersion: 2, devMode: o.mode === 'test', data },
+        isActive: hookId ? async () => { const h = await store.webhooks.get(hookId); return !!h && !h.deletedAt && !h.disabledAt; } : undefined,
+        onGone: hookId ? async () => { await store.webhooks.update(hookId, { disabledAt: new Date() }); } : undefined,
+      });
+    }
   }
 
   /** Chamado por markPaid quando uma cobrança da v2 é confirmada. */
@@ -394,27 +429,48 @@ export function createV2(d: V2Deps) {
   }
 
   // ---------- Reembolso ----------
+  /** Um reembolso por vez por loja e ambiente (na memória do processo). */
+  const refundLocks = new Set<string>();
+
+  /**
+   * Reembolso como na AbacatePay: sempre do valor total, sai do saldo do lojista e a taxa da venda não volta
+   * (REFUND_RETURNS_FEE=true faz a taxa voltar). Sem saldo suficiente, é recusado.
+   */
   async function refundCharge(ch: Charge, reason?: string) {
-    if (ch.kind === 'boleto') throw bad('Boleto não tem reembolso. Devolva o valor ao cliente por Pix ou transferência.');
+    if (ch.status === 'REFUNDED') throw bad('Esta cobrança já foi reembolsada.');
+    if (ch.kind === 'boleto') throw bad('Método de pagamento não suportado para reembolso.');
     if (ch.status !== 'PAID') throw bad('Só é possível reembolsar cobranças pagas. O status atual desta cobrança não permite reembolso.');
-    const refundId = newId('tran');
-    let status: 'COMPLETE' | 'PROCESSING' = 'COMPLETE';
-    let providerId: string | null = null;
-    if (ch.mode === 'live') {
-      const p = d.pixFor('live', ch.provider);
-      if (!p.refund) throw bad('Reembolso automático exige PIX_PROVIDER=efi. Faça a devolução pelo app do seu banco.');
-      if (!ch.endToEndId) throw bad('Pagamento sem endToEndId: não é possível pedir a devolução ao banco.');
-      try {
-        const r = await p.refund({ endToEndId: ch.endToEndId, refundId, amountCents: ch.amount, reason });
-        status = r.status; providerId = r.providerId;
-      } catch (e) {
-        throw new HttpError(502, `O banco recusou a devolução: ${(e as Error).message}`);
+    const lock = `${ch.merchantId}:${ch.mode}`;
+    if (refundLocks.has(lock)) throw bad('Outro reembolso está em andamento para esta loja. Tente novamente em instantes.');
+    refundLocks.add(lock);
+    try {
+      const now = await store.getCharge(ch.id, ch.merchantId);
+      if (!now || now.status === 'REFUNDED') throw bad('Esta cobrança já foi reembolsada.');
+      const feeReturned = refundReturnsFee();
+      const balance = await store.summary(ch.merchantId, ch.mode);
+      if (balance.net + (feeReturned ? ch.fee : 0) < ch.amount) throw bad('Saldo insuficiente para realizar o reembolso.');
+      const refundId = newId('tran');
+      let status: 'COMPLETE' | 'PROCESSING' = 'COMPLETE';
+      let providerId: string | null = null;
+      if (ch.mode === 'live') {
+        const p = d.pixFor('live', ch.provider);
+        if (!p.refund) throw bad('Reembolso automático exige PIX_PROVIDER=efi. Faça a devolução pelo app do seu banco.');
+        if (!ch.endToEndId) throw bad('Não foi possível identificar o Pix desta cobrança para reembolso. Entre em contato com o suporte.');
+        try {
+          const r = await p.refund({ endToEndId: ch.endToEndId, refundId, amountCents: ch.amount, reason });
+          status = r.status; providerId = r.providerId;
+        } catch (e) {
+          console.error(`[refund] ${ch.id}: o banco recusou a devolução:`, (e as Error).message);
+          throw bad('Falha ao processar o reembolso.');
+        }
       }
+      return await store.updateCharge(ch.id, {
+        status: 'REFUNDED',
+        refund: { id: refundId, status, amount: ch.amount, reason: reason ?? null, providerId, feeReturned, createdAt: new Date().toISOString() },
+      });
+    } finally {
+      refundLocks.delete(lock);
     }
-    return store.updateCharge(ch.id, {
-      status: 'REFUNDED',
-      refund: { id: refundId, status, amount: ch.amount, reason: reason ?? null, providerId, createdAt: new Date().toISOString() },
-    });
   }
 
   async function afterCheckoutRefund(ch: Charge, reason?: string) {
@@ -682,13 +738,14 @@ export function createV2(d: V2Deps) {
         if (b.id.startsWith('bill_')) {
           if (isLink) throw bad('Use o publicId da cobrança individual (char_, pix_char_ ou card_), não do link de pagamento.');
           const ck = await store.checkouts.findOne({ ...s, id: b.id });
-          if (!ck) throw bad('Billing not found');
+          if (!ck) throw bad('Cobrança não encontrada.');
           if (ck.frequency !== frequency) throw bad('Use a rota /v2/payment-links/refund para reembolsar pagamentos de links de pagamento.');
           ch = await store.chargeRepo.findOne({ ...s, checkoutId: ck.id, status: 'PAID' } as any);
+          if (!ch && (await store.chargeRepo.findOne({ ...s, checkoutId: ck.id, status: 'REFUNDED' } as any))) throw bad('Esta cobrança já foi reembolsada.');
           if (!ch) throw bad('Só é possível reembolsar cobranças pagas. O status atual desta cobrança não permite reembolso.');
         } else if (/^(pix_char|char|card)_/.test(b.id)) {
           ch = await store.chargeRepo.findOne({ ...s, id: b.id } as any);
-          if (!ch) throw bad('Charge not found');
+          if (!ch) throw bad('Cobrança não encontrada.');
           if (ch.origin === 'transparent') throw bad('Use a rota /v2/transparents/refund para reembolsar cobranças transparentes.');
           if (ch.origin === 'v1') throw bad('Esta cobrança foi criada pela API v1 e não tem reembolso pela v2.');
           if (!isLink && ch.origin === 'link') throw bad('Use a rota /v2/payment-links/refund para reembolsar pagamentos de links de pagamento.');
@@ -783,11 +840,52 @@ export function createV2(d: V2Deps) {
       const b = parse(refundSchema, await json(c));
       if (!/^(pix_char|char|card)_/.test(b.id)) throw bad('Identificador inválido para esta rota. Use char_, pix_char_ ou card_.');
       const ch = await store.chargeRepo.findOne({ ...scope(c), id: b.id } as any);
-      if (!ch) throw bad('Charge not found');
+      if (!ch) throw bad('Cobrança não encontrada.');
       if (ch.origin !== 'transparent') throw bad('Use a rota /v2/checkouts/refund ou /v2/payment-links/refund para esta cobrança.');
       const u = await refundCharge(ch, b.reason);
       await emit('transparent.refunded', { ch: u, reason: b.reason ?? 'Refund completed', merchantId: u.merchantId, mode: u.mode });
       return ok(c, refundView(u, u.id));
+    });
+
+    // ===== Webhooks =====
+    route('post', '/webhooks/create', 'WEBHOOK:CREATE', async c => {
+      const b = parse(webhookSchema, await json(c));
+      const s = scope(c);
+      if (b.secret !== undefined && b.secret.length < WEBHOOK_SECRET_MIN) throw bad(`Webhook secret must be at least ${WEBHOOK_SECRET_MIN} characters long`);
+      const endpoint = await validateWebhookUrl(b.endpoint, { allowInsecure: d.allowInsecureWebhooks });
+      const events = [...new Set(b.events)];
+      const same = (a: string[], z2: string[]) => a.length === z2.length && [...a].sort().join() === [...z2].sort().join();
+      const active = await store.webhooks.list({ ...s, deletedAt: null }, { limit: 100 });
+      if (active.items.some(h => h.endpoint === endpoint && same(h.events, events))) throw bad('A webhook with this configuration already exists');
+      const generated = b.secret === undefined;
+      const now = new Date();
+      const w: WebhookRecord = {
+        id: `webh_${s.mode === 'test' ? 'dev' : 'prod'}_${rand(24)}`, ...s, name: b.name, endpoint, secret: b.secret ?? rand(64), events,
+        disabledAt: null, deletedAt: null, createdAt: now, updatedAt: now,
+      };
+      await store.webhooks.insert(w);
+      return ok(c, { ...webhookView(w), ...(generated ? { secret: w.secret } : {}) });
+    });
+    route('get', '/webhooks/list', 'WEBHOOK:READ', async c => {
+      const search = q(c, 'search')?.toLowerCase();
+      const page = search ? { ...pageOf(c), limit: 100, after: undefined, before: undefined } : pageOf(c);
+      const p = await store.webhooks.list({ ...scope(c), deletedAt: null, id: q(c, 'id') }, page);
+      if (search) {
+        p.items = p.items.filter(h => [h.name, h.id, h.endpoint].some(v => v.toLowerCase().includes(search)));
+        Object.assign(p, { hasMore: false, next: null, before: null });
+      }
+      return okList(c, p, webhookView);
+    });
+    route('get', '/webhooks/get', 'WEBHOOK:READ', async c => {
+      const w = await store.webhooks.findOne({ ...scope(c), id: await idFrom(c), deletedAt: null });
+      if (!w) throw bad('Webhook not found');
+      return ok(c, webhookView(w));
+    });
+    route('post', '/webhooks/delete', 'WEBHOOK:DELETE', async c => {
+      const w = await store.webhooks.findOne({ ...scope(c), id: await idFrom(c), deletedAt: null });
+      if (!w) throw bad('Webhook not found');
+      await store.webhooks.update(w.id, { deletedAt: new Date() });
+      return c.json({ success: true, error: null }); // como na AbacatePay, sem o campo data
     });
 
     app.all('/v2/*', c => c.json({ data: null, success: false, error: 'Invalid API call' }, 404));

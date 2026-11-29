@@ -8,6 +8,7 @@ export const PERMISSIONS = [
   'CUSTOMER:CREATE', 'CUSTOMER:READ', 'CUSTOMER:DELETE',
   'PRODUCT:CREATE', 'PRODUCT:READ', 'PRODUCT:DELETE',
   'COUPON:CREATE', 'COUPON:READ', 'COUPON:UPDATE', 'COUPON:DELETE',
+  'WEBHOOK:CREATE', 'WEBHOOK:READ', 'WEBHOOK:DELETE',
   /** rotas /v1 (Pix, boleto, carnê, chaves Pix, webhook e saldo) */
   'V1:ALL',
 ] as const;

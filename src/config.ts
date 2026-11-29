@@ -22,4 +22,9 @@ export const config = {
   adminToken: process.env.ADMIN_TOKEN ?? '',
   /** requisições por segundo por lojista (todas as chaves somadas) */
   rateLimitPerSecond: Number(process.env.RATE_LIMIT_PER_SECOND ?? 100),
+  /** aceita URL de webhook http:// e localhost (só para desenvolvimento; o modo memória já liga sozinho) */
+  allowInsecureWebhooks: process.env.WEBHOOK_ALLOW_INSECURE === 'true',
 };
+
+/** Reembolso devolve a taxa da venda ao lojista? Padrão false (como a AbacatePay). Lido a cada reembolso. */
+export const refundReturnsFee = () => process.env.REFUND_RETURNS_FEE === 'true';

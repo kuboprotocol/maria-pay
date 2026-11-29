@@ -90,10 +90,10 @@ Base: `https://SEU_HOST` · Header: `Authorization: Bearer sp_test_...` · Respo
 | `POST` | `/v1/boletos/carne` | **Boleto parcelado (carnê)** de 2 a 24 parcelas mensais |
 | `GET` | `/v1/boletos/carne/:carnetId` | Status do carnê e das parcelas |
 | `GET` | `/v1/boletos/:id` · `.../cancel` · `.../simulate-payment` | Consultar, cancelar e simular |
-| `GET` | `/v1/merchant/balance` | Bruto, taxas e líquido |
+| `GET` | `/v1/merchant/balance` | Bruto, taxas, reembolsos e saldo (`net = gross - fees - refunded`) |
 | `GET` | `/v1/fees` | Tabela de taxas |
 | `GET` | `/docs` | Painel de documentação |
-| `PUT` | `/v1/merchant/webhook` | Define a URL do webhook e devolve o `secret` |
+| `PUT` | `/v1/merchant/webhook` | Define a URL do webhook (só HTTPS público) e devolve o `secret` |
 | `GET` | `/pay/:id` | **Página pública de pagamento** com a marca (QR, copia e cola, contador e atualização automática). Vem em `paymentUrl` |
 
 ### Criar cobrança
@@ -133,18 +133,27 @@ const qr = await sp.pix.staticQr({ amount: 2500, description: 'Doacao' }); // QR
 ```
 
 ### Webhooks
-Eventos: `charge.paid`, `charge.expired` e `charge.cancelled` (o campo `data.kind` diz se é `pix` ou `boleto`). Cada envio traz estes headers:
-`X-SniperPay-Event`, `X-SniperPay-Timestamp` e `X-SniperPay-Signature: sha256=HMAC(secret, "timestamp.body")`.
-Se falhar, a SniperPay tenta de novo depois de 5 s, 30 s e 2 min.
+Mesmo esquema da AbacatePay. Cada entrega traz duas provas; confira as duas:
+
+| Prova | Onde vem | O que garante |
+|---|---|---|
+| Secret (32+ caracteres) | Na URL (`?webhookSecret=`) e no header `X-Webhook-Secret` | Que veio da SniperPay |
+| Assinatura | `X-Webhook-Signature` = base64(HMAC-SHA256(corpo cru, chave pública da SniperPay)) | Que o corpo não foi alterado |
+
+A chave pública é uma só para todas as contas: está em `src/webhooks.ts` (`SNIPERPAY_WEBHOOK_PUBLIC_KEY`), no SDK e em `/docs` (com exemplos em Node, Python e Go). Dá para trocar por outra com `WEBHOOK_SIGNATURE_KEY`.
+
+Eventos da v1: `charge.paid`, `charge.expired` e `charge.cancelled` (o campo `data.kind` diz se é `pix` ou `boleto`). Na URL da v1 eles também trazem os headers antigos `X-SniperPay-Timestamp` e `X-SniperPay-Signature: sha256=HMAC(secret, "timestamp.body")`.
+
+Entrega: `2xx` em até 30 s = entregue. `401` não tenta de novo. `410` desativa o webhook. O resto (outros status, timeout, erro de rede) tenta de novo depois de 5 s, 30 s e 2 min, com o mesmo `id`. A URL precisa ser HTTPS e pública (`localhost` e IPs privados são recusados); `http://` só em modo memória ou com `WEBHOOK_ALLOW_INSECURE=true`.
 
 ```ts
-app.post('/webhook', express.raw({ type: '*/*' }), (req, res) => {
-  const ok = SniperPay.verifyWebhook(req.body.toString(), {
-    timestamp: req.header('x-sniperpay-timestamp')!,
-    signature: req.header('x-sniperpay-signature')!,
+app.post('/webhook', express.raw({ type: 'application/json' }), (req, res) => {
+  const ok = SniperPay.verifyWebhook(req.body, {
+    secret: req.get('X-Webhook-Secret') ?? String(req.query.webhookSecret ?? ''),
+    signature: req.get('X-Webhook-Signature')!,
   }, process.env.SNIPERPAY_WEBHOOK_SECRET!);
   if (!ok) return res.sendStatus(401);
-  const { event, data } = JSON.parse(req.body);
+  const { event, data } = JSON.parse(req.body.toString());
   if (event === 'charge.paid') liberarPedido(data.metadata.pedido);
   res.sendStatus(200);
 });
@@ -177,6 +186,9 @@ Mesma chave (`sp_test_` / `sp_live_`), base `https://SEU_HOST/v2`. Respostas em 
 | `GET` | `/v2/transparents/list` · `/get` · `/check` | `TRANSPARENT:READ` | |
 | `POST` | `/v2/transparents/simulate-payment?id=` | `TRANSPARENT:CREATE` | Só com `sp_test_` |
 | `POST` | `/v2/transparents/refund` | `REFUND:CREATE` | Reembolso total do Pix pago |
+| `POST` | `/v2/webhooks/create` | `WEBHOOK:CREATE` | `name`, `endpoint` (HTTPS), `secret` (32+; sem ele a SniperPay gera e devolve uma vez), `events` |
+| `GET` | `/v2/webhooks/list` · `/v2/webhooks/get?id=` | `WEBHOOK:READ` | Lista (`search`, cursor) e busca |
+| `POST` | `/v2/webhooks/delete?id=` | `WEBHOOK:DELETE` | Exclui (responde `{ "success": true, "error": null }`) |
 
 ```ts
 const sp = new SniperPay(process.env.SNIPERPAY_KEY!);
@@ -190,8 +202,8 @@ const checkout = await sp.v2.checkouts.create({
 
 - **Página de pagamento** (`/pay/bill_...`): lista os itens, aceita os cupons liberados em `coupons`, pede nome, e-mail e CPF/CNPJ quando o checkout não tem cliente, e gera o Pix ou o boleto pelos mesmos provedores da v1. Guarda `utm_source`, `utm_medium`, `utm_campaign`, `utm_term` e `utm_content` da URL. `?skip_customer=true` gera o Pix sem pedir os dados.
 - **externalId**: repetir num checkout ou link devolve o que já existe; num Pix transparente ainda pendente, devolve o mesmo Pix.
-- **Reembolso**: só Pix pago, sempre do valor total. Em teste é imediato; em produção usa a devolução Pix da Efí (`PIX_PROVIDER=efi`). Boleto não tem reembolso.
-- **Webhooks**: `checkout.completed`, `checkout.refunded`, `transparent.completed` e `transparent.refunded`, com `{ id, event, apiVersion: 2, devMode, data }` e a mesma assinatura `X-SniperPay-Signature` da v1. Cobranças da v1 continuam com `charge.*`.
+- **Reembolso** (igual à AbacatePay): só Pix pago, sempre do valor total, **sai do saldo do lojista** e **a taxa da venda não volta**. Sem saldo: 400 `Saldo insuficiente para realizar o reembolso.`; repetido: 400 `Esta cobrança já foi reembolsada.`; boleto: 400 `Método de pagamento não suportado para reembolso.` Resposta `{ id: "tran_...", status: "COMPLETE", amount, reason, originalId, createdAt }`. Em teste é imediato; em produção usa a devolução Pix da Efí (`PIX_PROVIDER=efi`). `REFUND_RETURNS_FEE=true` faz a taxa voltar nos reembolsos seguintes (cada reembolso guarda `feeReturned`, então o histórico não muda).
+- **Webhooks**: cadastre quantos quiser em `/v2/webhooks/create`, cada um com seus eventos e seu secret. Emitidos hoje: `checkout.completed`, `checkout.refunded`, `transparent.completed` e `transparent.refunded`, com `{ id, event, apiVersion: 2, devMode, data }`, secret na URL e em `X-Webhook-Secret` e `X-Webhook-Signature` (veja Webhooks acima). A URL da v1 também recebe esses eventos, no mesmo esquema. Cobranças da v1 continuam com `charge.*`.
 - **Ainda não**: cartão (`CARD` responde 400 `CARD not available yet`), assinaturas, upsell, split e exclusão de checkout.
 
 ---
@@ -205,7 +217,7 @@ src/permissions.ts    permissões por chave e limite de requisições
 src/brcode.ts         gerador BR Code Pix (EMV/CRC16)
 src/providers/        static | efi  (adicione novos PSPs aqui)
 src/store.ts          Postgres (Supabase) + memória
-src/webhooks.ts       envio assinado com retentativas
+src/webhooks.ts       envio (secret + X-Webhook-Signature), retentativas, validação de URL e chave pública
 sdk/index.ts          SDK TypeScript sem dependências
 sql/*.sql             migrações (rodam no boot)
 scripts/              criar API key, registrar webhook Efí
