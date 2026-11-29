@@ -109,7 +109,7 @@ let RETRIES_MS = [0, 5_000, 30_000, 120_000];
 /** Só para testes: troca os intervalos das retentativas. */
 export function setWebhookRetrySchedule(ms: number[]) { RETRIES_MS = ms; }
 const TIMEOUT_MS = 30_000;
-const USER_AGENT = 'SniperPay/1.2 (+webhooks)';
+const USER_AGENT = 'SniperPay/1.4 (+webhooks)';
 
 export interface Delivery {
   url: string;
