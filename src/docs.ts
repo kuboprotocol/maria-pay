@@ -1,6 +1,7 @@
 import { brandHead } from './brand.js';
 import { FEES } from './fees.js';
 import { webhookSignatureKey } from './webhooks.js';
+import { mcpSections } from './docs-mcp.js';
 
 const brl = (c: number) => (c / 100).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
 const esc = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
@@ -314,6 +315,7 @@ POST /v2/transparents/refund   { "id": "pix_char_..." }`)}
       <tr><td><code>WEBHOOK:CREATE</code> · <code>READ</code> · <code>DELETE</code></td><td>webhooks</td></tr>
       <tr><td><code>V1:ALL</code></td><td>todas as rotas <code>/v1</code></td></tr></table>
       ${code('bash', `npm run create-key -- --merchant mer_... --mode live --permissions CHECKOUT:CREATE,CHECKOUT:READ`)}`],
+    ...mcpSections(B, code),
     ['erros', 'Erros', `
       <table><tr><th>HTTP</th><th>Significado</th></tr>
       <tr><td>400</td><td>Campo inválido (a mensagem diz qual)</td></tr>
@@ -346,6 +348,7 @@ ${brandHead({ title: 'Documentação · SniperPay', description: 'API de Pix, bo
   main{padding:28px 40px 80px;min-width:0}
   section{padding:26px 0;border-bottom:1px solid var(--line);scroll-margin-top:66px} section:last-child{border:0}
   h2{font-size:22px;margin-bottom:12px;letter-spacing:-.2px}
+  h3{font-size:16px;margin:24px 0 4px}
   p{margin:10px 0;color:#d6d6d0} .lead{font-size:17px;color:var(--txt)}
   code{font:13px ui-monospace,SFMono-Regular,Menlo,monospace;background:var(--panel);border:1px solid var(--line);border-radius:6px;padding:1px 6px}
   pre{position:relative;background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:16px;margin:14px 0;overflow:auto}
@@ -367,7 +370,7 @@ ${brandHead({ title: 'Documentação · SniperPay', description: 'API de Pix, bo
   .fee small{color:var(--mut)}
   @media(max-width:820px){.wrap{grid-template-columns:1fr} nav{position:static;height:auto;display:flex;gap:4px;overflow-x:auto;border-right:0;border-bottom:1px solid var(--line);padding:10px} nav a{white-space:nowrap} main{padding:16px 18px 60px}}
 </style></head><body>
-<header><img src="/logo.png" alt="SniperPay"><span class="t">Documentação da API</span><span class="v">v1 · v2</span></header>
+<header><img src="/logo.png" alt="SniperPay"><span class="t">Documentação da API</span><span class="v">v1 · v2 · MCP</span></header>
 <div class="wrap"><nav>${nav}</nav><main>${body}</main></div>
 <script>
   document.querySelectorAll('.cp').forEach(b=>b.onclick=()=>{navigator.clipboard.writeText(b.nextElementSibling.innerText);b.textContent='Copiado';setTimeout(()=>b.textContent='Copiar',1500)});

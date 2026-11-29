@@ -9,5 +9,16 @@
     "skipLibCheck": true,
     "declaration": true
   },
-  "include": ["src", "sdk", "scripts", "test"]
+  "include": [
+    "src",
+    "sdk",
+    "scripts",
+    "test",
+    "packages/mcp/src"
+  ],
+  "exclude": [
+    "node_modules",
+    "dist",
+    "packages/*/dist"
+  ]
 }
