@@ -291,12 +291,41 @@ const checkout = await sp.v2.checkouts.create({
 
 ---
 
+## Agentes de IA (MCP)
+
+A SniperPay fala MCP, então Claude, Codex, Cursor, VS Code, Windsurf, Gemini CLI e ChatGPT conseguem criar cobranças, consultar, simular (em teste) e reembolsar direto da conversa. Guia completo com a configuração de cada cliente em `/docs#mcp`.
+
+| Forma | Endereço |
+|---|---|
+| Servidor remoto (Streamable HTTP, sem sessão) | `POST /mcp` com `Authorization: Bearer sp_test_...` |
+| Chave na URL (ChatGPT e Claude na web, que não mandam header) | `POST /mcp/k/<chave>` |
+| Servidor local (stdio) | `npx -y sniperpay-mcp` com `SNIPERPAY_API_KEY` (pacote em `packages/mcp`) |
+| Function calling (DeepSeek, Groq, OpenRouter, qualquer API no formato OpenAI) | `GET /mcp/tools.json` + `POST /mcp/call { name, arguments }` |
+| API descrita para agentes | `GET /llms.txt` |
+
+```bash
+# Claude Code
+claude mcp add --transport http sniperpay https://sniperpay-api-production.up.railway.app/mcp \
+  --header "Authorization: Bearer sp_test_..."
+```
+
+- 46 ferramentas em 7 grupos (`pix`, `boleto`, `billing`, `catalog`, `webhooks`, `account`, `v1`), cobrindo a v2 e as rotas da v1 que a v2 não tem (carnê, QR estático, chaves Pix, saldo, cancelamento). `?toolsets=pix,account` ou `SNIPERPAY_TOOLSETS` carrega só alguns grupos.
+- Cada ferramenta vira uma chamada à própria API com a mesma chave: valem as permissões da chave (ferramentas sem permissão nem aparecem), o modo teste/produção e o limite de 100 req/s por lojista. Com `sp_live_`, as ferramentas de simulação somem.
+- Reembolso, cancelamento e exclusões vão marcados como destrutivos (`destructiveHint`); consultas como somente leitura (`readOnlyHint`).
+- Recursos `sniperpay://docs/guia`, `sniperpay://docs/integracao` e `sniperpay://fees`; prompts `criar_cobranca_pix`, `integrar_sniperpay` e `resumo_recebimentos`.
+- O QR em base64 sai da resposta para o modelo (ficam o `brCode` e a `url`), para não gastar contexto.
+- Publicar o pacote: `cd packages/mcp && npm publish` (o `prepublishOnly` compila).
+
+---
+
 ## Estrutura
 ```
 src/app.ts            rotas da API v1, autenticação e página /pay
 src/v2.ts             rotas da API v2 (produtos, clientes, cupons, checkout, links, transparente, reembolso)
 src/hosted.ts         página de pagamento do checkout e do link (/pay/bill_...)
 src/permissions.ts    permissões por chave e limite de requisições
+src/mcp.ts            /mcp (MCP remoto), /mcp/tools.json, /mcp/call e /llms.txt
+packages/mcp/         pacote npm sniperpay-mcp: ferramentas, servidor MCP e CLI stdio
 src/brcode.ts         gerador BR Code Pix (EMV/CRC16)
 src/providers/        static | efi | cora | inter  (adicione novos PSPs aqui)
 src/store.ts          Postgres (Supabase) + memória

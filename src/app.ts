@@ -24,6 +24,7 @@ import { dispatchWebhook, validateWebhookUrl } from './webhooks.js';
 import { HttpError } from './errors.js';
 import { hasPermission, rateLimiter } from './permissions.js';
 import { createV2 } from './v2.js';
+import { mountMcp } from './mcp.js';
 
 type Vars = { merchantId: string; mode: Mode; permissions: string[] | null };
 type C = Context<{ Variables: Vars }>;
@@ -187,7 +188,7 @@ export function createApp(store: Store, opts: AppOptions = {}) {
   // ---------- Públicas ----------
   app.get('/', c => {
     if ((c.req.header('Accept') ?? '').includes('text/html')) return c.html(homePage(baseUrl(), { pix: brl(FEES.pix), boleto: brl(FEES.boleto) }));
-    return c.json({ name: 'SniperPay', version: '1.3.0', docs: `${baseUrl()}/docs` });
+    return c.json({ name: 'SniperPay', version: '1.4.0', docs: `${baseUrl()}/docs` });
   });
   app.get('/manifest.webmanifest', c => c.json(manifest(), 200, { 'Content-Type': 'application/manifest+json' }));
   for (const path of assetPaths) {
@@ -250,6 +251,9 @@ export function createApp(store: Store, opts: AppOptions = {}) {
   app.use('/v1/*', authenticate(1));
   app.use('/v2/*', authenticate(2));
   v2.mount(app);
+
+  // ---------- MCP e rotas para agentes de IA ----------
+  mountMcp(app, { store, limiter, liveSimulation, baseUrl: c => baseUrl() || new URL(c.req.url).origin });
 
   app.get('/v1/fees', c => c.json(ok(feeTable())));
 
