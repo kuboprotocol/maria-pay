@@ -1,5 +1,17 @@
 # Diário de bordo
 
+## 2026-11-29 · MCP completo para agentes de IA (branch `feat/mcp`, PR em rascunho)
+- Pedido do Laércio: integração com DeepSeek, Codex, Claude "e muito mais". Nada publicado: sem merge, sem deploy, sem tocar no Railway.
+- **MCP remoto** em `POST /mcp` (SDK oficial `@modelcontextprotocol/sdk` 1.32, transporte Streamable HTTP sem sessão, resposta JSON). Autenticação `Authorization: Bearer` com as mesmas chaves da API; sem chave ou chave inválida: 401 com `WWW-Authenticate`. GET/DELETE: 405 (não há sessão). `POST /mcp/k/:key` faz o mesmo com a chave na URL, para ChatGPT e Claude na web, que não mandam header.
+- Cada ferramenta vira uma requisição interna à própria API (`app.request`) com a mesma chave, então valem as permissões, o modo teste/produção e o limite de 100 req/s por lojista (o próprio `/mcp` também conta no limite). Ferramentas sem a permissão da chave nem aparecem; com `sp_live_` as de simulação somem (menos quando o provedor está em sandbox).
+- **46 ferramentas** em 7 grupos (`pix`, `boleto`, `billing`, `catalog`, `webhooks`, `account`, `v1`), descrições em português e inglês, schemas zod, `readOnlyHint` nas consultas e `destructiveHint` em reembolso, cancelamento e exclusões. `?toolsets=` / `SNIPERPAY_TOOLSETS` filtra os grupos. O QR em base64 sai do texto devolvido ao modelo.
+- Recursos `sniperpay://docs/guia`, `sniperpay://docs/integracao`, `sniperpay://fees`; prompts `criar_cobranca_pix`, `integrar_sniperpay`, `resumo_recebimentos`.
+- **Pacote npm `sniperpay-mcp`** em `packages/mcp` (stdio, `npx -y sniperpay-mcp`, `SNIPERPAY_API_KEY`, `SNIPERPAY_BASE_URL`). Também exporta `openAITools()`, `executeTool()` e `httpCaller()`. Pronto para `npm publish`, ainda não publicado (nome livre no npm em 29/11). A API importa as ferramentas do mesmo código (`tsconfig` inclui `packages/mcp/src`).
+- **Function calling** (DeepSeek, Groq, OpenRouter...): `GET /mcp/tools.json` (formato OpenAI, `additionalProperties: false`, `?toolsets=`, `?mode=live`) e `POST /mcp/call { name, arguments }`, que executa com a chave. `GET /llms.txt` descreve a API para agentes.
+- `/docs` ganhou "Agentes de IA (MCP)", "Configurar no seu agente" (Claude Code, Claude Desktop, Codex CLI, Cursor, VS Code, Windsurf, Gemini CLI, ChatGPT/Claude web) e "DeepSeek e function calling" com exemplo em Python. README atualizado.
+- `test/mcp.ts` (entrou no `npm test`): cliente MCP do SDK contra o app em memória, Pix criar → simular → consultar → reembolsar, boleto, carnê, checkout, link, catálogo, webhooks, recursos, prompts, 401, permissões, modo produção, toolsets, chave na URL, limite (429), tools.json, `/mcp/call`, `/llms.txt` e o pacote stdio de verdade contra a API em HTTP.
+- Fora: transporte HTTP+SSE antigo (especificação de 2024) não foi feito; não há OAuth para conectores (por isso a chave na URL); o SDK `sniperpay` citado em `/docs` também ainda não está no npm.
+
 ## 2026-11-29 · Publicado em produção: versão 1.3.0 (PR #1, squash `5430a44`)
 - OK do Laércio (16:31). Antes de tudo, backup do banco de produção (Railway Postgres 18 do projeto `sniperpay`, não Supabase) com `pg_dump` por um proxy TCP temporário, já removido. Arquivos fora do repo (`work/backups/sniperpay-prod-20261129T193618Z.dump` e `.sql`).
 - PR #1 marcado como pronto e mesclado (squash) no `main`. O Railway publicou sozinho no push (deploy `9c4d6dea`, SUCCESS). A versão em `GET /` passou para 1.3.0.
