@@ -18,13 +18,16 @@ import type { BoletoProvider, BoletoResult, PixProvider } from './providers/type
 import type { Charge, Store } from './store.js';
 import { isTaxId, pixKeyType, todaySP } from './validate.js';
 import { dispatchWebhook } from './webhooks.js';
+import { HttpError } from './errors.js';
+import { hasPermission, rateLimiter } from './permissions.js';
+import { createV2 } from './v2.js';
 
-type Vars = { merchantId: string; mode: Mode };
+type Vars = { merchantId: string; mode: Mode; permissions: string[] | null };
 type C = Context<{ Variables: Vars }>;
 
-class HttpError extends Error { constructor(public status: 400 | 403 | 404 | 409 | 501 | 502, msg: string) { super(msg); } }
+export { HttpError };
 
-export function createApp(store: Store) {
+export function createApp(store: Store, opts: { rateLimitPerSecond?: number } = {}) {
   // ---------- Provedores ----------
   const pix: Record<string, PixProvider> = {
     test: staticProvider(config.pixKey || 'teste@sniperpay.dev', true),
@@ -42,6 +45,7 @@ export function createApp(store: Store) {
     throw new HttpError(501, 'Boleto em produção exige BOLETO_PROVIDER=efi');
   };
   const merchantKey = async (merchantId: string, mode: Mode) => (await store.listPixKeys(merchantId, mode))[0]?.key;
+  const v2 = createV2({ store, pixFor, boletoFor, merchantKey, baseUrl: () => baseUrl(), refresh: ch => refresh(ch), markPaid: (ch, e) => markPaid(ch, e) });
 
   const app = new Hono<{ Variables: Vars }>();
   app.use('*', cors());
@@ -50,9 +54,10 @@ export function createApp(store: Store) {
   const fail = (error: string) => ({ data: null, error });
 
   app.onError((err, c) => {
-    if (err instanceof HttpError) return c.json(fail(err.message), err.status);
+    const v2 = c.req.path.startsWith('/v2/');
+    if (err instanceof HttpError) return c.json(v2 ? { data: null, success: false, error: err.message } : fail(err.message), err.status);
     console.error(err);
-    return c.json(fail('Erro interno'), 500);
+    return c.json(v2 ? { data: null, success: false, error: 'Erro interno' } : fail('Erro interno'), 500);
   });
 
   const body = async <T extends z.ZodTypeAny>(c: C, schema: T): Promise<z.infer<T>> => {
@@ -93,7 +98,8 @@ export function createApp(store: Store) {
   async function markPaid(ch: Charge, endToEndId?: string) {
     if (ch.status === 'PAID') return ch;
     const u = await store.updateCharge(ch.id, { status: 'PAID', paidAt: new Date(), endToEndId: endToEndId ?? null });
-    await notify(u, 'charge.paid');
+    if (u.origin && u.origin !== 'v1') await v2.onPaid(u); // cobranças da v2 emitem checkout.* / transparent.*
+    else await notify(u, 'charge.paid');
     return u;
   }
 
@@ -110,7 +116,7 @@ export function createApp(store: Store) {
     }
     if (ch.expiresAt < new Date()) {
       const exp = await store.updateCharge(ch.id, { status: 'EXPIRED' });
-      await notify(exp, 'charge.expired');
+      if (!exp.origin || exp.origin === 'v1') await notify(exp, 'charge.expired');
       return exp;
     }
     return ch;
@@ -140,12 +146,16 @@ export function createApp(store: Store) {
   app.get('/docs', c => c.html(docsPage(baseUrl() || new URL(c.req.url).origin)));
 
   app.get('/pay/:id', async c => {
-    const ch = await store.getChargePublic(c.req.param('id'));
+    const id = c.req.param('id');
+    if (id.startsWith('bill_')) return v2.renderHosted(c, id); // checkout / link de pagamento da v2
+    const ch = await store.getChargePublic(id);
     if (!ch) return c.text('Cobrança não encontrada', 404);
     const fresh = await refresh(ch);
     const qr = fresh.brCode ? await QRCode.toDataURL(fresh.brCode, { margin: 1, width: 400 }) : null;
-    return c.html(checkoutPage(fresh, qr, baseUrl()));
+    const ck = fresh.checkoutId ? await store.checkouts.get(fresh.checkoutId) : null;
+    return c.html(checkoutPage(fresh, qr, baseUrl(), { completionUrl: ck?.completionUrl }));
   });
+  v2.mountHosted(app);
   app.get('/pay/:id/status', async c => {
     const ch = await store.getChargePublic(c.req.param('id'));
     if (!ch) return c.json(fail('Cobrança não encontrada'), 404);
@@ -154,15 +164,27 @@ export function createApp(store: Store) {
 
   app.route('/admin', adminRoutes(store, config.adminToken));
 
-  // ---------- Autenticação por API key ----------
-  app.use('/v1/*', async (c, next) => {
-    const key = c.req.header('Authorization')?.replace(/^Bearer\s+/i, '') ?? '';
+  // ---------- Autenticação por API key, permissões e limite de requisições ----------
+  const limiter = rateLimiter(opts.rateLimitPerSecond ?? config.rateLimitPerSecond);
+  const authenticate = (version: 1 | 2) => async (c: C, next: () => Promise<void>) => {
+    const err = (msg: string, status: 401 | 429) => c.json(version === 2 ? { data: null, success: false, error: msg } : fail(msg), status);
+    const header = c.req.header('Authorization') ?? '';
+    if (version === 2 && !/^Bearer\s+\S+/i.test(header)) return err('Unauthorized', 401);
+    const key = header.replace(/^Bearer\s+/i, '');
     const rec = modeOfKey(key) ? await store.findApiKey(hashKey(key)) : null;
-    if (!rec) return c.json(fail('API key inválida'), 401);
+    if (!rec) return err(version === 2 ? 'Invalid or inactive API key' : 'API key inválida', 401);
+    const rl = limiter(rec.merchantId);
+    for (const [k, v] of Object.entries(rl.headers)) c.header(k, v);
+    if (!rl.allowed) return err('Too many requests', 429);
+    if (version === 1 && !hasPermission(rec.permissions, 'V1:ALL')) return err('Esta chave não tem acesso às rotas /v1 (permissão V1:ALL)', 401);
     c.set('merchantId', rec.merchantId);
     c.set('mode', rec.mode);
+    c.set('permissions', rec.permissions ?? null);
     await next();
-  });
+  };
+  app.use('/v1/*', authenticate(1));
+  app.use('/v2/*', authenticate(2));
+  v2.mount(app);
 
   app.get('/v1/fees', c => c.json(ok(feeTable())));
 
