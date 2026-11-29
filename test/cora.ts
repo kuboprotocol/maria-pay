@@ -123,7 +123,7 @@ await assert.rejects(sp.pix.create({ amount: 1000 }), /exige nome e CPF\/CNPJ do
 await assert.rejects(sp.pix.create({ amount: 300, customer }), /valor mínimo do Pix é R\$ 5,00/);
 assert.equal(reqs.length, 0); // validado antes de chamar a Cora
 const pix = await sp.pix.create({ amount: 1000, description: 'Plano VERTAL', customer, expiresIn: 3600 });
-assert.equal(pix.status, 'PENDING'); assert.equal(pix.fee, 81); assert.equal(pix.netAmount, 919); // taxa da SniperPay não muda
+assert.equal(pix.status, 'PENDING'); assert.equal(pix.fee, 99); assert.equal(pix.netAmount, 901); // taxa da SniperPay não muda
 assert.ok(isValidBrCode(pix.brCode!));
 const created = reqs.at(-1)!;
 assert.equal(created.path, '/v2/invoices');
@@ -186,7 +186,7 @@ const bolReq = reqs.at(-1)!;
 assert.deepEqual(bolReq.body.payment_forms, ['BANK_SLIP', 'PIX']);
 assert.deepEqual(bolReq.body.customer.document, { identity: '65822139000166', type: 'CNPJ' });
 assert.deepEqual(bolReq.body.payment_terms, { due_date: due, fine: { rate: 2 }, interest: { rate: 1 } });
-assert.equal(bol.fee, 255);
+assert.equal(bol.fee, 349);
 assert.ok(isValidBrCode(bol.brCode!)); // o Pix do boleto
 assert.ok(isValidBarcode(bol.boleto!.barcode)); assert.match(bol.boleto!.digitableLine, /^\d{5}\.\d{5} \d{5}\.\d{6} \d{5}\.\d{6} \d \d{14}$/);
 assert.match(bol.boleto!.pdfUrl!, /^https:\/\/storage\.example\/inv_.+\.pdf$/);

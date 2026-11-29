@@ -1,5 +1,10 @@
 # Diário de bordo
 
+## 2026-11-29 · Taxas novas: Pix R$ 0,99, boleto R$ 3,49
+- Padrão em `src/fees.ts` passa de 81/255 para 99/349 centavos (ainda dá para mudar por `FEE_PIX_CENTS`/`FEE_BOLETO_CENTS`).
+- Motivo: cobrir o custo do provedor (Woovi: R$ 0,85 por Pix no plano fixo, R$ 2,99 por boleto pago) com margem pequena, sem passar de R$ 1 no Pix.
+- README, `.env.example` e testes atualizados. Taxa continua cobrada só quando pago e não volta no reembolso.
+
 ## 2026-11-29 · Provedor Woovi, temporário até o Inter aprovar (branch `feat/v2-vender`)
 
 - Novo provedor `woovi` (`src/providers/woovi.ts`) para Pix e boleto, ao lado de Efí, Cora e Inter. Autenticação só com o AppID no header `Authorization` (sem OAuth nem certificado). Base `api.woovi.com` (produção) e `api.woovi-sandbox.com` (sandbox), conferidas na OpenAPI oficial.
