@@ -146,7 +146,7 @@ const refundSchema = z.object({ id: z.string().min(1), reason: z.string().max(50
 const webhookSchema = z.object({
   name: z.string().min(1).max(200),
   endpoint: z.string().min(1).max(2048),
-  /** escolhido pelo lojista (32+ caracteres); sem ele, a SniperPay gera um e devolve só na criação */
+  /** escolhido pelo lojista (32+ caracteres); sem ele, a Maria Pay gera um e devolve só na criação */
   secret: z.string().max(512).optional(),
   events: z.array(z.enum(WEBHOOK_EVENTS)).min(1),
 });
@@ -328,7 +328,7 @@ export function createV2(d: V2Deps) {
     let brCode = r.brCode ?? '';
     if (!brCode && o.mode === 'test') {
       brCode = buildStaticBrCode({
-        pixKey: (await d.merchantKey(o.merchantId, o.mode)) ?? (config.pixKey || 'teste@sniperpay.dev'), merchantName: config.merchantName,
+        pixKey: (await d.merchantKey(o.merchantId, o.mode)) ?? (config.pixKey || 'teste@mariapay.dev'), merchantName: config.merchantName,
         merchantCity: config.merchantCity, amountCents: r.amount, txid: id.replace(/[^A-Za-z0-9]/g, '').slice(-25),
       });
     }
@@ -439,7 +439,7 @@ export function createV2(d: V2Deps) {
   const refundLocks = new Set<string>();
 
   /**
-   * Reembolso como na AbacatePay: sempre do valor total, sai do saldo do lojista e a taxa da venda não volta
+   * Reembolso: sempre do valor total, sai do saldo do lojista e a taxa da venda não volta
    * (REFUND_RETURNS_FEE=true faz a taxa voltar). Sem saldo suficiente, é recusado.
    */
   async function refundCharge(ch: Charge, reason?: string) {
@@ -892,7 +892,7 @@ export function createV2(d: V2Deps) {
       const w = await store.webhooks.findOne({ ...scope(c), id: await idFrom(c), deletedAt: null });
       if (!w) throw bad('Webhook not found');
       await store.webhooks.update(w.id, { deletedAt: new Date() });
-      return c.json({ success: true, error: null }); // como na AbacatePay, sem o campo data
+      return c.json({ success: true, error: null }); // sem o campo data
     });
 
     app.all('/v2/*', c => c.json({ data: null, success: false, error: 'Invalid API call' }, 404));

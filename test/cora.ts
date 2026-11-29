@@ -20,7 +20,7 @@ const { buildStaticBrCode, isValidBrCode } = await import('../src/brcode.js');
 const { addMonths, buildBarcode, isValidBarcode } = await import('../src/boleto.js');
 const { todaySP } = await import('../src/validate.js');
 const { CORA_BASE_URL, coraClient, dateInSP, decodePem, registerCoraWebhook, stableUuid } = await import('../src/providers/cora.js');
-const { SniperPay } = await import('../sdk/index.js');
+const { MariaPay } = await import('../sdk/index.js');
 
 // ---------- config e utilitários ----------
 assert.equal(config.pixProvider, 'cora'); assert.equal(config.boletoProvider, 'cora'); // credenciais da Cora no ambiente = Cora
@@ -112,7 +112,7 @@ await store.createApiKey({ id: newId('key'), merchantId, mode: 'live', hash: has
 const app = createApp(store, { rateLimitPerSecond: 1_000_000, allowInsecureWebhooks: true, coraClient: coraClient({ fetch: coraFetch('stage') }) });
 const server = serve({ fetch: app.fetch, port: 4020 });
 const B = 'http://localhost:4020';
-const sp = new SniperPay(liveKey, { baseUrl: B });
+const sp = new MariaPay(liveKey, { baseUrl: B });
 await sp.webhooks.setUrl('http://localhost:4021/hook');
 const coraHook = (resourceId: string, type = 'invoice.PAID', token = 'tok-cora', eventId = `evt_${Math.random().toString(36).slice(2)}`) =>
   fetch(`${B}/psp/cora/${token}`, { method: 'POST', headers: { 'user-agent': 'Cora-Webhook', 'webhook-event-id': eventId, 'webhook-event-type': type, 'webhook-resource-id': resourceId, 'content-length': '0' } });
@@ -123,7 +123,7 @@ await assert.rejects(sp.pix.create({ amount: 1000 }), /exige nome e CPF\/CNPJ do
 await assert.rejects(sp.pix.create({ amount: 300, customer }), /valor mínimo do Pix é R\$ 5,00/);
 assert.equal(reqs.length, 0); // validado antes de chamar a Cora
 const pix = await sp.pix.create({ amount: 1000, description: 'Plano VERTAL', customer, expiresIn: 3600 });
-assert.equal(pix.status, 'PENDING'); assert.equal(pix.fee, 99); assert.equal(pix.netAmount, 901); // taxa da SniperPay não muda
+assert.equal(pix.status, 'PENDING'); assert.equal(pix.fee, 99); assert.equal(pix.netAmount, 901); // taxa da Maria Pay não muda
 assert.ok(isValidBrCode(pix.brCode!));
 const created = reqs.at(-1)!;
 assert.equal(created.path, '/v2/invoices');
@@ -148,7 +148,7 @@ assert.equal(res.status, 200); await app.settlePsp();
 const paidPix = await sp.pix.get(pix.id);
 assert.equal(paidPix.status, 'PAID'); assert.ok(paidPix.paidAt);
 await waitFor(() => events.some(e => e.event === 'charge.paid' && e.data.id === pix.id));
-assert.equal((await coraHook('inv_desconhecido')).status, 200); // fatura de fora da SniperPay: 200 para a Cora não repetir
+assert.equal((await coraHook('inv_desconhecido')).status, 200); // fatura de fora da Maria Pay: 200 para a Cora não repetir
 assert.equal((await coraHook(pixRow.txid, 'invoice.CANCELED')).status, 200); await app.settlePsp();
 assert.equal((await sp.pix.get(pix.id)).status, 'PAID');
 console.log('✔ Cora Pix: QR v2, cliente obrigatório, mínimo R$ 5,00, webhook com token + consulta da fatura, charge.paid');
@@ -237,7 +237,7 @@ console.log('✔ Cora v2: transparente (stage), checkout hospedado pago pelo web
 // ---------- produção: sem simulação ----------
 const appProd = createApp(store, { rateLimitPerSecond: 1_000_000, coraClient: coraClient({ fetch: coraFetch('production'), env: 'production' }) });
 const serverProd = serve({ fetch: appProd.fetch, port: 4022 });
-const spProd = new SniperPay(liveKey, { baseUrl: 'http://localhost:4022' });
+const spProd = new MariaPay(liveKey, { baseUrl: 'http://localhost:4022' });
 const pp = await spProd.pix.create({ amount: 1000, customer });
 await assert.rejects(spProd.pix.simulatePayment(pp.id), /Disponível apenas com chave sp_test_/);
 const errLive = await fetch('http://localhost:4022/v2/transparents/simulate-payment?id=x', { method: 'POST', headers: { Authorization: `Bearer ${liveKey}` } }).then(r => r.json());

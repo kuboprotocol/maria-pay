@@ -1,4 +1,4 @@
-// Cadastra no Inter os dois webhooks da SniperPay:
+// Cadastra no Inter os dois webhooks da Maria Pay:
 //   Pix (por chave):  {PUBLIC_URL}/psp/inter/{TOKEN}
 //   Cobrança (boleto): {PUBLIC_URL}/psp/inter/{TOKEN}/cobranca
 // O Inter usa PUT nos dois, então rodar de novo só substitui a URL.

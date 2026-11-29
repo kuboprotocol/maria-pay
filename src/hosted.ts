@@ -85,7 +85,7 @@ ${brandHead({ title, description: `Pagamento para ${s.merchantName}`, baseUrl, p
   .foot{margin-top:20px;font-size:12px;color:#5c5c56;text-align:center}
 </style></head><body>
 <main class="card">
-  <div class="top"><img class="logo" src="/logo.png" alt="SniperPay">${s.devMode ? '<span class="pill">Ambiente de teste</span>' : ''}</div>
+  <div class="top"><img class="logo" src="/logo.png" alt="Maria Pay">${s.devMode ? '<span class="pill">Ambiente de teste</span>' : ''}</div>
   <p class="to">Pagamento para</p>
   <h1>${esc(s.merchantName)}</h1>`;
 
@@ -98,7 +98,7 @@ ${brandHead({ title, description: `Pagamento para ${s.merchantName}`, baseUrl, p
     return `${head}
   <div class="done${good ? '' : ' off'}"><div class="ic">${icon}</div><h2>${t}</h2><p>${sub}</p>
   ${good && s.completionUrl ? `<a href="${esc(s.completionUrl)}">Voltar para a loja</a>` : ''}</div>
-  <div class="foot">Pagamento seguro · SniperPay</div>
+  <div class="foot">Pagamento seguro · Maria Pay</div>
 </main></body></html>`;
   }
 
@@ -127,7 +127,7 @@ ${brandHead({ title, description: `Pagamento para ${s.merchantName}`, baseUrl, p
     <button type="submit" id="go">Continuar</button>
   </form>
   ${s.returnUrl ? `<a class="back" href="${esc(s.returnUrl)}">Voltar</a>` : ''}
-  <div class="foot">Pagamento seguro · SniperPay</div>
+  <div class="foot">Pagamento seguro · Maria Pay</div>
 </main>
 <script>
 (()=>{

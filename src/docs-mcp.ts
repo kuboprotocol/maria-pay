@@ -16,50 +16,50 @@ export function mcpSections(B: string, code: Code): [string, string, string][] {
 
   return [
     ['mcp', 'Agentes de IA (MCP)', `
-      <p class="lead">Claude, Codex, Cursor, VS Code, Windsurf, Gemini CLI e ChatGPT podem criar cobranças, consultar pagamentos e reembolsar usando a SniperPay pelo <b>MCP</b> (Model Context Protocol). Para DeepSeek e outros modelos com function calling, veja <a href="#mcp-function-calling">DeepSeek e function calling</a>.</p>
+      <p class="lead">Claude, Codex, Cursor, VS Code, Windsurf, Gemini CLI e ChatGPT podem criar cobranças, consultar pagamentos e reembolsar usando a Maria Pay pelo <b>MCP</b> (Model Context Protocol). Para DeepSeek e outros modelos com function calling, veja <a href="#mcp-function-calling">DeepSeek e function calling</a>.</p>
       <table><tr><th>Forma</th><th>Endereço</th></tr>
       <tr><td>Servidor remoto (Streamable HTTP)</td><td><code>${B}/mcp</code> com <code>Authorization: Bearer sp_test_...</code></td></tr>
-      <tr><td>Servidor local (stdio)</td><td><code>npx -y sniperpay-mcp</code> com a variável <code>SNIPERPAY_API_KEY</code></td></tr>
+      <tr><td>Servidor local (stdio)</td><td><code>npx -y mariapay-mcp</code> com a variável <code>MARIAPAY_API_KEY</code></td></tr>
       <tr><td>Ferramentas para function calling</td><td><span class="m get">GET</span> <code>${B}/mcp/tools.json</code></td></tr>
       <tr><td>Guia da API para agentes</td><td><span class="m get">GET</span> <code>${B}/llms.txt</code></td></tr></table>
       <p>O agente usa a mesma chave da API, com as mesmas regras: chave de teste só mexe em dados de teste, as permissões da chave definem quais ferramentas aparecem e o limite de 100 requisições por segundo vale para tudo junto. Com chave <code>sp_live_</code> as ferramentas de simulação não aparecem.</p>
       <div class="note warn">Comece com uma chave <code>sp_test_</code>. Para produção, emita uma chave só com as permissões que o agente precisa (veja <a href="#v2-permissoes">Permissões das chaves</a>). Reembolso, cancelamento e exclusão são marcados como ações destrutivas, e os clientes MCP pedem confirmação antes de executar.</div>
-      <p><b>Ferramentas</b> (${TOOLS.length}). Dá para carregar só alguns grupos com <code>?toolsets=pix,account</code> na URL ou <code>SNIPERPAY_TOOLSETS=pix,account</code> no servidor local, útil em clientes com limite de ferramentas.</p>
+      <p><b>Ferramentas</b> (${TOOLS.length}). Dá para carregar só alguns grupos com <code>?toolsets=pix,account</code> na URL ou <code>MARIAPAY_TOOLSETS=pix,account</code> no servidor local, útil em clientes com limite de ferramentas.</p>
       <table><tr><th>Grupo</th><th>Ferramentas</th></tr>${rows}</table>
-      <p><b>Recursos:</b> <code>sniperpay://docs/guia</code> (guia da API), <code>sniperpay://docs/integracao</code> (passo a passo) e <code>sniperpay://fees</code> (taxas). <b>Prompts:</b> <code>criar_cobranca_pix</code>, <code>integrar_sniperpay</code> e <code>resumo_recebimentos</code>.</p>`],
+      <p><b>Recursos:</b> <code>mariapay://docs/guia</code> (guia da API), <code>mariapay://docs/integracao</code> (passo a passo) e <code>mariapay://fees</code> (taxas). <b>Prompts:</b> <code>criar_cobranca_pix</code>, <code>integrar_mariapay</code> e <code>resumo_recebimentos</code>.</p>`],
 
     ['mcp-clientes', 'Configurar no seu agente', `
       <p>Troque <code>sp_test_...</code> pela sua chave.</p>
       <h3>Claude Code</h3>
-      ${code('bash', `claude mcp add --transport http sniperpay ${B}/mcp \\
+      ${code('bash', `claude mcp add --transport http maria-pay ${B}/mcp \\
   --header "Authorization: Bearer sp_test_..."`)}
-      <p>Ou local: <code>claude mcp add sniperpay --env SNIPERPAY_API_KEY=sp_test_... -- npx -y sniperpay-mcp</code></p>
+      <p>Ou local: <code>claude mcp add maria-pay --env MARIAPAY_API_KEY=sp_test_... -- npx -y mariapay-mcp</code></p>
       <h3>Claude Desktop</h3>
       <p>Em <b>Configurações → Desenvolvedor → Editar configuração</b> (<code>claude_desktop_config.json</code>):</p>
       ${code('json', `{
   "mcpServers": {
-    "sniperpay": {
+    "maria-pay": {
       "command": "npx",
-      "args": ["-y", "sniperpay-mcp"],
-      "env": { "SNIPERPAY_API_KEY": "sp_test_..." }
+      "args": ["-y", "mariapay-mcp"],
+      "env": { "MARIAPAY_API_KEY": "sp_test_..." }
     }
   }
 }`)}
       <h3>Codex CLI</h3>
       <p>Em <code>~/.codex/config.toml</code>:</p>
-      ${code('toml', `[mcp_servers.sniperpay]
+      ${code('toml', `[mcp_servers.maria-pay]
 command = "npx"
-args = ["-y", "sniperpay-mcp"]
-env = { SNIPERPAY_API_KEY = "sp_test_..." }`)}
+args = ["-y", "mariapay-mcp"]
+env = { MARIAPAY_API_KEY = "sp_test_..." }`)}
       <p>Remoto, nas versões com suporte a HTTP, lendo a chave de uma variável de ambiente:</p>
-      ${code('toml', `[mcp_servers.sniperpay]
+      ${code('toml', `[mcp_servers.maria-pay]
 url = "${B}/mcp"
-bearer_token_env_var = "SNIPERPAY_API_KEY"`)}
+bearer_token_env_var = "MARIAPAY_API_KEY"`)}
       <h3>Cursor</h3>
       <p>Em <code>.cursor/mcp.json</code> (no projeto) ou <code>~/.cursor/mcp.json</code>:</p>
       ${code('json', `{
   "mcpServers": {
-    "sniperpay": {
+    "maria-pay": {
       "url": "${B}/mcp",
       "headers": { "Authorization": "Bearer sp_test_..." }
     }
@@ -69,13 +69,13 @@ bearer_token_env_var = "SNIPERPAY_API_KEY"`)}
       <p>Em <code>.vscode/mcp.json</code>. A chave é pedida uma vez e fica guardada pelo VS Code:</p>
       ${code('json', `{
   "inputs": [
-    { "type": "promptString", "id": "sniperpay-key", "description": "Chave da SniperPay", "password": true }
+    { "type": "promptString", "id": "mariapay-key", "description": "Chave da Maria Pay", "password": true }
   ],
   "servers": {
-    "sniperpay": {
+    "maria-pay": {
       "type": "http",
       "url": "${B}/mcp",
-      "headers": { "Authorization": "Bearer \${input:sniperpay-key}" }
+      "headers": { "Authorization": "Bearer \${input:mariapay-key}" }
     }
   }
 }`)}
@@ -83,7 +83,7 @@ bearer_token_env_var = "SNIPERPAY_API_KEY"`)}
       <p>Em <code>~/.codeium/windsurf/mcp_config.json</code>:</p>
       ${code('json', `{
   "mcpServers": {
-    "sniperpay": {
+    "maria-pay": {
       "serverUrl": "${B}/mcp",
       "headers": { "Authorization": "Bearer sp_test_..." }
     }
@@ -93,7 +93,7 @@ bearer_token_env_var = "SNIPERPAY_API_KEY"`)}
       <p>Em <code>~/.gemini/settings.json</code>:</p>
       ${code('json', `{
   "mcpServers": {
-    "sniperpay": {
+    "maria-pay": {
       "httpUrl": "${B}/mcp",
       "headers": { "Authorization": "Bearer sp_test_..." }
     }
@@ -104,7 +104,7 @@ bearer_token_env_var = "SNIPERPAY_API_KEY"`)}
       ${code('text', `${B}/mcp/k/sp_test_...`)}
       <div class="note warn">Quem tiver essa URL usa a chave. Use uma chave de teste ou uma chave só com as permissões necessárias, e revogue se vazar.</div>
       <h3>Qualquer outro cliente MCP</h3>
-      <p>Servidor remoto: <code>${B}/mcp</code>, transporte Streamable HTTP, sem sessão, header <code>Authorization: Bearer</code>. Clientes que só falam stdio usam <code>npx -y sniperpay-mcp</code>; para apontar para outro ambiente, defina <code>SNIPERPAY_BASE_URL</code>.</p>`],
+      <p>Servidor remoto: <code>${B}/mcp</code>, transporte Streamable HTTP, sem sessão, header <code>Authorization: Bearer</code>. Clientes que só falam stdio usam <code>npx -y mariapay-mcp</code>; para apontar para outro ambiente, defina <code>MARIAPAY_BASE_URL</code>.</p>`],
 
     ['mcp-function-calling', 'DeepSeek e function calling', `
       <p>Modelos sem MCP, mas com function calling no formato da OpenAI (DeepSeek, Groq, OpenRouter, Mistral, Ollama, a própria OpenAI), usam as mesmas ferramentas. <span class="m get">GET</span> <code>/mcp/tools.json</code> devolve a lista pronta para o campo <code>tools</code>, e <span class="m post">POST</span> <code>/mcp/call</code> executa a chamada que o modelo pediu, com a sua chave.</p>
@@ -117,7 +117,7 @@ import os, requests
 from openai import OpenAI
 
 SP = "${B}"
-KEY = os.environ["SNIPERPAY_API_KEY"]
+KEY = os.environ["MARIAPAY_API_KEY"]
 llm = OpenAI(api_key=os.environ["DEEPSEEK_API_KEY"], base_url="https://api.deepseek.com")
 tools = requests.get(f"{SP}/mcp/tools.json", params={"toolsets": "pix,account"}).json()
 
@@ -132,7 +132,7 @@ while True:
         r = requests.post(f"{SP}/mcp/call", headers={"Authorization": f"Bearer {KEY}"},
                           json={"name": call.function.name, "arguments": call.function.arguments}).json()
         messages.append({"role": "tool", "tool_call_id": call.id, "content": r["content"][0]["text"]})`)}
-      <p>Em Node, o pacote <code>sniperpay-mcp</code> faz o mesmo sem passar por <code>/mcp/call</code>: <code>openAITools()</code> devolve as definições e <code>executeTool(nome, args, httpCaller({ apiKey }))</code> chama a API direto.</p>
+      <p>Em Node, o pacote <code>mariapay-mcp</code> faz o mesmo sem passar por <code>/mcp/call</code>: <code>openAITools()</code> devolve as definições e <code>executeTool(nome, args, httpCaller({ apiKey }))</code> chama a API direto.</p>
       <p><code>tools.json</code> aceita <code>?toolsets=</code> e <code>?mode=live</code> (tira as ferramentas de simulação). Os nomes seguem o padrão <code>^[a-z0-9_]+$</code> e os parâmetros são JSON Schema com <code>additionalProperties: false</code>.</p>`],
   ];
 }

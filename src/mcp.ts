@@ -8,7 +8,7 @@
 // permissões, o mesmo modo (teste/produção) e o mesmo limite de requisições por lojista.
 import type { Context, Hono } from 'hono';
 import { WebStandardStreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js';
-import { createSniperPayMcpServer, executeTool, buildPath, type ApiCaller } from '../packages/mcp/src/server.js';
+import { createMariaPayMcpServer, executeTool, buildPath, type ApiCaller } from '../packages/mcp/src/server.js';
 import { openAITools } from '../packages/mcp/src/openai.js';
 import { findTool, parseToolsets, selectTools, type ToolFilter } from '../packages/mcp/src/tools.js';
 import { llmsTxt } from '../packages/mcp/src/guide.js';
@@ -46,8 +46,8 @@ export function mountMcp(app: Hono<any>, d: McpDeps) {
   };
 
   const handle = async (c: Context, key: string) => {
-    const unauthorized = (msg: string) => rpcError(c, 401, msg, { 'WWW-Authenticate': 'Bearer realm="SniperPay"' });
-    if (!key) return unauthorized('Envie a chave da SniperPay em Authorization: Bearer sp_test_... ou sp_live_...');
+    const unauthorized = (msg: string) => rpcError(c, 401, msg, { 'WWW-Authenticate': 'Bearer realm="Maria Pay"' });
+    if (!key) return unauthorized('Envie a chave da Maria Pay em Authorization: Bearer sp_test_... ou sp_live_...');
     const rec = await authorize(key);
     if (!rec) return unauthorized('Invalid or inactive API key');
     const rl = d.limiter(rec.merchantId);
@@ -60,7 +60,7 @@ export function mountMcp(app: Hono<any>, d: McpDeps) {
       return c.json({ jsonrpc: '2.0', error: { code: -32000, message: 'Method not allowed. Use POST.' }, id: null }, 405, { Allow: 'POST', ...rl.headers });
     }
 
-    const server = createSniperPayMcpServer({
+    const server = createMariaPayMcpServer({
       call: internal(key), baseUrl: d.baseUrl(c), mode: rec.mode as Mode, permissions: rec.permissions ?? null,
       toolsets: ts.toolsets, allowSimulate: d.liveSimulation(),
     });

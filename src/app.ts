@@ -47,7 +47,7 @@ export function createApp(store: Store, opts: AppOptions = {}) {
   const allowInsecureWebhooks = opts.allowInsecureWebhooks ?? config.allowInsecureWebhooks;
   // ---------- Provedores ----------
   const pix: Record<string, PixProvider> = {
-    test: staticProvider(config.pixKey || 'teste@sniperpay.dev', true),
+    test: staticProvider(config.pixKey || 'teste@mariapay.dev', true),
     static: staticProvider(),
   };
   let cora: CoraClient | null = opts.coraClient ?? null;
@@ -188,7 +188,7 @@ export function createApp(store: Store, opts: AppOptions = {}) {
   // ---------- Públicas ----------
   app.get('/', c => {
     if ((c.req.header('Accept') ?? '').includes('text/html')) return c.html(homePage(baseUrl(), { pix: brl(FEES.pix), boleto: brl(FEES.boleto) }));
-    return c.json({ name: 'SniperPay', version: '1.4.0', docs: `${baseUrl()}/docs` });
+    return c.json({ name: 'Maria Pay', version: '1.5.0', docs: `${baseUrl()}/docs` });
   });
   app.get('/manifest.webmanifest', c => c.json(manifest(), 200, { 'Content-Type': 'application/manifest+json' }));
   for (const path of assetPaths) {
@@ -287,7 +287,7 @@ export function createApp(store: Store, opts: AppOptions = {}) {
   // ---------- Pix com valor fixo (QR estático, reutilizável) ----------
   app.post('/v1/pix/static', async c => {
     const b = await body(c, z.object({ amount: z.number().int().min(1).max(100_000_000).optional(), description: z.string().max(40).optional() }));
-    const key = (await merchantKey(c.get('merchantId'), c.get('mode'))) ?? (c.get('mode') === 'test' ? config.pixKey || 'teste@sniperpay.dev' : config.pixKey);
+    const key = (await merchantKey(c.get('merchantId'), c.get('mode'))) ?? (c.get('mode') === 'test' ? config.pixKey || 'teste@mariapay.dev' : config.pixKey);
     if (!key) throw new HttpError(400, 'Cadastre uma chave em POST /v1/pix/keys');
     const brCode = buildStaticBrCode({ pixKey: key, merchantName: config.merchantName, merchantCity: config.merchantCity, amountCents: b.amount, description: b.description });
     return c.json(ok({
@@ -352,7 +352,7 @@ export function createApp(store: Store, opts: AppOptions = {}) {
     if (provider) providerName = provider.name;
     let brCode = r.brCode ?? '';
     if (!brCode && mode === 'test') {
-      brCode = buildStaticBrCode({ pixKey: (await merchantKey(c.get('merchantId'), mode)) ?? (config.pixKey || 'teste@sniperpay.dev'), merchantName: config.merchantName, merchantCity: config.merchantCity, amountCents: r.amount, txid: id.replace(/[^A-Za-z0-9]/g, '').slice(-25) });
+      brCode = buildStaticBrCode({ pixKey: (await merchantKey(c.get('merchantId'), mode)) ?? (config.pixKey || 'teste@mariapay.dev'), merchantName: config.merchantName, merchantCity: config.merchantCity, amountCents: r.amount, txid: id.replace(/[^A-Za-z0-9]/g, '').slice(-25) });
     }
     const expires = new Date(`${r.dueDate}T23:59:59-03:00`);
     expires.setDate(expires.getDate() + config.boletoGraceDays);

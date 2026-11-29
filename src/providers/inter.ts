@@ -12,7 +12,7 @@ import type { BoletoCustomer, BoletoInput, BoletoProvider, BoletoResult, PixProv
  *
  * Pix: API Pix do Bacen em /pix/v2 (cob imediata, consulta, devolução, webhook por chave).
  * Boleto: API Cobrança v3 (boleto com Pix) em /cobranca/v3. A emissão é assíncrona: o POST devolve só o
- * codigoSolicitacao e a linha digitável aparece na consulta. O webhook do Inter não é assinado, então a SniperPay
+ * codigoSolicitacao e a linha digitável aparece na consulta. O webhook do Inter não é assinado, então a Maria Pay
  * usa um token secreto na URL e sempre consulta a cobrança de novo antes de dar baixa.
  */
 
@@ -197,7 +197,7 @@ function boletoResult(r: any, amount: number, dueDate: string): BoletoResult {
     dueDate: r.cobranca?.dataVencimento ?? dueDate,
     barcode,
     digitableLine: isValidBarcode(barcode) ? barcodeToLine(barcode) : digits(r.boleto?.linhaDigitavel),
-    pdfUrl: null, // o PDF sai pela API (GET /cobrancas/:id/pdf); a SniperPay serve em /pay/:id/boleto.pdf
+    pdfUrl: null, // o PDF sai pela API (GET /cobrancas/:id/pdf); a Maria Pay serve em /pay/:id/boleto.pdf
     brCode: r.pix?.pixCopiaECola ?? null,
   };
 }

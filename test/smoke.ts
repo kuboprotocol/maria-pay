@@ -10,9 +10,9 @@ import { generateApiKey, generateWebhookSecret, hashKey, newId } from '../src/id
 import { MemoryStore } from '../src/store.js';
 import { isCNPJ, isCPF, todaySP } from '../src/validate.js';
 import { parsePermissions } from '../src/permissions.js';
-import { SniperPay, SNIPERPAY_WEBHOOK_PUBLIC_KEY as SDK_PUBLIC_KEY } from '../sdk/index.js';
+import { MariaPay, MARIAPAY_WEBHOOK_PUBLIC_KEY as SDK_PUBLIC_KEY } from '../sdk/index.js';
 import { createHmac } from 'node:crypto';
-import { isPrivateIp, setWebhookRetrySchedule, signBody, SNIPERPAY_WEBHOOK_PUBLIC_KEY, verifyWebhook, webhookSignatureKey } from '../src/webhooks.js';
+import { isPrivateIp, setWebhookRetrySchedule, signBody, MARIAPAY_WEBHOOK_PUBLIC_KEY, verifyWebhook, webhookSignatureKey } from '../src/webhooks.js';
 
 // ---------- unidades ----------
 assert.equal(crc16('123456789'), '29B1');
@@ -29,12 +29,12 @@ assert.equal(addMonths('2026-01-31', 1), '2026-02-28');
 assert.ok(isCPF('529.982.247-25') && !isCPF('111.111.111-11') && isCNPJ('65.822.139/0001-66'));
 assert.equal(FEES.pix, 99); assert.equal(FEES.boleto, 349);
 // assinatura dos webhooks: chave pública fixa de 256 caracteres, base64(HMAC-SHA256(corpo, chave))
-assert.match(SNIPERPAY_WEBHOOK_PUBLIC_KEY, /^[A-Za-z0-9]{256}$/);
-assert.equal(SDK_PUBLIC_KEY, SNIPERPAY_WEBHOOK_PUBLIC_KEY);
-assert.equal(webhookSignatureKey(), SNIPERPAY_WEBHOOK_PUBLIC_KEY);
-assert.equal(signBody('{"a":1}'), createHmac('sha256', SNIPERPAY_WEBHOOK_PUBLIC_KEY).update('{"a":1}').digest('base64'));
+assert.match(MARIAPAY_WEBHOOK_PUBLIC_KEY, /^[A-Za-z0-9]{256}$/);
+assert.equal(SDK_PUBLIC_KEY, MARIAPAY_WEBHOOK_PUBLIC_KEY);
+assert.equal(webhookSignatureKey(), MARIAPAY_WEBHOOK_PUBLIC_KEY);
+assert.equal(signBody('{"a":1}'), createHmac('sha256', MARIAPAY_WEBHOOK_PUBLIC_KEY).update('{"a":1}').digest('base64'));
 process.env.WEBHOOK_SIGNATURE_KEY = 'outra-chave';
-assert.notEqual(signBody('{"a":1}'), createHmac('sha256', SNIPERPAY_WEBHOOK_PUBLIC_KEY).update('{"a":1}').digest('base64'));
+assert.notEqual(signBody('{"a":1}'), createHmac('sha256', MARIAPAY_WEBHOOK_PUBLIC_KEY).update('{"a":1}').digest('base64'));
 delete process.env.WEBHOOK_SIGNATURE_KEY;
 const sec32 = 'x'.repeat(32);
 assert.ok(verifyWebhook('{"a":1}', { secret: sec32, signature: signBody('{"a":1}') }, sec32));
@@ -57,7 +57,7 @@ const api = serve({ fetch: createApp(store, { rateLimitPerSecond: 1_000_000, all
 const apiLimited = serve({ fetch: createApp(store, { allowInsecureWebhooks: true }).fetch, port: 4012 });
 const apiStrict = serve({ fetch: createApp(store, { rateLimitPerSecond: 1_000_000 }).fetch, port: 4013 });
 
-interface Hit { path: string; body: string; ts: string; sig: string; secretHeader: string; secretQuery: string | null; signature: string; ua: string }
+interface Hit { path: string; body: string; ts: string; sig: string; secretHeader: string; secretQuery: string | null; signature: string; ua: string; legacyTs: string; legacySig: string; ev: string; legacyEv: string }
 const hits: Hit[] = [];
 const hitsOn = (path: string) => hits.filter(h => h.path === path);
 const events: Hit[] = []; // URL da v1 (/hook)
@@ -67,7 +67,9 @@ const hook = createServer((req, res) => {
   req.on('end', () => {
     const u = new URL(req.url!, 'http://localhost');
     const h: Hit = {
-      path: u.pathname, body, ts: String(req.headers['x-sniperpay-timestamp']), sig: String(req.headers['x-sniperpay-signature']),
+      path: u.pathname, body, ts: String(req.headers['x-mariapay-timestamp']), sig: String(req.headers['x-mariapay-signature']),
+      legacyTs: String(req.headers['x-sniperpay-timestamp']), legacySig: String(req.headers['x-sniperpay-signature']),
+      ev: String(req.headers['x-mariapay-event']), legacyEv: String(req.headers['x-sniperpay-event']),
       secretHeader: String(req.headers['x-webhook-secret']), secretQuery: u.searchParams.get('webhookSecret'),
       signature: String(req.headers['x-webhook-signature']), ua: String(req.headers['user-agent']),
     };
@@ -77,8 +79,8 @@ const hook = createServer((req, res) => {
   });
 }).listen(4011);
 
-const sp = new SniperPay(testKey, { baseUrl: 'http://localhost:4010' });
-await assert.rejects(new SniperPay('sp_test_errada', { baseUrl: 'http://localhost:4010' }).pix.list(), /API key inválida/);
+const sp = new MariaPay(testKey, { baseUrl: 'http://localhost:4010' });
+await assert.rejects(new MariaPay('sp_test_errada', { baseUrl: 'http://localhost:4010' }).pix.list(), /API key inválida/);
 const { secret } = await sp.webhooks.setUrl('http://localhost:4011/hook');
 
 // taxas
@@ -145,11 +147,12 @@ console.log(`✔ Saldo: bruto R$ ${bal.gross / 100} · taxas R$ ${bal.fees / 100
 await new Promise(r => setTimeout(r, 300));
 assert.equal(events.length, 2);
 for (const e of events) {
-  assert.ok(SniperPay.verifyWebhook(e.body, { timestamp: e.ts, signature: e.sig }, secret)); // headers antigos da v1 continuam
-  assert.ok(SniperPay.verifyWebhook(e.body, { secret: e.secretHeader, signature: e.signature }, secret)); // esquema novo também
-  assert.equal(e.secretQuery, secret); assert.ok(e.ua.startsWith('SniperPay/'));
+  assert.ok(MariaPay.verifyWebhook(e.body, { timestamp: e.ts, signature: e.sig }, secret)); // headers antigos da v1 continuam
+  assert.ok(MariaPay.verifyWebhook(e.body, { secret: e.secretHeader, signature: e.signature }, secret)); // esquema novo também
+  assert.equal(e.secretQuery, secret); assert.ok(e.ua.startsWith('MariaPay/1.5'));
+  assert.equal(e.legacyTs, e.ts); assert.equal(e.legacySig, e.sig); assert.equal(e.legacyEv, e.ev); assert.ok(e.ev.startsWith('charge.')); // nomes antigos X-SniperPay-* com os mesmos valores
 }
-assert.ok(!SniperPay.verifyWebhook(events[0].body + ' ', { secret: events[0].secretHeader, signature: events[0].signature }, secret));
+assert.ok(!MariaPay.verifyWebhook(events[0].body + ' ', { secret: events[0].secretHeader, signature: events[0].signature }, secret));
 assert.deepEqual(events.map(e => JSON.parse(e.body).data.kind).sort(), ['boleto', 'pix']);
 console.log('✔ Webhooks v1 (pix e boleto): headers antigos + X-Webhook-Secret, ?webhookSecret= e X-Webhook-Signature');
 
@@ -335,7 +338,7 @@ assert.match(again.error, /já foi concluído/);
 
 await waitEvents(1);
 const evPaid = v2Events()[0];
-assert.ok(SniperPay.verifyWebhook(evPaid.body, { secret: evPaid.secretHeader, signature: evPaid.signature }, secret));
+assert.ok(MariaPay.verifyWebhook(evPaid.body, { secret: evPaid.secretHeader, signature: evPaid.signature }, secret));
 assert.equal(evPaid.secretQuery, secret);
 assert.equal(evPaid.ts, 'undefined'); // eventos da v2 só usam o esquema novo
 assert.equal(evPaid.json.event, 'checkout.completed'); assert.ok(evPaid.json.id.startsWith('log_')); assert.equal(evPaid.json.devMode, true);
@@ -495,14 +498,14 @@ assert.ok(limited.length >= 1, 'esperava 429');
 assert.equal(limited[0].body.error, 'Too many requests'); assert.equal(limited[0].headers.get('ratelimit-remaining'), '0');
 console.log(`✔ v2 limite: 100 req/s por lojista (${limited.length} de 120 recusadas com 429)`);
 
-// ---------- reembolso: saldo e taxa (como a AbacatePay) ----------
+// ---------- reembolso: saldo e taxa ----------
 const shopId = newId('mer');
 await store.createMerchant({ id: shopId, name: 'Loja Reembolso', webhookUrl: null, webhookSecret: generateWebhookSecret() });
 const shopKey = generateApiKey('test');
 await store.createApiKey({ id: newId('key'), merchantId: shopId, mode: 'test', hash: hashKey(shopKey), prefix: '' });
-const shop = new SniperPay(shopKey, { baseUrl: B }).v2;
+const shop = new MariaPay(shopKey, { baseUrl: B }).v2;
 const paidTx = async (amount: number) => { const t = await shop.transparents.create({ method: 'PIX', data: { amount } }); await shop.transparents.simulatePayment(t.id); return t.id; };
-const shopBal = () => new SniperPay(shopKey, { baseUrl: B }).balance();
+const shopBal = () => new MariaPay(shopKey, { baseUrl: B }).balance();
 const r1 = await paidTx(1000);
 assert.equal((await shopBal()).net, 901);
 await errv2(400, /^Saldo insuficiente para realizar o reembolso\.$/, 'POST', '/v2/transparents/refund', { id: r1 }, shopKey);
@@ -534,7 +537,7 @@ assert.ok(wh.id.startsWith('webh_dev_')); assert.equal(wh.v2, true); assert.equa
 assert.deepEqual(Object.keys(wh).sort(), ['createdAt', 'devMode', 'endpoint', 'events', 'id', 'name', 'updatedAt', 'v2']);
 await errv2(400, /^A webhook with this configuration already exists$/, 'POST', '/v2/webhooks/create', { name: 'y', endpoint: 'http://localhost:4011/reg', secret: whSecret, events: ['checkout.completed', 'transparent.refunded', 'transparent.completed'] });
 const whGen = await sp2.webhooks.create({ name: 'Saques', endpoint: 'http://localhost:4011/outro', events: ['payout.completed'] });
-assert.match(whGen.secret!, /^[A-Za-z0-9]{64}$/); // gerado pela SniperPay, só nesta resposta
+assert.match(whGen.secret!, /^[A-Za-z0-9]{64}$/); // gerado pela Maria Pay, só nesta resposta
 assert.equal((await sp2.webhooks.get(whGen.id)).secret, undefined);
 assert.equal((await sp2.webhooks.list()).data.length, 2);
 assert.deepEqual((await sp2.webhooks.list({ search: 'pagamentos' })).data.map(w => w.id), [wh.id]);
@@ -555,7 +558,7 @@ assert.equal((await strict('http://loja.exemplo/webhook')).body.error, 'URL vali
 for (const u of ['https://localhost/w', 'https://127.0.0.1/w', 'https://10.0.0.5/w', 'https://[::1]/w', 'https://169.254.169.254/latest'])
   assert.equal((await strict(u)).body.error, 'URL validation failed: Webhook URL cannot point to a private or reserved IP address', u);
 assert.equal((await strict('https://nao-existe.invalid/w')).body.error, 'URL validation failed: Webhook URL hostname could not be resolved');
-const pub = await strict('https://93.184.216.34/webhooks/sniperpay');
+const pub = await strict('https://93.184.216.34/webhooks/mariapay');
 assert.equal(pub.status, 200, JSON.stringify(pub.body)); assert.ok(pub.body.data.id.startsWith('webh_dev_'));
 await call('POST', `/v2/webhooks/delete?id=${pub.body.data.id}`);
 const v1Strict = await fetch('http://localhost:4013/v1/merchant/webhook', { method: 'PUT', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${testKey}` }, body: JSON.stringify({ url: 'http://loja.exemplo/hook' }) });
@@ -576,11 +579,11 @@ const regEv = JSON.parse(reg[0].body);
 assert.equal(regEv.event, 'transparent.completed'); assert.equal(regEv.apiVersion, 2); assert.equal(regEv.devMode, true); assert.ok(regEv.id.startsWith('log_'));
 assert.deepEqual(Object.keys(regEv).sort(), ['apiVersion', 'data', 'devMode', 'event', 'id']);
 assert.equal(reg[0].secretHeader, whSecret); assert.equal(reg[0].secretQuery, whSecret);
-assert.equal(reg[0].signature, createHmac('sha256', SNIPERPAY_WEBHOOK_PUBLIC_KEY).update(reg[0].body).digest('base64'));
-assert.ok(SniperPay.verifyWebhook(reg[0].body, { secret: reg[0].secretHeader, signature: reg[0].signature }, whSecret));
-assert.ok(SniperPay.verifyWebhookSignature(Buffer.from(reg[0].body), reg[0].signature));
-assert.ok(!SniperPay.verifyWebhook(reg[0].body.replace('2500', '9999'), { secret: reg[0].secretHeader, signature: reg[0].signature }, whSecret));
-assert.ok(!SniperPay.verifyWebhook(reg[0].body, { secret: 'z'.repeat(64), signature: reg[0].signature }, whSecret));
+assert.equal(reg[0].signature, createHmac('sha256', MARIAPAY_WEBHOOK_PUBLIC_KEY).update(reg[0].body).digest('base64'));
+assert.ok(MariaPay.verifyWebhook(reg[0].body, { secret: reg[0].secretHeader, signature: reg[0].signature }, whSecret));
+assert.ok(MariaPay.verifyWebhookSignature(Buffer.from(reg[0].body), reg[0].signature));
+assert.ok(!MariaPay.verifyWebhook(reg[0].body.replace('2500', '9999'), { secret: reg[0].secretHeader, signature: reg[0].signature }, whSecret));
+assert.ok(!MariaPay.verifyWebhook(reg[0].body, { secret: 'z'.repeat(64), signature: reg[0].signature }, whSecret));
 assert.equal(reg[0].ts, 'undefined');
 assert.equal(hitsOn('/h401').length, 1);           // 401: não tenta de novo
 const h500 = hitsOn('/h500');
@@ -600,7 +603,7 @@ console.log('✔ v2 webhooks: create/list/get/delete, HTTPS público, secret (UR
 // ---------- docs ----------
 const docs2 = await fetch(`${B}/docs`).then(r => r.text());
 for (const r of ['/v2/products/create', '/v2/customers/create', '/v2/coupons/create', '/v2/checkouts/create', '/v2/payment-links/create', '/v2/transparents/create', 'checkout.completed', 'Insufficient permissions',
-  '/v2/webhooks/create', '/v2/webhooks/list', '/v2/webhooks/get', '/v2/webhooks/delete', 'X-Webhook-Signature', 'X-Webhook-Secret', 'webhookSecret', SNIPERPAY_WEBHOOK_PUBLIC_KEY,
+  '/v2/webhooks/create', '/v2/webhooks/list', '/v2/webhooks/get', '/v2/webhooks/delete', 'X-Webhook-Signature', 'X-Webhook-Secret', 'webhookSecret', MARIAPAY_WEBHOOK_PUBLIC_KEY,
   'hmac.compare_digest', 'subtle.ConstantTimeCompare', 'crypto.timingSafeEqual', 'Saldo insuficiente para realizar o reembolso.', 'Esta cobrança já foi reembolsada.', 'REFUND_RETURNS_FEE'])
   assert.ok(docs2.includes(r), r);
 console.log('✔ /docs com a seção v2\n\n🎯 Todos os testes passaram');

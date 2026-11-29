@@ -1,11 +1,11 @@
-// SDK oficial SniperPay — zero dependências (Node 18+, Deno, Bun, Edge)
+// SDK oficial Maria Pay — zero dependências (Node 18+, Deno, Bun, Edge)
 import { createHmac, timingSafeEqual } from 'node:crypto';
 
 /**
- * Chave pública de assinatura dos webhooks da SniperPay. Igual para todas as contas:
+ * Chave pública de assinatura dos webhooks da Maria Pay. Igual para todas as contas:
  * X-Webhook-Signature = base64(HMAC-SHA256(corpo cru, esta chave)).
  */
-export const SNIPERPAY_WEBHOOK_PUBLIC_KEY =
+export const MARIAPAY_WEBHOOK_PUBLIC_KEY =
   '5I3sRLuE2aSbSx3PtKzAiWgfK39zN2hp8B7Jhi2xn3QUmpT14ZIaWGNXsm6upvRFoiszscwi9CntL1k3reX0DM6PPam89xz0may1j6cccdmAsd59lsec334CMusPBNcQMGajPLSnMbJO8vm7ERYauGYRB1aJjZkQLwUsYoXl72uRhApzI1l10lYR2QbH33ldJEJfCZfBsYa9KacCigrqIKMh1pUk5oU7362svTjneZskovToAXpx4RuShiBlrEfn';
 
 export type ChargeStatus = 'PENDING' | 'PAID' | 'EXPIRED' | 'CANCELLED' | 'REFUNDED';
@@ -147,21 +147,21 @@ export interface CreateWebhook {
   name: string;
   /** URL HTTPS pública */
   endpoint: string;
-  /** 32+ caracteres; sem ele, a SniperPay gera um e devolve em `secret` só nesta resposta */
+  /** 32+ caracteres; sem ele, a Maria Pay gera um e devolve em `secret` só nesta resposta */
   secret?: string;
   events: WebhookEvent[];
 }
 export interface V2Webhook { id: string; name: string; endpoint: string; events: WebhookEvent[]; devMode: boolean; v2: true; createdAt: string; updatedAt: string; secret?: string }
 export interface V2Refund { id: string; status: 'COMPLETE' | 'PROCESSING'; amount: number; reason: string | null; originalId: string; createdAt: string }
 
-export class SniperPayError extends Error {
+export class MariaPayError extends Error {
   constructor(message: string, public status: number) { super(message); }
 }
 
-export class SniperPay {
+export class MariaPay {
   private baseUrl: string;
   constructor(private apiKey: string, opts: { baseUrl?: string } = {}) {
-    this.baseUrl = (opts.baseUrl ?? 'https://api.sniperpay.com.br').replace(/\/$/, '');
+    this.baseUrl = (opts.baseUrl ?? 'https://sniperpay-api-production.up.railway.app').replace(/\/$/, '');
   }
 
   private async raw<T>(method: string, path: string, body?: unknown) {
@@ -171,7 +171,7 @@ export class SniperPay {
       body: body ? JSON.stringify(body) : undefined,
     });
     const json = (await res.json()) as { data: T; error: string | null; pagination?: Pagination };
-    if (json.error) throw new SniperPayError(json.error, res.status);
+    if (json.error) throw new MariaPayError(json.error, res.status);
     return json;
   }
   private async req<T>(method: string, path: string, body?: unknown): Promise<T> {
@@ -280,12 +280,12 @@ export class SniperPay {
    * Confere um webhook recebido: o secret (header X-Webhook-Secret ou ?webhookSecret=) em tempo constante
    * e a assinatura X-Webhook-Signature sobre o corpo CRU (antes do JSON.parse).
    *
-   *   SniperPay.verifyWebhook(rawBody, {
+   *   MariaPay.verifyWebhook(rawBody, {
    *     secret: req.get('X-Webhook-Secret') ?? req.query.webhookSecret,
    *     signature: req.get('X-Webhook-Signature'),
-   *   }, process.env.SNIPERPAY_WEBHOOK_SECRET!)
+   *   }, process.env.MARIAPAY_WEBHOOK_SECRET!)
    *
-   * Compatível com o formato antigo da v1: passe { timestamp, signature } com X-SniperPay-Timestamp/Signature.
+   * Compatível com o formato antigo da v1: passe { timestamp, signature } com X-MariaPay-Timestamp/Signature (ou os nomes antigos X-SniperPay-*, com os mesmos valores).
    */
   static verifyWebhook(
     rawBody: string | Uint8Array,
@@ -300,11 +300,11 @@ export class SniperPay {
       return safeEqual('sha256=' + createHmac('sha256', expectedSecret).update(`${received.timestamp}.${body}`).digest('hex'), received.signature);
     }
     if (!received.secret || !received.signature || !expectedSecret) return false;
-    return safeEqual(received.secret, expectedSecret) && SniperPay.verifyWebhookSignature(rawBody, received.signature, opts.publicKey);
+    return safeEqual(received.secret, expectedSecret) && MariaPay.verifyWebhookSignature(rawBody, received.signature, opts.publicKey);
   }
 
-  /** Só a assinatura: base64(HMAC-SHA256(corpo cru, chave pública da SniperPay)) === X-Webhook-Signature */
-  static verifyWebhookSignature(rawBody: string | Uint8Array, signature: string, publicKey = SNIPERPAY_WEBHOOK_PUBLIC_KEY): boolean {
+  /** Só a assinatura: base64(HMAC-SHA256(corpo cru, chave pública da Maria Pay)) === X-Webhook-Signature */
+  static verifyWebhookSignature(rawBody: string | Uint8Array, signature: string, publicKey = MARIAPAY_WEBHOOK_PUBLIC_KEY): boolean {
     const expected = createHmac('sha256', publicKey).update(rawBody).digest('base64');
     return safeEqual(expected, signature ?? '');
   }
@@ -315,4 +315,8 @@ function safeEqual(a: string, b: string) {
   return A.length === B.length && timingSafeEqual(A, B);
 }
 
-export default SniperPay;
+/** Nomes antigos (antes da troca de marca), mantidos por compatibilidade. */
+export { MariaPay as SniperPay, MariaPayError as SniperPayError };
+export const SNIPERPAY_WEBHOOK_PUBLIC_KEY = MARIAPAY_WEBHOOK_PUBLIC_KEY;
+
+export default MariaPay;

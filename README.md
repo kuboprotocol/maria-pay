@@ -1,12 +1,12 @@
-<p align="center"><img src="assets/og.png" width="600" alt="SniperPay"></p>
+<p align="center"><img src="assets/og.png" width="600" alt="Maria Pay"></p>
 
-# 🎯 SniperPay
+# Maria Pay
 
 **Gateway Pix e boleto com integração em 3 linhas.** Um produto VERTAL COMPANY: uma API key, um endpoint e um webhook.
 
 ```ts
-import SniperPay from 'sniperpay';
-const sp = new SniperPay(process.env.SNIPERPAY_KEY!);
+import MariaPay from 'mariapay';
+const sp = new MariaPay(process.env.MARIAPAY_KEY!);
 const pix = await sp.pix.create({ amount: 1990, description: 'Plano Pro' }); // R$ 19,90
 // pix.brCode → "Pix Copia e Cola" | pix.brCodeBase64 → QR Code PNG pronto para <img>
 ```
@@ -35,14 +35,14 @@ As chaves são salvas **só como hash SHA-256**. A chave em texto aparece uma ú
 
 ### Provedores Pix (modo live)
 - **`static`**: gera o BR Code oficial do Banco Central (EMV + CRC16) com a **sua chave Pix**. O dinheiro cai direto na sua conta, mas o pagamento **não é confirmado automaticamente**, porque não há PSP avisando. Serve para começar hoje.
-- **`efi`**: Efí Bank (API Pix oficial, mTLS). O webhook confirma o pagamento sozinho, e a SniperPay sempre consulta o PSP de novo antes de marcar como pago (não confia só no payload).
-- **`cora`**: Cora, modalidade Integração Direta (mTLS com `client_id`, certificado e chave privada). Pix por QR Code de cobrança e boleto registrado que já sai com QR Code Pix. A Cora avisa por webhook e a SniperPay consulta a fatura antes de marcar como paga. Detalhes em [Cora](#cora).
-- **`inter`**: Banco Inter (Inter Empresas), OAuth com `client_id` + `client_secret` e certificado mTLS. Pix por cobrança imediata da API Pix (com devolução para reembolso) e boleto com Pix pela API Cobrança v3. O Inter avisa por webhook e a SniperPay consulta a cobrança antes de marcar como paga. Detalhes em [Inter](#inter).
+- **`efi`**: Efí Bank (API Pix oficial, mTLS). O webhook confirma o pagamento sozinho, e a Maria Pay sempre consulta o PSP de novo antes de marcar como pago (não confia só no payload).
+- **`cora`**: Cora, modalidade Integração Direta (mTLS com `client_id`, certificado e chave privada). Pix por QR Code de cobrança e boleto registrado que já sai com QR Code Pix. A Cora avisa por webhook e a Maria Pay consulta a fatura antes de marcar como paga. Detalhes em [Cora](#cora).
+- **`inter`**: Banco Inter (Inter Empresas), OAuth com `client_id` + `client_secret` e certificado mTLS. Pix por cobrança imediata da API Pix (com devolução para reembolso) e boleto com Pix pela API Cobrança v3. O Inter avisa por webhook e a Maria Pay consulta a cobrança antes de marcar como paga. Detalhes em [Inter](#inter).
 - **`woovi`**: Woovi (antiga OpenPix), autenticação só com o AppID. Pix por cobrança dinâmica (com reembolso), boleto com Pix quando a Woovi libera o boleto na conta, webhook assinado (RSA) e consulta da cobrança antes de marcar como paga. Provedor **temporário** enquanto o Inter não aprova a integração. Detalhes em [Woovi](#woovi).
 
 Escolha do provedor em produção, nesta ordem: `PIX_PROVIDER` e `BOLETO_PROVIDER`; depois `PSP_PROVIDER` (`inter`, `woovi`, `cora` ou `efi`, vale para os dois); depois Inter, se `INTER_CLIENT_ID`, `INTER_CLIENT_SECRET`, `INTER_CERT_BASE64` e `INTER_KEY_BASE64` estiverem definidos; depois Woovi, se `WOOVI_APP_ID` estiver definido; depois Cora, se `CORA_CLIENT_ID`, `CORA_CERT_BASE64` e `CORA_KEY_BASE64` estiverem definidos; por fim `static` (Pix) e `none` (boleto). O log de subida mostra o resultado.
 
-A arquitetura de provedores (`src/providers/`) já está pronta para receber outros PSPs, como Mercado Pago, Asaas ou um banco próprio no futuro (Vibe Bank).
+A arquitetura de provedores (`src/providers/`) já está pronta para receber outros PSPs ou um banco próprio no futuro (Vibe Bank).
 
 ---
 
@@ -95,7 +95,7 @@ npm test             # teste ponta a ponta (API + SDK + webhook assinado), Cora,
 Como funciona:
 - O token da Cora vale 24 h e fica em memória; é renovado sozinho (e de novo se a Cora responder 401).
 - A Cora exige nome e CPF/CNPJ do pagador também no Pix, e o valor mínimo é R$ 5,00 para Pix e boleto. Sem isso a API responde 400 com a mensagem.
-- O aviso da Cora chega sem corpo e sem assinatura. Por isso a URL leva o `PSP_WEBHOOK_TOKEN` e a SniperPay sempre consulta a fatura (`GET /v2/invoices/:id`) antes de dar baixa. Um Pix pago depois de expirado também é baixado, porque o dinheiro entrou.
+- O aviso da Cora chega sem corpo e sem assinatura. Por isso a URL leva o `PSP_WEBHOOK_TOKEN` e a Maria Pay sempre consulta a fatura (`GET /v2/invoices/:id`) antes de dar baixa. Um Pix pago depois de expirado também é baixado, porque o dinheiro entrou.
 - Cancelar uma cobrança cancela a fatura na Cora (a Cora cobra tarifa por cancelamento de boleto).
 - Carnê: uma fatura por parcela, com vencimento mês a mês.
 - Com `CORA_ENV=stage`, `simulate-payment` também funciona com chave `sp_live_`: chama o pagamento de teste da Cora e confirma pela consulta. Em produção continua só para `sp_test_`.
@@ -124,8 +124,8 @@ Como funciona:
 Como funciona:
 - Token de 60 min em memória, com os escopos de Pix, webhook e cobrança; renovado sozinho e de novo se o Inter responder 401.
 - Pix: `PUT /pix/v2/cob/:txid` (txid de 32 caracteres). Nome e CPF/CNPJ do pagador são opcionais. Cancelar muda a cob para `REMOVIDA_PELO_USUARIO_RECEBEDOR`.
-- Boleto: `POST /cobranca/v3/cobrancas` com `BOLETO` e `PIX`. O Inter exige o **endereço do pagador** (CEP, rua, cidade e UF): envie `customer.address` em `/v1/boletos`, no checkout transparente, ou deixe no cadastro do cliente. Mínimo do Inter: R$ 2,50. A emissão é assíncrona: a SniperPay consulta algumas vezes até a linha digitável aparecer e, se ainda não veio, completa na próxima consulta. O PDF sai em `/pay/:id/boleto.pdf`.
-- Webhook sem assinatura: a URL leva o `PSP_WEBHOOK_TOKEN` e a SniperPay sempre consulta a cobrança no Inter antes de dar baixa. O `endToEndId` do Pix fica guardado na cobrança. Daí saem `charge.paid`, `checkout.completed` e `transparent.completed`.
+- Boleto: `POST /cobranca/v3/cobrancas` com `BOLETO` e `PIX`. O Inter exige o **endereço do pagador** (CEP, rua, cidade e UF): envie `customer.address` em `/v1/boletos`, no checkout transparente, ou deixe no cadastro do cliente. Mínimo do Inter: R$ 2,50. A emissão é assíncrona: a Maria Pay consulta algumas vezes até a linha digitável aparecer e, se ainda não veio, completa na próxima consulta. O PDF sai em `/pay/:id/boleto.pdf`.
+- Webhook sem assinatura: a URL leva o `PSP_WEBHOOK_TOKEN` e a Maria Pay sempre consulta a cobrança no Inter antes de dar baixa. O `endToEndId` do Pix fica guardado na cobrança. Daí saem `charge.paid`, `checkout.completed` e `transparent.completed`.
 - **Reembolso:** devolução Pix (`PUT /pix/v2/pix/:e2eId/devolucao/:id`) do valor total; a taxa da venda não volta (`REFUND_RETURNS_FEE`). Boleto não tem reembolso. Prazo do Pix: 90 dias.
 - Com `INTER_ENV=sandbox`, `simulate-payment` também funciona com chave `sp_live_`: paga no sandbox do Inter (`/pix/v2/cob/pagar/:txid` e `/cobranca/v3/cobrancas/:id/pagar`) e confirma pela consulta.
 
@@ -146,9 +146,9 @@ Provedor temporário para testes reais enquanto o Inter não aprova a integraç�
 4. `npm run woovi:webhook` cadastra `PUBLIC_URL/psp/woovi/PSP_WEBHOOK_TOKEN` no evento `OPENPIX:CHARGE_COMPLETED` (Pix e boleto pagos). Rodar de novo não duplica.
 
 Como funciona:
-- Pix: `POST /api/v1/charge` com valor em centavos e `correlationID` = txid da SniperPay (32 caracteres). A Woovi exige no mínimo 5 minutos de expiração; um `expiresIn` menor vira 300 s no QR. Cliente opcional (nome + CPF/CNPJ ou e-mail). Cancelar exclui a cobrança (`DELETE /api/v1/charge/:id`).
+- Pix: `POST /api/v1/charge` com valor em centavos e `correlationID` = txid da Maria Pay (32 caracteres). A Woovi exige no mínimo 5 minutos de expiração; um `expiresIn` menor vira 300 s no QR. Cliente opcional (nome + CPF/CNPJ ou e-mail). Cancelar exclui a cobrança (`DELETE /api/v1/charge/:id`).
 - Boleto: a mesma rota com `type: BOLETO`; o boleto já sai com QR Code Pix. A Woovi exige **endereço completo** do pagador (CEP, rua, número, bairro, cidade e UF). Multa em % e juros convertidos de % ao mês para % ao dia, em basis points. Carnê = uma cobrança por parcela. O boleto só funciona depois que a Woovi libera o recurso na conta (pedido ao suporte); a confirmação de boleto leva de 1 a 3 dias úteis.
-- Webhook: a SniperPay confere `x-webhook-signature` (RSA-SHA256 do corpo cru com a chave pública da Woovi, que já está no código; se a Woovi trocar a chave, a nova é buscada em `/api/v1/webhook/public-keys`). Sem assinatura válida responde 401 e não muda nada. Mesmo assinado, consulta a cobrança na Woovi antes de dar baixa. Daí saem `charge.paid`, `checkout.completed` e `transparent.completed`. Pix pago depois de expirado também é baixado.
+- Webhook: a Maria Pay confere `x-webhook-signature` (RSA-SHA256 do corpo cru com a chave pública da Woovi, que já está no código; se a Woovi trocar a chave, a nova é buscada em `/api/v1/webhook/public-keys`). Sem assinatura válida responde 401 e não muda nada. Mesmo assinado, consulta a cobrança na Woovi antes de dar baixa. Daí saem `charge.paid`, `checkout.completed` e `transparent.completed`. Pix pago depois de expirado também é baixado.
 - **Reembolso:** `POST /api/v1/charge/:id/refund` do valor total; a taxa da venda não volta (`REFUND_RETURNS_FEE`). Boleto não tem reembolso. Os eventos `checkout.refunded` e `transparent.refunded` saem na hora do pedido, com status `PROCESSING` quando a Woovi ainda processa a devolução.
 - Com `WOOVI_ENV=sandbox`, `simulate-payment` também funciona com chave `sp_live_`: paga pelo endpoint de teste da Woovi (`/openpix/testing`) e confirma pela consulta.
 - **Trocar para o Inter depois, sem mudar código:** preencha as `INTER_*` e mude `PSP_PROVIDER=inter` (ou apague o `PSP_PROVIDER`: com as `INTER_*` preenchidas o Inter passa na frente da Woovi). Mantenha `WOOVI_APP_ID` enquanto houver cobranças da Woovi pendentes ou para reembolsar: cada cobrança continua no provedor em que foi criada. Depois rode `npm run inter:webhook`.
@@ -216,25 +216,25 @@ const qr = await sp.pix.staticQr({ amount: 2500, description: 'Doacao' }); // QR
 ```
 
 ### Webhooks
-Mesmo esquema da AbacatePay. Cada entrega traz duas provas; confira as duas:
+Cada entrega traz duas provas; confira as duas:
 
 | Prova | Onde vem | O que garante |
 |---|---|---|
-| Secret (32+ caracteres) | Na URL (`?webhookSecret=`) e no header `X-Webhook-Secret` | Que veio da SniperPay |
-| Assinatura | `X-Webhook-Signature` = base64(HMAC-SHA256(corpo cru, chave pública da SniperPay)) | Que o corpo não foi alterado |
+| Secret (32+ caracteres) | Na URL (`?webhookSecret=`) e no header `X-Webhook-Secret` | Que veio da Maria Pay |
+| Assinatura | `X-Webhook-Signature` = base64(HMAC-SHA256(corpo cru, chave pública da Maria Pay)) | Que o corpo não foi alterado |
 
-A chave pública é uma só para todas as contas: está em `src/webhooks.ts` (`SNIPERPAY_WEBHOOK_PUBLIC_KEY`), no SDK e em `/docs` (com exemplos em Node, Python e Go). Dá para trocar por outra com `WEBHOOK_SIGNATURE_KEY`.
+A chave pública é uma só para todas as contas: está em `src/webhooks.ts` (`MARIAPAY_WEBHOOK_PUBLIC_KEY`), no SDK e em `/docs` (com exemplos em Node, Python e Go). Dá para trocar por outra com `WEBHOOK_SIGNATURE_KEY`.
 
-Eventos da v1: `charge.paid`, `charge.expired` e `charge.cancelled` (o campo `data.kind` diz se é `pix` ou `boleto`). Na URL da v1 eles também trazem os headers antigos `X-SniperPay-Timestamp` e `X-SniperPay-Signature: sha256=HMAC(secret, "timestamp.body")`.
+Eventos da v1: `charge.paid`, `charge.expired` e `charge.cancelled` (o campo `data.kind` diz se é `pix` ou `boleto`). Na URL da v1 eles também trazem `X-MariaPay-Timestamp` e `X-MariaPay-Signature: sha256=HMAC(secret, "timestamp.body")`. Os mesmos valores seguem em `X-SniperPay-Timestamp` e `X-SniperPay-Signature`, nomes de antes da troca de marca, para quem já valida por eles.
 
 Entrega: `2xx` em até 30 s = entregue. `401` não tenta de novo. `410` desativa o webhook. O resto (outros status, timeout, erro de rede) tenta de novo depois de 5 s, 30 s e 2 min, com o mesmo `id`. A URL precisa ser HTTPS e pública (`localhost` e IPs privados são recusados); `http://` só em modo memória ou com `WEBHOOK_ALLOW_INSECURE=true`.
 
 ```ts
 app.post('/webhook', express.raw({ type: 'application/json' }), (req, res) => {
-  const ok = SniperPay.verifyWebhook(req.body, {
+  const ok = MariaPay.verifyWebhook(req.body, {
     secret: req.get('X-Webhook-Secret') ?? String(req.query.webhookSecret ?? ''),
     signature: req.get('X-Webhook-Signature')!,
-  }, process.env.SNIPERPAY_WEBHOOK_SECRET!);
+  }, process.env.MARIAPAY_WEBHOOK_SECRET!);
   if (!ok) return res.sendStatus(401);
   const { event, data } = JSON.parse(req.body.toString());
   if (event === 'charge.paid') liberarPedido(data.metadata.pedido);
@@ -269,12 +269,12 @@ Mesma chave (`sp_test_` / `sp_live_`), base `https://SEU_HOST/v2`. Respostas em 
 | `GET` | `/v2/transparents/list` · `/get` · `/check` | `TRANSPARENT:READ` | |
 | `POST` | `/v2/transparents/simulate-payment?id=` | `TRANSPARENT:CREATE` | Só com `sp_test_` |
 | `POST` | `/v2/transparents/refund` | `REFUND:CREATE` | Reembolso total do Pix pago |
-| `POST` | `/v2/webhooks/create` | `WEBHOOK:CREATE` | `name`, `endpoint` (HTTPS), `secret` (32+; sem ele a SniperPay gera e devolve uma vez), `events` |
+| `POST` | `/v2/webhooks/create` | `WEBHOOK:CREATE` | `name`, `endpoint` (HTTPS), `secret` (32+; sem ele a Maria Pay gera e devolve uma vez), `events` |
 | `GET` | `/v2/webhooks/list` · `/v2/webhooks/get?id=` | `WEBHOOK:READ` | Lista (`search`, cursor) e busca |
 | `POST` | `/v2/webhooks/delete?id=` | `WEBHOOK:DELETE` | Exclui (responde `{ "success": true, "error": null }`) |
 
 ```ts
-const sp = new SniperPay(process.env.SNIPERPAY_KEY!);
+const sp = new MariaPay(process.env.MARIAPAY_KEY!);
 const produto = await sp.v2.products.create({ externalId: 'plano-pro', name: 'Plano Pro', price: 4990 });
 const checkout = await sp.v2.checkouts.create({
   items: [{ id: produto.id, quantity: 1 }], methods: ['PIX', 'BOLETO'],
@@ -285,7 +285,7 @@ const checkout = await sp.v2.checkouts.create({
 
 - **Página de pagamento** (`/pay/bill_...`): lista os itens, aceita os cupons liberados em `coupons`, pede nome, e-mail e CPF/CNPJ quando o checkout não tem cliente, e gera o Pix ou o boleto pelos mesmos provedores da v1. Guarda `utm_source`, `utm_medium`, `utm_campaign`, `utm_term` e `utm_content` da URL. `?skip_customer=true` gera o Pix sem pedir os dados.
 - **externalId**: repetir num checkout ou link devolve o que já existe; num Pix transparente ainda pendente, devolve o mesmo Pix.
-- **Reembolso** (igual à AbacatePay): só Pix pago, sempre do valor total, **sai do saldo do lojista** e **a taxa da venda não volta**. Sem saldo: 400 `Saldo insuficiente para realizar o reembolso.`; repetido: 400 `Esta cobrança já foi reembolsada.`; boleto: 400 `Método de pagamento não suportado para reembolso.` Resposta `{ id: "tran_...", status: "COMPLETE", amount, reason, originalId, createdAt }`. Em teste é imediato; em produção usa a devolução Pix do Inter (`PIX_PROVIDER=inter`), o reembolso da Woovi (`PIX_PROVIDER=woovi`) ou a devolução da Efí (`PIX_PROVIDER=efi`); com a Cora responde 400 `Reembolso indisponível para este provedor no momento.` `REFUND_RETURNS_FEE=true` faz a taxa voltar nos reembolsos seguintes (cada reembolso guarda `feeReturned`, então o histórico não muda).
+- **Reembolso**: só Pix pago, sempre do valor total, **sai do saldo do lojista** e **a taxa da venda não volta**. Sem saldo: 400 `Saldo insuficiente para realizar o reembolso.`; repetido: 400 `Esta cobrança já foi reembolsada.`; boleto: 400 `Método de pagamento não suportado para reembolso.` Resposta `{ id: "tran_...", status: "COMPLETE", amount, reason, originalId, createdAt }`. Em teste é imediato; em produção usa a devolução Pix do Inter (`PIX_PROVIDER=inter`), o reembolso da Woovi (`PIX_PROVIDER=woovi`) ou a devolução da Efí (`PIX_PROVIDER=efi`); com a Cora responde 400 `Reembolso indisponível para este provedor no momento.` `REFUND_RETURNS_FEE=true` faz a taxa voltar nos reembolsos seguintes (cada reembolso guarda `feeReturned`, então o histórico não muda).
 - **Webhooks**: cadastre quantos quiser em `/v2/webhooks/create`, cada um com seus eventos e seu secret. Emitidos hoje: `checkout.completed`, `checkout.refunded`, `transparent.completed` e `transparent.refunded`, com `{ id, event, apiVersion: 2, devMode, data }`, secret na URL e em `X-Webhook-Secret` e `X-Webhook-Signature` (veja Webhooks acima). A URL da v1 também recebe esses eventos, no mesmo esquema. Cobranças da v1 continuam com `charge.*`.
 - **Ainda não**: cartão (`CARD` responde 400 `CARD not available yet`), assinaturas, upsell, split e exclusão de checkout.
 
@@ -293,27 +293,28 @@ const checkout = await sp.v2.checkouts.create({
 
 ## Agentes de IA (MCP)
 
-A SniperPay fala MCP, então Claude, Codex, Cursor, VS Code, Windsurf, Gemini CLI e ChatGPT conseguem criar cobranças, consultar, simular (em teste) e reembolsar direto da conversa. Guia completo com a configuração de cada cliente em `/docs#mcp`.
+A Maria Pay fala MCP, então Claude, Codex, Cursor, VS Code, Windsurf, Gemini CLI e ChatGPT conseguem criar cobranças, consultar, simular (em teste) e reembolsar direto da conversa. Guia completo com a configuração de cada cliente em `/docs#mcp`.
 
 | Forma | Endereço |
 |---|---|
 | Servidor remoto (Streamable HTTP, sem sessão) | `POST /mcp` com `Authorization: Bearer sp_test_...` |
 | Chave na URL (ChatGPT e Claude na web, que não mandam header) | `POST /mcp/k/<chave>` |
-| Servidor local (stdio) | `npx -y sniperpay-mcp` com `SNIPERPAY_API_KEY` (pacote em `packages/mcp`) |
+| Servidor local (stdio) | `npx -y mariapay-mcp` com `MARIAPAY_API_KEY` (pacote em `packages/mcp`) |
 | Function calling (DeepSeek, Groq, OpenRouter, qualquer API no formato OpenAI) | `GET /mcp/tools.json` + `POST /mcp/call { name, arguments }` |
 | API descrita para agentes | `GET /llms.txt` |
 
 ```bash
 # Claude Code
-claude mcp add --transport http sniperpay https://sniperpay-api-production.up.railway.app/mcp \
+claude mcp add --transport http maria-pay https://sniperpay-api-production.up.railway.app/mcp \
   --header "Authorization: Bearer sp_test_..."
 ```
 
-- 46 ferramentas em 7 grupos (`pix`, `boleto`, `billing`, `catalog`, `webhooks`, `account`, `v1`), cobrindo a v2 e as rotas da v1 que a v2 não tem (carnê, QR estático, chaves Pix, saldo, cancelamento). `?toolsets=pix,account` ou `SNIPERPAY_TOOLSETS` carrega só alguns grupos.
+- 46 ferramentas em 7 grupos (`pix`, `boleto`, `billing`, `catalog`, `webhooks`, `account`, `v1`), cobrindo a v2 e as rotas da v1 que a v2 não tem (carnê, QR estático, chaves Pix, saldo, cancelamento). `?toolsets=pix,account` ou `MARIAPAY_TOOLSETS` carrega só alguns grupos.
 - Cada ferramenta vira uma chamada à própria API com a mesma chave: valem as permissões da chave (ferramentas sem permissão nem aparecem), o modo teste/produção e o limite de 100 req/s por lojista. Com `sp_live_`, as ferramentas de simulação somem.
 - Reembolso, cancelamento e exclusões vão marcados como destrutivos (`destructiveHint`); consultas como somente leitura (`readOnlyHint`).
-- Recursos `sniperpay://docs/guia`, `sniperpay://docs/integracao` e `sniperpay://fees`; prompts `criar_cobranca_pix`, `integrar_sniperpay` e `resumo_recebimentos`.
+- Recursos `mariapay://docs/guia`, `mariapay://docs/integracao` e `mariapay://fees`; prompts `criar_cobranca_pix`, `integrar_mariapay` e `resumo_recebimentos`.
 - O QR em base64 sai da resposta para o modelo (ficam o `brCode` e a `url`), para não gastar contexto.
+- Os nomes antigos `SNIPERPAY_API_KEY`, `SNIPERPAY_BASE_URL` e `SNIPERPAY_TOOLSETS` continuam aceitos pelo pacote, e os recursos `sniperpay://` respondem com o mesmo conteúdo.
 - Publicar o pacote: `cd packages/mcp && npm publish` (o `prepublishOnly` compila).
 
 ---
@@ -325,7 +326,8 @@ src/v2.ts             rotas da API v2 (produtos, clientes, cupons, checkout, lin
 src/hosted.ts         página de pagamento do checkout e do link (/pay/bill_...)
 src/permissions.ts    permissões por chave e limite de requisições
 src/mcp.ts            /mcp (MCP remoto), /mcp/tools.json, /mcp/call e /llms.txt
-packages/mcp/         pacote npm sniperpay-mcp: ferramentas, servidor MCP e CLI stdio
+packages/mcp/         pacote npm mariapay-mcp: ferramentas, servidor MCP e CLI stdio
+packages/sdk/         pacote npm mariapay: o SDK de sdk/index.ts compilado para publicar
 src/brcode.ts         gerador BR Code Pix (EMV/CRC16)
 src/providers/        static | efi | cora | inter  (adicione novos PSPs aqui)
 src/store.ts          Postgres (Supabase) + memória

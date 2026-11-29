@@ -1,0 +1,52 @@
+{
+  "name": "mariapay",
+  "version": "1.5.0",
+  "description": "SDK da Maria Pay para Node, Deno e Bun: Pix, boleto, carnê, checkout, links de pagamento, reembolso e webhooks",
+  "type": "module",
+  "main": "dist/index.js",
+  "types": "dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    }
+  },
+  "files": [
+    "dist",
+    "README.md",
+    "LICENSE"
+  ],
+  "engines": {
+    "node": ">=18"
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "prepublishOnly": "npm run build"
+  },
+  "keywords": [
+    "pix",
+    "boleto",
+    "carne",
+    "pagamentos",
+    "checkout",
+    "webhooks",
+    "mariapay",
+    "maria-pay",
+    "brasil"
+  ],
+  "author": "Laercio Borges (VERTAL COMPANY)",
+  "license": "MIT",
+  "homepage": "https://sniperpay-api-production.up.railway.app/docs",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/kuboprotocol/SniperPay.git",
+    "directory": "packages/sdk"
+  },
+  "devDependencies": {
+    "@types/node": "^22.10.2",
+    "typescript": "^5.7.2"
+  },
+  "publishConfig": {
+    "access": "public"
+  }
+}

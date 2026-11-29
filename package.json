@@ -1,7 +1,8 @@
 {
-  "name": "sniperpay",
-  "version": "1.4.0",
-  "description": "SniperPay \u2014 gateway Pix com API simples (VERTAL COMPANY)",
+  "name": "mariapay-api",
+  "version": "1.5.0",
+  "private": true,
+  "description": "Maria Pay: Pix, boleto e carnê por API (VERTAL COMPANY)",
   "type": "module",
   "main": "dist/src/index.js",
   "scripts": {
@@ -14,7 +15,8 @@
     "cora:webhook": "tsx scripts/cora-register-webhook.ts",
     "inter:webhook": "tsx scripts/inter-register-webhook.ts",
     "woovi:webhook": "tsx scripts/woovi-register-webhook.ts",
-    "mcp:build": "npm run build --prefix packages/mcp"
+    "mcp:build": "npm run build --prefix packages/mcp",
+    "sdk:build": "npm run build --prefix packages/sdk"
   },
   "dependencies": {
     "@hono/node-server": "^1.13.7",

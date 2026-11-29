@@ -1,4 +1,4 @@
-// Cadastra na Woovi o webhook da SniperPay: {PUBLIC_URL}/psp/woovi/{TOKEN}, evento OPENPIX:CHARGE_COMPLETED (Pix e boleto pagos).
+// Cadastra na Woovi o webhook da Maria Pay: {PUBLIC_URL}/psp/woovi/{TOKEN}, evento OPENPIX:CHARGE_COMPLETED (Pix e boleto pagos).
 // Rodar de novo não duplica: só cria o evento que ainda não existe para essa URL.
 import { config } from '../src/config.js';
 import { registerWooviWebhook } from '../src/providers/woovi.js';

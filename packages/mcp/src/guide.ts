@@ -1,9 +1,9 @@
-// Texto para agentes: servido em /llms.txt e como recurso MCP sniperpay://docs/guia.
+// Texto para agentes: servido em /llms.txt e como recurso MCP mariapay://docs/guia.
 export const DEFAULT_BASE_URL = 'https://sniperpay-api-production.up.railway.app';
 
 export function llmsTxt(baseUrl = DEFAULT_BASE_URL): string {
   const B = baseUrl.replace(/\/$/, '');
-  return `# SniperPay
+  return `# Maria Pay
 
 > Gateway brasileiro de pagamentos por Pix, boleto e carnê, com API REST simples. Valores sempre em centavos (R$ 19,90 = 1990). Taxa fixa só quando pago: Pix R$ 0,99, boleto R$ 3,49.
 
@@ -32,7 +32,7 @@ Limite: 100 requisições por segundo por loja (headers RateLimit-*).
 
 ## Webhooks
 - POST /v2/webhooks/create \`{ "name", "endpoint": "https://...", "events": ["transparent.completed","checkout.completed", ...], "secret"? }\`  ·  GET /v2/webhooks/list|get  ·  POST /v2/webhooks/delete
-- Cada entrega traz o secret em \`?webhookSecret=\` e no header \`X-Webhook-Secret\`, e \`X-Webhook-Signature\` = base64(HMAC-SHA256(corpo cru, chave pública da SniperPay)). Confira os dois antes de dar baixa no pedido. A chave pública está em ${B}/docs#seguranca-webhooks.
+- Cada entrega traz o secret em \`?webhookSecret=\` e no header \`X-Webhook-Secret\`, e \`X-Webhook-Signature\` = base64(HMAC-SHA256(corpo cru, chave pública da Maria Pay)). Confira os dois antes de dar baixa no pedido. A chave pública está em ${B}/docs#seguranca-webhooks.
 - Eventos: transparent.completed, transparent.refunded, checkout.completed, checkout.refunded. API v1: charge.paid, charge.expired, charge.cancelled.
 - Responda 2xx rápido. Falhas são repetidas (5 s, 30 s, 2 min) com o mesmo \`id\`; trate duplicadas.
 
@@ -41,7 +41,7 @@ Limite: 100 requisições por segundo por loja (headers RateLimit-*).
 
 ## Para agentes de IA
 - Servidor MCP remoto (Streamable HTTP): ${B}/mcp com \`Authorization: Bearer <chave>\`.
-- Servidor MCP local (stdio): \`npx -y sniperpay-mcp\` com a variável SNIPERPAY_API_KEY.
+- Servidor MCP local (stdio): \`npx -y mariapay-mcp\` com a variável MARIAPAY_API_KEY.
 - Ferramentas no formato de function calling da OpenAI (DeepSeek, Groq, OpenRouter, etc.): GET ${B}/mcp/tools.json. Para executar uma chamada: POST ${B}/mcp/call \`{ "name", "arguments" }\` com a mesma chave.
 - Boas práticas: confirme com o usuário antes de reembolsar ou cancelar; teste com sp_test_ e simule o pagamento; nunca exponha a chave.
 
@@ -51,12 +51,12 @@ Limite: 100 requisições por segundo por loja (headers RateLimit-*).
 `;
 }
 
-export const INTEGRATION_GUIDE = `Como integrar a SniperPay num app:
-1. Guarde a chave (sp_test_ para desenvolver) numa variável de ambiente do servidor, ex.: SNIPERPAY_API_KEY. Nunca no front-end.
+export const INTEGRATION_GUIDE = `Como integrar a Maria Pay num app:
+1. Guarde a chave (sp_test_ para desenvolver) numa variável de ambiente do servidor, ex.: MARIAPAY_API_KEY. Nunca no front-end.
 2. No checkout do seu app, o servidor chama POST /v2/transparents/create com method PIX, amount em centavos e externalId = id do pedido.
 3. Mostre ao cliente o brCode (copia e cola) e o QR (brCodeBase64 em <img>), ou redirecione para url.
 4. Cadastre um webhook (POST /v2/webhooks/create, evento transparent.completed) apontando para uma rota HTTPS do seu servidor.
 5. Na rota do webhook: confira X-Webhook-Secret e X-Webhook-Signature, ache o pedido por data.externalId (ou pelo id da cobrança) e marque como pago. Seja idempotente.
 6. Em teste, use POST /v2/transparents/simulate-payment para disparar o webhook sem dinheiro real.
 7. Troque para sp_live_ quando for para produção.
-SDK Node/TypeScript: npm install sniperpay (sp.v2.transparents.create, sp.v2.webhooks.create, SniperPay.verifyWebhook).`;
+SDK Node/TypeScript: npm install mariapay (sp.v2.transparents.create, sp.v2.webhooks.create, MariaPay.verifyWebhook).`;

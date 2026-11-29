@@ -26,7 +26,7 @@ const { buildStaticBrCode, isValidBrCode } = await import('../src/brcode.js');
 const { addMonths, buildBarcode, isValidBarcode } = await import('../src/boleto.js');
 const { todaySP } = await import('../src/validate.js');
 const { WOOVI_BASE_URL, WOOVI_WEBHOOK_PUBLIC_KEYS, registerWooviWebhook, verifyWooviSignature, wooviClient } = await import('../src/providers/woovi.js');
-const { SniperPay } = await import('../sdk/index.js');
+const { MariaPay } = await import('../sdk/index.js');
 
 // ---------- config: seleção do provedor só por variável ----------
 assert.equal(config.pixProvider, 'woovi'); assert.equal(config.boletoProvider, 'woovi'); // só WOOVI_APP_ID: entra sozinha
@@ -137,7 +137,7 @@ await store.createApiKey({ id: newId('key'), merchantId, mode: 'live', hash: has
 const app = createApp(store, { rateLimitPerSecond: 1_000_000, allowInsecureWebhooks: true, wooviClient: wooviClient({ fetch: wooviFetch('sandbox') }) });
 const server = serve({ fetch: app.fetch, port: 4040 });
 const B = 'http://localhost:4040';
-const sp = new SniperPay(liveKey, { baseUrl: B });
+const sp = new MariaPay(liveKey, { baseUrl: B });
 await sp.webhooks.setUrl('http://localhost:4041/hook');
 const post = (path: string, body: unknown, headers: Record<string, string> = {}) => fetch(`${B}${path}`, { method: 'POST', headers: { 'Content-Type': 'application/json', ...headers }, body: typeof body === 'string' ? body : JSON.stringify(body) });
 /** webhook da Woovi assinado (corpo cru exatamente como enviado) */
@@ -155,7 +155,7 @@ console.log('✔ Woovi: x-webhook-signature (RSA-SHA256, base64) conferida sobre
 
 // ---------- Pix ----------
 const pix = await sp.pix.create({ amount: 1000, description: 'Plano VERTAL', customer, expiresIn: 3600 });
-assert.equal(pix.status, 'PENDING'); assert.equal(pix.fee, 99); assert.equal(pix.netAmount, 901); // taxa da SniperPay não muda
+assert.equal(pix.status, 'PENDING'); assert.equal(pix.fee, 99); assert.equal(pix.netAmount, 901); // taxa da Maria Pay não muda
 assert.ok(isValidBrCode(pix.brCode!));
 const created = reqs.at(-1)!;
 assert.deepEqual([created.method, created.path], ['POST', '/api/v1/charge?return_existing=true']);
@@ -179,7 +179,7 @@ const paidPix = await sp.pix.get(pix.id);
 assert.equal(paidPix.status, 'PAID'); assert.equal(paidPix.endToEndId, e2e); // vem das transações da cobrança
 await waitFor(() => events.some(e => e.event === 'charge.paid' && e.data.id === pix.id));
 assert.equal(events.filter(e => e.event === 'charge.paid' && e.data.id === pix.id).length, 1);
-assert.equal((await wooviHook(completed('desconhecido'))).status, 200); // fora da SniperPay: 200 para não repetir
+assert.equal((await wooviHook(completed('desconhecido'))).status, 200); // fora da Maria Pay: 200 para não repetir
 assert.equal((await wooviHook({ event: 'OPENPIX:CHARGE_EXPIRED', charge: { correlationID: pixRow.txid } })).status, 200);
 console.log('✔ Woovi Pix: POST /charge (centavos, correlationID), expiração mínima, webhook assinado + consulta, endToEndId guardado, charge.paid');
 
@@ -230,7 +230,7 @@ assert.deepEqual(emit.body.customer, { name: 'Ana Souza', taxID: '65822139000166
 assert.equal(bol.fee, 349);
 assert.ok(isValidBrCode(bol.brCode!)); // Pix do boleto
 assert.ok(isValidBarcode(bol.boleto!.barcode)); assert.match(bol.boleto!.digitableLine, /^\d{5}\.\d{5} \d{5}\.\d{6} \d{5}\.\d{6} \d \d{14}$/);
-assert.equal(bol.boleto!.pdfUrl, `${B}/pay/${bol.id}`); // página da SniperPay com linha digitável e Pix
+assert.equal(bol.boleto!.pdfUrl, `${B}/pay/${bol.id}`); // página da Maria Pay com linha digitável e Pix
 const corrBol = bol.boleto!.providerChargeId;
 assert.equal((await wooviHook(completed(corrBol, { boleto: { status: 'COMPLETED' } }))).status, 200); await app.settlePsp();
 assert.equal((await sp.boletos.get(bol.id)).status, 'PENDING'); // a Woovi ainda diz ACTIVE
@@ -290,7 +290,7 @@ console.log('✔ Woovi v2: transparente (sandbox), reembolso do valor total sem 
 // ---------- produção: sem simulação; cadastro do webhook ----------
 const appProd = createApp(store, { rateLimitPerSecond: 1_000_000, wooviClient: wooviClient({ fetch: wooviFetch('production'), env: 'production' }) });
 const serverProd = serve({ fetch: appProd.fetch, port: 4042 });
-const spProd = new SniperPay(liveKey, { baseUrl: 'http://localhost:4042' });
+const spProd = new MariaPay(liveKey, { baseUrl: 'http://localhost:4042' });
 const pp = await spProd.pix.create({ amount: 1000, customer });
 await assert.rejects(spProd.pix.simulatePayment(pp.id), /Disponível apenas com chave sp_test_/);
 
@@ -299,7 +299,7 @@ const w1 = await registerWooviWebhook(url, wooviClient({ fetch: wooviFetch('sand
 assert.deepEqual(w1.created, ['OPENPIX:CHARGE_COMPLETED']);
 const w2 = await registerWooviWebhook(url, wooviClient({ fetch: wooviFetch('sandbox') })); // de novo: não duplica
 assert.deepEqual(w2.created, []); assert.equal(hooks.length, 1);
-assert.deepEqual(hooks[0], { id: hooks[0].id, name: 'SniperPay OPENPIX:CHARGE_COMPLETED', event: 'OPENPIX:CHARGE_COMPLETED', url, isActive: true });
+assert.deepEqual(hooks[0], { id: hooks[0].id, name: 'Maria Pay OPENPIX:CHARGE_COMPLETED', event: 'OPENPIX:CHARGE_COMPLETED', url, isActive: true });
 // AppID errado: erro claro, sem vazar o AppID
 await assert.rejects(wooviClient({ fetch: wooviFetch('sandbox'), appId: 'errado' }).call('GET', '/api/v1/charge/x'), (e: Error) => /401/.test(e.message) && !e.message.includes('errado'));
 console.log('✔ Woovi produção: simulate-payment recusado; cadastro idempotente do webhook\n\n🎯 Testes da Woovi passaram');

@@ -1,29 +1,32 @@
 // Entrega de webhooks aos lojistas.
 //
-// Cada entrega traz duas provas (mesmo esquema da AbacatePay):
+// Cada entrega traz duas provas:
 //  1. O secret do webhook (escolhido pelo lojista, 32+ caracteres), na URL (?webhookSecret=) e no header X-Webhook-Secret.
-//     Prova a origem: só a SniperPay e o lojista conhecem o valor.
-//  2. X-Webhook-Signature = base64(HMAC-SHA256(corpo cru, CHAVE PÚBLICA DA SNIPERPAY)).
+//     Prova a origem: só a Maria Pay e o lojista conhecem o valor.
+//  2. X-Webhook-Signature = base64(HMAC-SHA256(corpo cru, CHAVE PÚBLICA DA MARIA PAY)).
 //     A chave é a mesma para todos os lojistas e está publicada em /docs. Prova que o corpo chegou intacto.
 //
-// Webhooks configurados pela v1 (PUT /v1/merchant/webhook) recebem também os headers antigos
-// X-SniperPay-Timestamp e X-SniperPay-Signature (HMAC-SHA256 hex de `timestamp.corpo` com o secret) nos eventos charge.*.
+// Webhooks configurados pela v1 (PUT /v1/merchant/webhook) recebem também X-MariaPay-Timestamp e X-MariaPay-Signature
+// (HMAC-SHA256 hex de `timestamp.corpo` com o secret) nos eventos charge.*. Os mesmos valores seguem nos nomes antigos
+// X-SniperPay-* (de antes da troca de marca), para quem já valida por eles.
 import { createHmac, timingSafeEqual } from 'node:crypto';
 import { lookup } from 'node:dns/promises';
 import { isIP } from 'node:net';
 import { HttpError } from './errors.js';
 import type { Merchant } from './store.js';
 
-/** Chave pública de assinatura dos webhooks da SniperPay (256 caracteres). Igual para todas as contas. */
-export const SNIPERPAY_WEBHOOK_PUBLIC_KEY =
+/** Chave pública de assinatura dos webhooks da Maria Pay (256 caracteres). Igual para todas as contas. */
+export const MARIAPAY_WEBHOOK_PUBLIC_KEY =
   '5I3sRLuE2aSbSx3PtKzAiWgfK39zN2hp8B7Jhi2xn3QUmpT14ZIaWGNXsm6upvRFoiszscwi9CntL1k3reX0DM6PPam89xz0may1j6cccdmAsd59lsec334CMusPBNcQMGajPLSnMbJO8vm7ERYauGYRB1aJjZkQLwUsYoXl72uRhApzI1l10lYR2QbH33ldJEJfCZfBsYa9KacCigrqIKMh1pUk5oU7362svTjneZskovToAXpx4RuShiBlrEfn';
+/** Nome antigo da mesma chave (antes da troca de marca). */
+export const SNIPERPAY_WEBHOOK_PUBLIC_KEY = MARIAPAY_WEBHOOK_PUBLIC_KEY;
 
 /** Chave usada para assinar: WEBHOOK_SIGNATURE_KEY, se definida, ou a chave pública padrão. */
-export const webhookSignatureKey = () => process.env.WEBHOOK_SIGNATURE_KEY || SNIPERPAY_WEBHOOK_PUBLIC_KEY;
+export const webhookSignatureKey = () => process.env.WEBHOOK_SIGNATURE_KEY || MARIAPAY_WEBHOOK_PUBLIC_KEY;
 
 export const WEBHOOK_SECRET_MIN = 32;
 
-/** Eventos aceitos no cadastro (mesma lista da AbacatePay). Os que a SniperPay emite hoje estão em EMITTED_EVENTS. */
+/** Eventos aceitos no cadastro Os que a Maria Pay emite hoje estão em EMITTED_EVENTS. */
 export const WEBHOOK_EVENTS = [
   'checkout.completed', 'checkout.refunded', 'checkout.disputed', 'checkout.lost',
   'transparent.completed', 'transparent.refunded', 'transparent.disputed', 'transparent.lost',
@@ -80,7 +83,7 @@ export function isPrivateIp(ip: string): boolean {
 }
 
 /**
- * Valida a URL do webhook como a AbacatePay: HTTPS, endereço público (nada de localhost ou IP privado),
+ * Valida a URL do webhook: HTTPS, endereço público (nada de localhost ou IP privado),
  * e domínio que resolve para IP público. allowInsecure (só testes/modo memória) aceita http e localhost.
  */
 export async function validateWebhookUrl(raw: string, opts: { allowInsecure?: boolean } = {}) {
@@ -109,7 +112,7 @@ let RETRIES_MS = [0, 5_000, 30_000, 120_000];
 /** Só para testes: troca os intervalos das retentativas. */
 export function setWebhookRetrySchedule(ms: number[]) { RETRIES_MS = ms; }
 const TIMEOUT_MS = 30_000;
-const USER_AGENT = 'SniperPay/1.4 (+webhooks)';
+const USER_AGENT = 'MariaPay/1.5 (+webhooks)';
 
 export interface Delivery {
   url: string;
@@ -117,7 +120,7 @@ export interface Delivery {
   event: string;
   /** corpo pronto; o mesmo em todas as retentativas (o `id` do envelope não muda) */
   payload: unknown;
-  /** também manda X-SniperPay-Timestamp/Signature (webhook da v1) */
+  /** também manda X-MariaPay-Timestamp/Signature e os nomes antigos X-SniperPay-* (webhook da v1) */
   legacy?: boolean;
   /** consultado antes de cada retentativa; false descarta o envio (webhook excluído) */
   isActive?: () => Promise<boolean>;
@@ -145,12 +148,16 @@ export function deliver(d: Delivery) {
         'User-Agent': USER_AGENT,
         'X-Webhook-Secret': d.secret,
         'X-Webhook-Signature': signature,
-        'X-SniperPay-Event': d.event,
+        'X-MariaPay-Event': d.event,
+        'X-SniperPay-Event': d.event, // nome antigo, mantido por compatibilidade
       };
       if (d.legacy) {
         const ts = String(Math.floor(Date.now() / 1000));
+        const sig = sign(d.secret, ts, body);
+        headers['X-MariaPay-Timestamp'] = ts;
+        headers['X-MariaPay-Signature'] = sig;
         headers['X-SniperPay-Timestamp'] = ts;
-        headers['X-SniperPay-Signature'] = sign(d.secret, ts, body);
+        headers['X-SniperPay-Signature'] = sig;
       }
       const res = await fetch(url, { method: 'POST', headers, body, redirect: 'manual', signal: AbortSignal.timeout(TIMEOUT_MS) });
       status = res.status;

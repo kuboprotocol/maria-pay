@@ -27,8 +27,8 @@ export function checkoutPage(ch: Charge, qrDataUrl: string | null, baseUrl = '',
   return `<!DOCTYPE html>
 <html lang="pt-BR"><head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Pagar ${brl(ch.amount)} · SniperPay</title>
-${brandHead({ title: `Pagar ${brl(ch.amount)} · SniperPay`, description: ch.description ? `${ch.description}: pague com Pix ou boleto.` : 'Pague com Pix ou boleto de forma segura.', baseUrl, path: `/pay/${ch.id}` })}
+<title>Pagar ${brl(ch.amount)} · Maria Pay</title>
+${brandHead({ title: `Pagar ${brl(ch.amount)} · Maria Pay`, description: ch.description ? `${ch.description}: pague com Pix ou boleto.` : 'Pague com Pix ou boleto de forma segura.', baseUrl, path: `/pay/${ch.id}` })}
 <style>
   :root{--bg:#111110;--card:#030602;--line:#232320;--txt:#f5f5f4;--mut:#a3a39c;--ok:#4ade80;--warn:#e5c07b}
   *{box-sizing:border-box;margin:0}
@@ -57,7 +57,7 @@ ${brandHead({ title: `Pagar ${brl(ch.amount)} · SniperPay`, description: ch.des
   .foot{margin-top:22px;font-size:12px;color:#5c5c56}
 </style></head><body>
 <main class="card">
-  <img class="logo" src="/logo.png" alt="SniperPay">
+  <img class="logo" src="/logo.png" alt="Maria Pay">
   <div class="amount">${brl(ch.amount)}</div>
   <div class="desc">${esc(ch.description ?? '')}</div>
   ${parcel ? `<div class="tag">${parcel}</div>` : ''}
@@ -69,7 +69,7 @@ ${brandHead({ title: `Pagar ${brl(ch.amount)} · SniperPay`, description: ch.des
   <div class="done">${ch.status === 'PAID' ? '🎯' : '⌛'}</div>
   <div class="status ${ch.status}"><span class="dot"></span>${label}</div>
   ${ch.status === 'PAID' && opts.completionUrl ? `<a class="ghost" href="${esc(opts.completionUrl)}">VOLTAR PARA A LOJA</a>` : ''}`}
-  <div class="foot">Pagamento seguro · SniperPay</div>
+  <div class="foot">Pagamento seguro · Maria Pay</div>
 </main>
 ${pending ? `<script>
   document.querySelectorAll('button[data-copy]').forEach(b=>b.onclick=async()=>{const v=b.dataset.copy;try{await navigator.clipboard.writeText(v)}catch{const t=document.createElement('textarea');t.value=v;document.body.append(t);t.select();document.execCommand('copy');t.remove()}b.textContent='COPIADO ✓';setTimeout(()=>b.textContent=b.dataset.label,2500)});
