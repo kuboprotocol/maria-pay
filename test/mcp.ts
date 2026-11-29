@@ -1,4 +1,4 @@
-// MCP: servidor remoto (/mcp), chave na URL, tools.json, /mcp/call, /llms.txt e o pacote stdio (sniperpay-mcp).
+// MCP: servidor remoto (/mcp), chave na URL, tools.json, /mcp/call, /llms.txt e o pacote stdio (mariapay-mcp).
 import assert from 'node:assert/strict';
 import { serve } from '@hono/node-server';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
@@ -23,7 +23,7 @@ const liveKey = await addKey('live');
 const readOnlyKey = await addKey('test', ['TRANSPARENT:READ']);
 
 const app = createApp(store, { rateLimitPerSecond: 1_000_000, allowInsecureWebhooks: true });
-const BASE = 'http://sniperpay.test';
+const BASE = 'http://mariapay.test';
 const inMemoryFetch = (url: string | URL, init?: RequestInit) => app.fetch(new Request(url, init));
 
 async function connect(key: string | null, path = '/mcp', a = app) {
@@ -121,12 +121,14 @@ console.log('✔ Boleto, carnê, cancelamento, produto, checkout, link, cliente,
 
 // ---------- recursos e prompts ----------
 const { resources } = await mcp.listResources();
-assert.deepEqual(resources.map(r => r.uri).sort(), ['sniperpay://docs/guia', 'sniperpay://docs/integracao', 'sniperpay://fees']);
-const fees = await mcp.readResource({ uri: 'sniperpay://fees' });
+assert.deepEqual(resources.map(r => r.uri).sort(), ['mariapay://docs/guia', 'mariapay://docs/integracao', 'mariapay://fees', 'sniperpay://docs/guia', 'sniperpay://docs/integracao', 'sniperpay://fees']);
+const oldFees = await mcp.readResource({ uri: 'sniperpay://fees' }) as any; // endereço antigo, mesmo conteúdo
+assert.equal(oldFees.contents[0].uri, 'sniperpay://fees'); assert.equal(JSON.parse(oldFees.contents[0].text)[0].fee, 99);
+const fees = await mcp.readResource({ uri: 'mariapay://fees' });
 assert.equal(JSON.parse((fees.contents[0] as any).text)[0].fee, 99);
-assert.match((await mcp.readResource({ uri: 'sniperpay://docs/guia' }) as any).contents[0].text, /transparents\/create/);
+assert.match((await mcp.readResource({ uri: 'mariapay://docs/guia' }) as any).contents[0].text, /transparents\/create/);
 const { prompts } = await mcp.listPrompts();
-assert.deepEqual(prompts.map(p => p.name).sort(), ['criar_cobranca_pix', 'integrar_sniperpay', 'resumo_recebimentos']);
+assert.deepEqual(prompts.map(p => p.name).sort(), ['criar_cobranca_pix', 'integrar_mariapay', 'resumo_recebimentos']);
 const pr = await mcp.getPrompt({ name: 'criar_cobranca_pix', arguments: { valor: '19,90' } });
 assert.match((pr.messages[0].content as any).text, /create_pix_charge/);
 await mcp.close();
@@ -203,11 +205,11 @@ assert.equal((await call({ name: 'simulate_pix_payment', arguments: { id: viaCal
 const llms = await inMemoryFetch(BASE + '/llms.txt');
 assert.equal(llms.status, 200);
 const llmsText = await llms.text();
-assert.match(llmsText, /^# SniperPay/);
+assert.match(llmsText, /^# Maria Pay/);
 assert.match(llmsText, /\/mcp\/tools\.json/);
 console.log('✔ tools.json (function calling), /mcp/call e /llms.txt');
 
-// ---------- pacote stdio (npx sniperpay-mcp) contra a API de verdade em HTTP ----------
+// ---------- pacote stdio (npx mariapay-mcp) contra a API de verdade em HTTP ----------
 const PORT = 4031;
 const server = serve({ fetch: app.fetch, port: PORT });
 try {
@@ -215,7 +217,7 @@ try {
   await stdio.connect(new StdioClientTransport({
     command: process.execPath,
     args: ['--import', 'tsx', 'packages/mcp/src/cli.ts'],
-    env: { ...process.env as Record<string, string>, SNIPERPAY_API_KEY: testKey, SNIPERPAY_BASE_URL: `http://localhost:${PORT}` },
+    env: { ...process.env as Record<string, string>, MARIAPAY_API_KEY: testKey, MARIAPAY_BASE_URL: `http://localhost:${PORT}` },
     stderr: 'ignore',
   }));
   const st = await stdio.listTools();
@@ -225,12 +227,13 @@ try {
   const sp = data(await stdio.callTool({ name: 'create_pix_charge', arguments: { amount: 2500 } }));
   assert.equal(data(await stdio.callTool({ name: 'simulate_pix_payment', arguments: { id: sp.id } })).status, 'PAID');
   assert.equal(data(await stdio.callTool({ name: 'refund_charge', arguments: { id: sp.id } })).amount, 2500);
-  assert.equal(JSON.parse((await stdio.readResource({ uri: 'sniperpay://fees' }) as any).contents[0].text)[1].fee, 349);
+  assert.equal(JSON.parse((await stdio.readResource({ uri: 'mariapay://fees' }) as any).contents[0].text)[1].fee, 349);
   await stdio.close();
 
   const bad = new Client({ name: 'teste-stdio', version: '1.0.0' });
   await bad.connect(new StdioClientTransport({
     command: process.execPath, args: ['--import', 'tsx', 'packages/mcp/src/cli.ts'],
+    // nomes antigos SNIPERPAY_* ainda valem: a chave inválida chega à API local e volta 401
     env: { ...process.env as Record<string, string>, SNIPERPAY_API_KEY: 'sp_test_invalida', SNIPERPAY_BASE_URL: `http://localhost:${PORT}` }, stderr: 'ignore',
   }));
   const denied = await bad.callTool({ name: 'get_balance', arguments: {} });

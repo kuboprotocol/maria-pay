@@ -1,4 +1,4 @@
-// Chamador HTTP da API REST da SniperPay (usado pelo servidor stdio e por quem executa function calling).
+// Chamador HTTP da API REST da Maria Pay (usado pelo servidor stdio e por quem executa function calling).
 import { buildPath, MCP_SERVER_VERSION, type ApiCaller } from './server.js';
 import { DEFAULT_BASE_URL } from './guide.js';
 
@@ -14,7 +14,7 @@ export function httpCaller(o: HttpCallerOptions): ApiCaller {
       headers: {
         Authorization: `Bearer ${o.apiKey}`,
         Accept: 'application/json',
-        'User-Agent': `sniperpay-mcp/${MCP_SERVER_VERSION}`,
+        'User-Agent': `mariapay-mcp/${MCP_SERVER_VERSION}`,
         ...(hasBody ? { 'Content-Type': 'application/json' } : {}),
       },
       body: hasBody ? JSON.stringify(req.body ?? {}) : undefined,

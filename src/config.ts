@@ -25,7 +25,7 @@ export const config = {
   /** dias após o vencimento em que o boleto ainda é acompanhado antes de virar EXPIRED */
   boletoGraceDays: Number(process.env.BOLETO_GRACE_DAYS ?? 30),
   pixKey: process.env.PIX_KEY ?? '',
-  merchantName: process.env.PIX_MERCHANT_NAME ?? 'SNIPERPAY',
+  merchantName: process.env.PIX_MERCHANT_NAME ?? 'MARIA PAY',
   merchantCity: process.env.PIX_MERCHANT_CITY ?? 'SAO PAULO',
   efi: {
     clientId: process.env.EFI_CLIENT_ID ?? '',
@@ -79,5 +79,5 @@ export const config = {
   allowInsecureWebhooks: process.env.WEBHOOK_ALLOW_INSECURE === 'true',
 };
 
-/** Reembolso devolve a taxa da venda ao lojista? Padrão false (como a AbacatePay). Lido a cada reembolso. */
+/** Reembolso devolve a taxa da venda ao lojista? Padrão false. Lido a cada reembolso. */
 export const refundReturnsFee = () => process.env.REFUND_RETURNS_FEE === 'true';

@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
-export const BRAND = { name: 'SniperPay', company: 'VERTAL COMPANY', color: '#040602' };
+export const BRAND = { name: 'Maria Pay', company: 'VERTAL COMPANY', color: '#040602' };
 
 const esc = (s: string) => s.replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]!);
 
@@ -62,8 +62,8 @@ export function homePage(baseUrl: string, fees: { pix: string; boleto: string })
   return `<!DOCTYPE html>
 <html lang="pt-BR"><head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>SniperPay · Pix e boleto por API</title>
-${brandHead({ title: 'SniperPay · Pix e boleto por API', description: 'Receba por Pix, boleto e carnê com uma API simples. Integração em 3 linhas.', baseUrl })}
+<title>Maria Pay · Pix e boleto por API</title>
+${brandHead({ title: 'Maria Pay · Pix e boleto por API', description: 'Receba por Pix, boleto e carnê com uma API simples. Integração em 3 linhas.', baseUrl })}
 <style>
   *{box-sizing:border-box;margin:0}
   body{background:${BRAND.color};color:#ecece8;font:16px/1.6 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;min-height:100vh;display:flex;flex-direction:column;align-items:center;justify-content:center;padding:32px 20px;text-align:center}
@@ -79,11 +79,11 @@ ${brandHead({ title: 'SniperPay · Pix e boleto por API', description: 'Receba p
   .p{background:#f5f5f4;color:#0a0a0a} .s{border:1px solid #1f231d;color:#ecece8}
   footer{margin-top:40px;font-size:12px;color:#5c5c56}
 </style></head><body>
-  <img src="/logo-mark.png" alt="SniperPay">
+  <img src="/logo-mark.png" alt="Maria Pay">
   <h1>Pix, boleto e carnê por API</h1>
   <p>Crie a cobrança, envie o link e receba o aviso quando o pagamento entrar. Taxa só quando o pagamento é confirmado.</p>
   <div class="fees"><div class="fee"><small>Pix</small><b>${fees.pix}</b></div><div class="fee"><small>Boleto</small><b>${fees.boleto}</b></div></div>
   <div class="cta"><a class="p" href="/docs">Ver documentação</a><a class="s" href="/docs#inicio">Começar em 3 linhas</a></div>
-  <footer>SniperPay · ${BRAND.company}</footer>
+  <footer>Maria Pay · ${BRAND.company}</footer>
 </body></html>`;
 }

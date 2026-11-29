@@ -18,11 +18,11 @@ async function main() {
     await mem.createMerchant({ id: merchantId, name: 'Dev', webhookUrl: null, webhookSecret: generateWebhookSecret() });
     const key = generateApiKey('test');
     await mem.createApiKey({ id: newId('key'), merchantId, mode: 'test', hash: hashKey(key), prefix: key.slice(0, 12) });
-    console.log(`\n⚡ SniperPay em modo memória (sem DATABASE_URL)\n   Chave de teste: ${key}\n`);
+    console.log(`\n⚡ Maria Pay em modo memória (sem DATABASE_URL)\n   Chave de teste: ${key}\n`);
   }
 
   serve({ fetch: createApp(store, { allowInsecureWebhooks: config.allowInsecureWebhooks || !config.databaseUrl }).fetch, port: config.port }, info =>
-    console.log(`🎯 SniperPay rodando em http://localhost:${info.port} — produção: Pix ${config.pixProvider}, boleto ${config.boletoProvider}` +
+    console.log(`Maria Pay rodando em http://localhost:${info.port} — produção: Pix ${config.pixProvider}, boleto ${config.boletoProvider}` +
       (config.pixProvider === 'cora' || config.boletoProvider === 'cora' ? ` (Cora ${config.cora.env})` : '') +
       (config.pixProvider === 'inter' || config.boletoProvider === 'inter' ? ` (Inter ${config.inter.env})` : '') +
       (config.pixProvider === 'woovi' || config.boletoProvider === 'woovi' ? ` (Woovi ${config.woovi.env})` : '')),

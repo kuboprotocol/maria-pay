@@ -1,11 +1,11 @@
-// Ferramentas da SniperPay para agentes de IA (MCP e function calling).
+// Ferramentas da Maria Pay para agentes de IA (MCP e function calling).
 // Cada ferramenta vira uma chamada à API REST, com a mesma chave, permissões e modo (teste/produção).
 import { z, type ZodRawShape } from 'zod';
 
 export type HttpMethod = 'GET' | 'POST' | 'PUT';
 export interface ApiRequest { method: HttpMethod; path: string; query?: Record<string, unknown>; body?: unknown }
 
-/** Grupos de ferramentas. Dá para carregar só alguns (SNIPERPAY_TOOLSETS ou ?toolsets=). */
+/** Grupos de ferramentas. Dá para carregar só alguns (MARIAPAY_TOOLSETS ou ?toolsets=). */
 export const TOOLSETS = ['pix', 'boleto', 'billing', 'catalog', 'webhooks', 'account', 'v1'] as const;
 export type Toolset = (typeof TOOLSETS)[number];
 
@@ -343,7 +343,7 @@ export const TOOLS: ToolDef[] = [
   // ===== Webhooks =====
   {
     name: 'create_webhook', title: 'Cadastrar webhook', toolset: 'webhooks', permission: 'WEBHOOK:CREATE', annotations: WRITE,
-    description: 'Cadastra uma URL HTTPS pública para receber eventos. Sem `secret`, a SniperPay gera um e mostra só nesta resposta: guarde-o. / Registers an HTTPS endpoint for events; a generated secret is shown only once.',
+    description: 'Cadastra uma URL HTTPS pública para receber eventos. Sem `secret`, a Maria Pay gera um e mostra só nesta resposta: guarde-o. / Registers an HTTPS endpoint for events; a generated secret is shown only once.',
     input: {
       name: z.string().min(1).max(200),
       endpoint: z.string().url().describe('URL HTTPS pública. / Public HTTPS URL.'),
@@ -383,7 +383,7 @@ export const TOOLS: ToolDef[] = [
   },
   {
     name: 'get_fee_table', title: 'Tabela de taxas', toolset: 'account', permission: null, annotations: READ,
-    description: 'Taxas da SniperPay por forma de pagamento (cobradas só quando pago). / Fee table (charged only when paid).',
+    description: 'Taxas da Maria Pay por forma de pagamento (cobradas só quando pago). / Fee table (charged only when paid).',
     input: {},
     request: () => ({ method: 'GET', path: '/fees' }),
   },

@@ -23,7 +23,7 @@ const { buildStaticBrCode, isValidBrCode } = await import('../src/brcode.js');
 const { addMonths, buildBarcode, isValidBarcode } = await import('../src/boleto.js');
 const { todaySP } = await import('../src/validate.js');
 const { INTER_BASE_URL, INTER_SCOPES, interClient, registerInterWebhooks } = await import('../src/providers/inter.js');
-const { SniperPay } = await import('../sdk/index.js');
+const { MariaPay } = await import('../sdk/index.js');
 
 // ---------- config ----------
 assert.equal(config.pixProvider, 'inter'); assert.equal(config.boletoProvider, 'inter');
@@ -162,7 +162,7 @@ await store.createApiKey({ id: newId('key'), merchantId, mode: 'live', hash: has
 const app = createApp(store, { rateLimitPerSecond: 1_000_000, allowInsecureWebhooks: true, interClient: interClient({ fetch: interFetch('sandbox'), pollDelays: [0, 0, 0] }) });
 const server = serve({ fetch: app.fetch, port: 4030 });
 const B = 'http://localhost:4030';
-const sp = new SniperPay(liveKey, { baseUrl: B });
+const sp = new MariaPay(liveKey, { baseUrl: B });
 await sp.webhooks.setUrl('http://localhost:4031/hook');
 const post = (path: string, body: unknown) => fetch(`${B}${path}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
 const customer = { name: 'Ana Souza', email: 'ana@exemplo.com', taxId: '529.982.247-25', cellphone: '+55 11 98765-4321' };
@@ -170,7 +170,7 @@ const address = { zipCode: '04849-065', street: 'Rua Francisco Milano', number: 
 
 // ---------- Pix ----------
 const pix = await sp.pix.create({ amount: 1000, description: 'Plano VERTAL', customer, expiresIn: 3600 });
-assert.equal(pix.status, 'PENDING'); assert.equal(pix.fee, 99); assert.equal(pix.netAmount, 901); // taxa da SniperPay não muda
+assert.equal(pix.status, 'PENDING'); assert.equal(pix.fee, 99); assert.equal(pix.netAmount, 901); // taxa da Maria Pay não muda
 assert.ok(isValidBrCode(pix.brCode!));
 const put = reqs.at(-1)!;
 assert.equal(put.method, 'PUT'); assert.match(put.path, /^\/pix\/v2\/cob\/[a-zA-Z0-9]{32}$/);
@@ -191,7 +191,7 @@ assert.equal((await post('/psp/inter/tok-inter/pix', { pix: [{ txid: pixRow.txid
 const paidPix = await sp.pix.get(pix.id);
 assert.equal(paidPix.status, 'PAID'); assert.equal(paidPix.endToEndId, e2e);
 await waitFor(() => events.some(e => e.event === 'charge.paid' && e.data.id === pix.id));
-assert.equal((await post('/psp/inter/tok-inter', { pix: [{ txid: 'desconhecido' }] })).status, 200); // fora da SniperPay: 200 para não repetir
+assert.equal((await post('/psp/inter/tok-inter', { pix: [{ txid: 'desconhecido' }] })).status, 200); // fora da Maria Pay: 200 para não repetir
 assert.equal((await post('/psp/inter/tok-inter', { qualquer: 1 })).status, 200);
 console.log('✔ Inter Pix: PUT /cob/:txid, devedor opcional, webhook com token + consulta, endToEndId guardado, charge.paid');
 
@@ -303,7 +303,7 @@ console.log('✔ Inter v2: transparente (sandbox), devolução Pix do valor tota
 // ---------- produção: sem simulação; cadastro dos webhooks ----------
 const appProd = createApp(store, { rateLimitPerSecond: 1_000_000, interClient: interClient({ fetch: interFetch('production'), env: 'production', pollDelays: [0] }) });
 const serverProd = serve({ fetch: appProd.fetch, port: 4032 });
-const spProd = new SniperPay(liveKey, { baseUrl: 'http://localhost:4032' });
+const spProd = new MariaPay(liveKey, { baseUrl: 'http://localhost:4032' });
 const pp = await spProd.pix.create({ amount: 1000, customer });
 await assert.rejects(spProd.pix.simulatePayment(pp.id), /Disponível apenas com chave sp_test_/);
 

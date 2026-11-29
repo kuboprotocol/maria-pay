@@ -12,11 +12,11 @@ export function docsPage(baseUrl: string): string {
   const KEY = webhookSignatureKey();
   const sections: [string, string, string][] = [
     ['inicio', 'Início rápido', `
-      <p class="lead">A SniperPay recebe por <b>Pix</b>, <b>boleto</b> e <b>carnê</b> com uma API simples. Você cria a cobrança, mostra o QR Code ou o link de pagamento, e recebe um webhook quando o pagamento entra.</p>
-      ${code('bash', 'npm install sniperpay')}
-      ${code('ts', `import SniperPay from 'sniperpay';
+      <p class="lead">A Maria Pay recebe por <b>Pix</b>, <b>boleto</b> e <b>carnê</b> com uma API simples. Você cria a cobrança, mostra o QR Code ou o link de pagamento, e recebe um webhook quando o pagamento entra.</p>
+      ${code('bash', 'npm install mariapay')}
+      ${code('ts', `import MariaPay from 'mariapay';
 
-const sp = new SniperPay(process.env.SNIPERPAY_KEY!, { baseUrl: '${B}' });
+const sp = new MariaPay(process.env.MARIAPAY_KEY!, { baseUrl: '${B}' });
 
 const pix = await sp.pix.create({ amount: 1990, description: 'Plano Pro' }); // R$ 19,90
 pix.brCode        // Pix copia e cola
@@ -83,30 +83,30 @@ await sp.boletos.getCarne(carne.carnetId); // parcelas pagas e pendentes`)}`],
       <tr><td><code>charge.paid</code></td><td>Pagamento confirmado (Pix ou boleto, veja <code>data.kind</code>)</td></tr>
       <tr><td><code>charge.expired</code></td><td>A cobrança venceu sem pagamento</td></tr>
       <tr><td><code>charge.cancelled</code></td><td>A cobrança foi cancelada</td></tr></table>
-      <p>Toda entrega é um <code>POST</code> JSON com <code>User-Agent</code> começando com <code>SniperPay/</code> e traz duas provas. Confira as duas antes de processar (detalhes e exemplos em <a href="#seguranca-webhooks">Segurança dos webhooks</a>):</p>
+      <p>Toda entrega é um <code>POST</code> JSON com <code>User-Agent</code> começando com <code>MariaPay/</code> e traz duas provas. Confira as duas antes de processar (detalhes e exemplos em <a href="#seguranca-webhooks">Segurança dos webhooks</a>):</p>
       <table><tr><th>Prova</th><th>Onde vem</th><th>O que garante</th></tr>
-      <tr><td>Secret</td><td>Na URL (<code>?webhookSecret=</code>) e no header <code>X-Webhook-Secret</code></td><td>Que a requisição veio da SniperPay</td></tr>
+      <tr><td>Secret</td><td>Na URL (<code>?webhookSecret=</code>) e no header <code>X-Webhook-Secret</code></td><td>Que a requisição veio da Maria Pay</td></tr>
       <tr><td>Assinatura</td><td>Header <code>X-Webhook-Signature</code></td><td>Que o corpo não foi alterado</td></tr></table>
       <p><b>Entrega e retentativas:</b> qualquer <code>2xx</code> em até 30 s conta como entregue. <code>401</code> não gera nova tentativa (secret recusado). <code>410 Gone</code> desativa o webhook. Qualquer outra resposta, timeout ou erro de rede é tentado de novo depois de 5 s, 30 s e 2 min, sempre com o mesmo <code>id</code>. Redirecionamentos não são seguidos.</p>
-      <p>Na URL da v1, os eventos <code>charge.*</code> continuam trazendo também os headers antigos <code>X-SniperPay-Timestamp</code> e <code>X-SniperPay-Signature</code> (HMAC-SHA256 hex de <code>timestamp.corpo</code> com o secret), para integrações antigas.</p>
+      <p>Na URL da v1, os eventos <code>charge.*</code> trazem também <code>X-MariaPay-Timestamp</code> e <code>X-MariaPay-Signature</code> (HMAC-SHA256 hex de <code>timestamp.corpo</code> com o secret). Os mesmos valores seguem em <code>X-SniperPay-Timestamp</code> e <code>X-SniperPay-Signature</code>, nomes de antes da troca de marca, para integrações antigas.</p>
       ${code('ts', `app.post('/webhook', express.raw({ type: 'application/json' }), (req, res) => {
-  const ok = SniperPay.verifyWebhook(req.body, {
+  const ok = MariaPay.verifyWebhook(req.body, {
     secret: req.get('X-Webhook-Secret') ?? String(req.query.webhookSecret ?? ''),
     signature: req.get('X-Webhook-Signature')!,
-  }, process.env.SNIPERPAY_WEBHOOK_SECRET!);
+  }, process.env.MARIAPAY_WEBHOOK_SECRET!);
   if (!ok) return res.sendStatus(401);
   const { event, data } = JSON.parse(req.body.toString());
   if (event === 'charge.paid') liberarPedido(data.metadata.pedido);
   res.sendStatus(200);
 });`)}`],
     ['seguranca-webhooks', 'Segurança dos webhooks', `
-      <p><b>Secret:</b> o valor de 32 caracteres ou mais que você definiu ao criar o webhook (ou que a SniperPay gerou e mostrou uma vez). Chega igual na URL e no header <code>X-Webhook-Secret</code>. Leia de um dos dois (o header não aparece nos logs de URL) e compare sempre em tempo constante.</p>
-      <p><b>Assinatura:</b> <code>X-Webhook-Signature</code> = base64(HMAC-SHA256(corpo cru, chave pública da SniperPay)). A chave abaixo é a mesma para todas as contas e não tem relação com o seu secret: ela prova que o corpo está intacto, e quem prova a origem é o secret. Calcule sobre os bytes exatos que chegaram, antes de qualquer <code>JSON.parse</code> (no Express, <code>express.raw({ type: "application/json" })</code>).</p>
+      <p><b>Secret:</b> o valor de 32 caracteres ou mais que você definiu ao criar o webhook (ou que a Maria Pay gerou e mostrou uma vez). Chega igual na URL e no header <code>X-Webhook-Secret</code>. Leia de um dos dois (o header não aparece nos logs de URL) e compare sempre em tempo constante.</p>
+      <p><b>Assinatura:</b> <code>X-Webhook-Signature</code> = base64(HMAC-SHA256(corpo cru, chave pública da Maria Pay)). A chave abaixo é a mesma para todas as contas e não tem relação com o seu secret: ela prova que o corpo está intacto, e quem prova a origem é o secret. Calcule sobre os bytes exatos que chegaram, antes de qualquer <code>JSON.parse</code> (no Express, <code>express.raw({ type: "application/json" })</code>).</p>
       ${code('text', KEY)}
       <p>Quando algo não confere, responda <code>401</code> e não processe nada. Um <code>401</code> não gera nova tentativa.</p>
       ${code('ts', `import crypto from "node:crypto";
 
-const SNIPERPAY_PUBLIC_KEY =
+const MARIAPAY_PUBLIC_KEY =
   "${KEY}";
 
 function safeEqual(a: string, b: string): boolean {
@@ -115,16 +115,16 @@ function safeEqual(a: string, b: string): boolean {
   return A.length === B.length && crypto.timingSafeEqual(A, B);
 }
 
-export function verifySniperPaySignature(rawBody: Buffer | string, signatureFromHeader: string): boolean {
-  const expectedSig = crypto.createHmac("sha256", SNIPERPAY_PUBLIC_KEY).update(rawBody).digest("base64");
+export function verifyMariaPaySignature(rawBody: Buffer | string, signatureFromHeader: string): boolean {
+  const expectedSig = crypto.createHmac("sha256", MARIAPAY_PUBLIC_KEY).update(rawBody).digest("base64");
   return safeEqual(expectedSig, signatureFromHeader);
 }
 
 // Express
-app.post("/webhooks/sniperpay", express.raw({ type: "application/json" }), (req, res) => {
+app.post("/webhooks/mariapay", express.raw({ type: "application/json" }), (req, res) => {
   const received = req.get("X-Webhook-Secret") ?? String(req.query.webhookSecret ?? "");
   if (!safeEqual(received, process.env.WEBHOOK_SECRET!)) return res.status(401).json({ error: "Unauthorized" });
-  if (!verifySniperPaySignature(req.body, req.get("X-Webhook-Signature") ?? "")) return res.status(401).json({ error: "Unauthorized" });
+  if (!verifyMariaPaySignature(req.body, req.get("X-Webhook-Signature") ?? "")) return res.status(401).json({ error: "Unauthorized" });
   const event = JSON.parse(req.body.toString("utf8"));
   // guarde event.id para descartar repetidos e responda rápido
   res.sendStatus(200);
@@ -134,20 +134,20 @@ import hashlib
 import hmac
 import os
 
-SNIPERPAY_PUBLIC_KEY = "${KEY}"
+MARIAPAY_PUBLIC_KEY = "${KEY}"
 
 def secret_is_valid(received: str) -> bool:
     expected = os.environ["WEBHOOK_SECRET"]
     return hmac.compare_digest(received.encode("utf-8"), expected.encode("utf-8"))
 
-def verify_sniperpay_signature(raw_body: bytes, signature_from_header: str) -> bool:
-    expected = hmac.new(SNIPERPAY_PUBLIC_KEY.encode("utf-8"), raw_body, hashlib.sha256).digest()
+def verify_mariapay_signature(raw_body: bytes, signature_from_header: str) -> bool:
+    expected = hmac.new(MARIAPAY_PUBLIC_KEY.encode("utf-8"), raw_body, hashlib.sha256).digest()
     expected_b64 = base64.b64encode(expected).decode("utf-8")
     return hmac.compare_digest(expected_b64, signature_from_header)
 
 # Flask
 received = request.headers.get("X-Webhook-Secret") or request.args.get("webhookSecret", "")
-if not secret_is_valid(received) or not verify_sniperpay_signature(request.get_data(), request.headers.get("X-Webhook-Signature", "")):
+if not secret_is_valid(received) or not verify_mariapay_signature(request.get_data(), request.headers.get("X-Webhook-Signature", "")):
     abort(401)`)}
       ${code('go', `package webhook
 
@@ -160,7 +160,7 @@ import (
     "os"
 )
 
-const sniperPayPublicKey = "${KEY}"
+const mariaPayPublicKey = "${KEY}"
 
 func SecretIsValid(r *http.Request) bool {
     received := r.Header.Get("X-Webhook-Secret")
@@ -172,12 +172,12 @@ func SecretIsValid(r *http.Request) bool {
 }
 
 func VerifySignature(rawBody []byte, signatureFromHeader string) bool {
-    mac := hmac.New(sha256.New, []byte(sniperPayPublicKey))
+    mac := hmac.New(sha256.New, []byte(mariaPayPublicKey))
     mac.Write(rawBody)
     expected := base64.StdEncoding.EncodeToString(mac.Sum(nil))
     return hmac.Equal([]byte(expected), []byte(signatureFromHeader))
 }`)}
-      <p>Com o SDK: <code>SniperPay.verifyWebhook(rawBody, { secret, signature }, process.env.WEBHOOK_SECRET)</code> confere os dois de uma vez.</p>
+      <p>Com o SDK: <code>MariaPay.verifyWebhook(rawBody, { secret, signature }, process.env.WEBHOOK_SECRET)</code> confere os dois de uma vez.</p>
       <p><b>Checklist:</b> URL HTTPS · secret aleatório com 32+ caracteres numa variável de ambiente · secret conferido em tempo constante · assinatura validada sobre o corpo cru · <code>401</code> quando algo não confere · eventos repetidos descartados pelo <code>id</code> · nada de schema rígido no payload (campos novos podem aparecer) · se o secret vazar, crie outro webhook e exclua o antigo.</p>`],
     ['checkout', 'Página de pagamento', `
       <p>Toda cobrança tem <code>paymentUrl</code>: uma página pronta com QR Code, copia e cola, linha digitável do boleto e atualização automática quando o pagamento entra. Basta enviar o link ao cliente por WhatsApp, e-mail ou SMS.</p>`],
@@ -273,14 +273,14 @@ POST /v2/transparents/refund   { "id": "pix_char_..." }`)}
   -H "Authorization: Bearer sp_live_..." -H "Content-Type: application/json" \\
   -d '{
     "name": "Pagamentos da loja",
-    "endpoint": "https://meusite.com/webhooks/sniperpay",
+    "endpoint": "https://meusite.com/webhooks/mariapay",
     "secret": "f72179170ec5a0c845c0fcd18457e241006d09363b2d2a7d296d7bffbcd027c4",
     "events": ["checkout.completed", "transparent.completed"]
   }'`)}
-      ${code('json', `{ "data": { "id": "webh_prod_...", "name": "Pagamentos da loja", "endpoint": "https://meusite.com/webhooks/sniperpay",
+      ${code('json', `{ "data": { "id": "webh_prod_...", "name": "Pagamentos da loja", "endpoint": "https://meusite.com/webhooks/mariapay",
   "events": ["checkout.completed", "transparent.completed"], "devMode": false, "v2": true,
   "createdAt": "2026-11-29T00:00:00.000Z", "updatedAt": "2026-11-29T00:00:00.000Z" }, "error": null, "success": true }`)}
-      <p>O <code>secret</code> é seu, com 32 caracteres ou mais (ex.: <code>openssl rand -hex 32</code>). Se não enviar, a SniperPay gera um e devolve em <code>data.secret</code> só nesta resposta. Também: <span class="m get">GET</span> <code>/v2/webhooks/list</code> (<code>search</code> por nome, id ou URL; paginação), <span class="m get">GET</span> <code>/v2/webhooks/get?id=</code> e <span class="m post">POST</span> <code>/v2/webhooks/delete?id=</code> (responde <code>{ "success": true, "error": null }</code>). Permissões: <code>WEBHOOK:CREATE</code>, <code>WEBHOOK:READ</code> e <code>WEBHOOK:DELETE</code>.</p>
+      <p>O <code>secret</code> é seu, com 32 caracteres ou mais (ex.: <code>openssl rand -hex 32</code>). Se não enviar, a Maria Pay gera um e devolve em <code>data.secret</code> só nesta resposta. Também: <span class="m get">GET</span> <code>/v2/webhooks/list</code> (<code>search</code> por nome, id ou URL; paginação), <span class="m get">GET</span> <code>/v2/webhooks/get?id=</code> e <span class="m post">POST</span> <code>/v2/webhooks/delete?id=</code> (responde <code>{ "success": true, "error": null }</code>). Permissões: <code>WEBHOOK:CREATE</code>, <code>WEBHOOK:READ</code> e <code>WEBHOOK:DELETE</code>.</p>
       <table><tr><th>Erro (400)</th><th>Quando</th></tr>
       <tr><td><code>Webhook secret must be at least 32 characters long</code></td><td>Secret curto</td></tr>
       <tr><td><code>URL validation failed: Webhook URL must use HTTPS protocol</code></td><td>URL não é HTTPS</td></tr>
@@ -333,8 +333,8 @@ POST /v2/transparents/refund   { "id": "pix_char_..." }`)}
   return `<!DOCTYPE html>
 <html lang="pt-BR"><head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Documentação · SniperPay</title>
-${brandHead({ title: 'Documentação · SniperPay', description: 'API de Pix, boleto, carnê, checkout e links de pagamento: guia completo com exemplos.', baseUrl: B, path: '/docs' })}
+<title>Documentação · Maria Pay</title>
+${brandHead({ title: 'Documentação · Maria Pay', description: 'API de Pix, boleto, carnê, checkout e links de pagamento: guia completo com exemplos.', baseUrl: B, path: '/docs' })}
 <style>
   :root{--bg:#030602;--panel:#0a0d09;--line:#1f231d;--txt:#ecece8;--mut:#9a9a92;--acc:#c9c9b4;--ok:#4ade80;--warn:#e5c07b}
   *{box-sizing:border-box;margin:0}
@@ -370,7 +370,7 @@ ${brandHead({ title: 'Documentação · SniperPay', description: 'API de Pix, bo
   .fee small{color:var(--mut)}
   @media(max-width:820px){.wrap{grid-template-columns:1fr} nav{position:static;height:auto;display:flex;gap:4px;overflow-x:auto;border-right:0;border-bottom:1px solid var(--line);padding:10px} nav a{white-space:nowrap} main{padding:16px 18px 60px}}
 </style></head><body>
-<header><img src="/logo.png" alt="SniperPay"><span class="t">Documentação da API</span><span class="v">v1 · v2 · MCP</span></header>
+<header><img src="/logo.png" alt="Maria Pay"><span class="t">Documentação da API</span><span class="v">v1 · v2 · MCP</span></header>
 <div class="wrap"><nav>${nav}</nav><main>${body}</main></div>
 <script>
   document.querySelectorAll('.cp').forEach(b=>b.onclick=()=>{navigator.clipboard.writeText(b.nextElementSibling.innerText);b.textContent='Copiado';setTimeout(()=>b.textContent='Copiar',1500)});

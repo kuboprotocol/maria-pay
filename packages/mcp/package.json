@@ -1,25 +1,52 @@
 {
-  "name": "sniperpay-mcp",
+  "name": "mariapay-mcp",
   "version": "0.1.0",
-  "description": "Servidor MCP da SniperPay: Pix, boleto, carnê, checkout, reembolso e webhooks para Claude, Codex, Cursor, VS Code, Windsurf, Gemini CLI e outros agentes",
+  "description": "Servidor MCP da Maria Pay: Pix, boleto, carnê, checkout, reembolso e webhooks para Claude, Codex, Cursor, VS Code, Windsurf, Gemini CLI e outros agentes",
   "type": "module",
-  "bin": { "sniperpay-mcp": "dist/cli.js" },
+  "bin": {
+    "mariapay-mcp": "dist/cli.js"
+  },
   "main": "dist/index.js",
   "types": "dist/index.d.ts",
   "exports": {
-    ".": { "types": "./dist/index.d.ts", "import": "./dist/index.js" }
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    }
   },
-  "files": ["dist", "README.md"],
-  "engines": { "node": ">=18" },
+  "files": [
+    "dist",
+    "README.md",
+    "LICENSE"
+  ],
+  "engines": {
+    "node": ">=18"
+  },
   "scripts": {
     "build": "tsc -p tsconfig.json && chmod +x dist/cli.js",
     "prepublishOnly": "npm run build"
   },
-  "keywords": ["mcp", "model-context-protocol", "pix", "boleto", "pagamentos", "sniperpay", "claude", "codex", "cursor", "ai-agents"],
-  "author": "VERTAL COMPANY",
+  "keywords": [
+    "mcp",
+    "model-context-protocol",
+    "pix",
+    "boleto",
+    "pagamentos",
+    "mariapay",
+    "maria-pay",
+    "claude",
+    "codex",
+    "cursor",
+    "ai-agents"
+  ],
+  "author": "Laercio Borges (VERTAL COMPANY)",
   "license": "MIT",
   "homepage": "https://sniperpay-api-production.up.railway.app/docs#mcp",
-  "repository": { "type": "git", "url": "git+https://github.com/kuboprotocol/SniperPay.git", "directory": "packages/mcp" },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/kuboprotocol/SniperPay.git",
+    "directory": "packages/mcp"
+  },
   "dependencies": {
     "@modelcontextprotocol/sdk": "^1.32.2",
     "zod": "^3.25.76",
@@ -29,5 +56,7 @@
     "@types/node": "^22.10.2",
     "typescript": "^5.7.2"
   },
-  "publishConfig": { "access": "public" }
+  "publishConfig": {
+    "access": "public"
+  }
 }
