@@ -1,5 +1,14 @@
 # Diário de bordo
 
+## 2026-11-29 · Publicado em produção: versão 1.3.0 (PR #1, squash `5430a44`)
+- OK do Laércio (16:31). Antes de tudo, backup do banco de produção (Railway Postgres 18 do projeto `sniperpay`, não Supabase) com `pg_dump` por um proxy TCP temporário, já removido. Arquivos fora do repo (`work/backups/sniperpay-prod-20261129T193618Z.dump` e `.sql`).
+- PR #1 marcado como pronto e mesclado (squash) no `main`. O Railway publicou sozinho no push (deploy `9c4d6dea`, SUCCESS). A versão em `GET /` passou para 1.3.0.
+- Migrações `003_v2_vender.sql` e `004_webhooks_reembolso.sql` aplicadas no boot (`sp_migrations`). Dados antigos intactos.
+- Conferido ao vivo: `/docs` com R$ 0,99 e R$ 3,49; v2 transparente Pix criado, pago por simulação (taxa 99), consultado e reembolsado; v1 Pix criado e pago (taxa 99, líquido 101); webhooks v2 respondendo. A chave de teste usada nisso foi revogada.
+- Variáveis de produção sem mudança: `PIX_PROVIDER=static`, `BOLETO_PROVIDER=none`, sem `PSP_PROVIDER` e sem `FEE_*` (vale o padrão 99/349). Com `static` uma cobrança live não é confirmada sozinha, então as chaves novas são de teste.
+- Chaves internas criadas (modo teste, acesso total): lojistas "Dona Maria" e "Vertal Dev". Guardadas no cofre do Hark, fora do repo.
+- Falta: ligar um provedor de verdade (Woovi quando liberar o AppID, ou Inter) e então criar chaves `sp_live_` para os dois apps; `User-Agent` dos webhooks ainda diz `SniperPay/1.2`.
+
 ## 2026-11-29 · Taxas novas: Pix R$ 0,99, boleto R$ 3,49
 - Padrão em `src/fees.ts` passa de 81/255 para 99/349 centavos (ainda dá para mudar por `FEE_PIX_CENTS`/`FEE_BOLETO_CENTS`).
 - Motivo: cobrir o custo do provedor (Woovi: R$ 0,85 por Pix no plano fixo, R$ 2,99 por boleto pago) com margem pequena, sem passar de R$ 1 no Pix.
