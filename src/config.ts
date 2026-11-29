@@ -17,4 +17,5 @@ export const config = {
   },
   pspWebhookToken: process.env.PSP_WEBHOOK_TOKEN ?? '',
   publicUrl: process.env.PUBLIC_URL ?? '',
+  adminToken: process.env.ADMIN_TOKEN ?? '',
 };

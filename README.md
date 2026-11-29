@@ -52,7 +52,13 @@ npm test             # teste ponta a ponta (API + SDK + webhook assinado)
 ### Produção (Supabase + Railway)
 1. No **SQL Editor** do Supabase, rode `sql/001_init.sql` e depois `sql/002_boleto_taxas_chaves.sql`.
 2. Copie `.env.example` para `.env` e preencha `DATABASE_URL`, `PIX_KEY`, `PIX_MERCHANT_NAME` e `PIX_MERCHANT_CITY`.
-3. Crie as chaves do lojista:
+3. As tabelas são criadas sozinhas quando o servidor sobe (`sql/*.sql`, controladas em `sp_migrations`).
+   Para cadastrar um lojista e receber as chaves `sp_test_` e `sp_live_`:
+   ```bash
+   curl -X POST https://SEU_HOST/admin/merchants -H "Authorization: Bearer $ADMIN_TOKEN" \
+     -H "Content-Type: application/json" -d '{"name":"KUBO Vibe"}'
+   ```
+   Ou pela linha de comando:
    ```bash
    npm run create-key -- --name "KUBO Vibe" --mode test
    npm run create-key -- --merchant mer_XXXX --mode live

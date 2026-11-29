@@ -126,7 +126,7 @@ const toCharge = (r: any): Charge => ({
 
 export class PgStore implements Store {
   sql: postgres.Sql;
-  constructor(url: string) { this.sql = postgres(url, { max: 10 }); }
+  constructor(url: string) { this.sql = postgres(url, { max: 10, onnotice: () => {} }); }
   private j = (v: unknown) => (v == null ? null : this.sql.json(v as any));
 
   async findApiKey(hash: string) {

@@ -2,12 +2,15 @@ import { serve } from '@hono/node-server';
 import { createApp } from './app.js';
 import { config } from './config.js';
 import { generateApiKey, generateWebhookSecret, hashKey, newId } from './ids.js';
+import { migrate } from './migrate.js';
 import { MemoryStore, PgStore, type Store } from './store.js';
 
 async function main() {
   let store: Store;
   if (config.databaseUrl) {
-    store = new PgStore(config.databaseUrl);
+    const pg = new PgStore(config.databaseUrl);
+    await migrate(pg.sql);
+    store = pg;
   } else {
     const mem = new MemoryStore();
     store = mem;

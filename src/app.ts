@@ -5,6 +5,7 @@ import { cors } from 'hono/cors';
 import QRCode from 'qrcode';
 import { z } from 'zod';
 import { buildStaticBrCode } from './brcode.js';
+import { adminRoutes } from './admin.js';
 import { checkoutPage } from './checkout.js';
 import { config } from './config.js';
 import { feeFor, feeTable, type ChargeKind } from './fees.js';
@@ -144,6 +145,8 @@ export function createApp(store: Store) {
     if (!ch) return c.json(fail('Cobrança não encontrada'), 404);
     return c.json(ok({ status: (await refresh(ch)).status }));
   });
+
+  app.route('/admin', adminRoutes(store, config.adminToken));
 
   // ---------- Autenticação por API key ----------
   app.use('/v1/*', async (c, next) => {
