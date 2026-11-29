@@ -205,7 +205,7 @@ assert.equal((await call({ name: 'simulate_pix_payment', arguments: { id: viaCal
 const llms = await inMemoryFetch(BASE + '/llms.txt');
 assert.equal(llms.status, 200);
 const llmsText = await llms.text();
-assert.match(llmsText, /^# MariaPay/);
+assert.match(llmsText, /^# Maria Pay/);
 assert.match(llmsText, /\/mcp\/tools\.json/);
 console.log('✔ tools.json (function calling), /mcp/call e /llms.txt');
 
@@ -233,7 +233,8 @@ try {
   const bad = new Client({ name: 'teste-stdio', version: '1.0.0' });
   await bad.connect(new StdioClientTransport({
     command: process.execPath, args: ['--import', 'tsx', 'packages/mcp/src/cli.ts'],
-    env: { ...process.env as Record<string, string>, MARIAPAY_API_KEY: 'sp_test_invalida', MARIAPAY_BASE_URL: `http://localhost:${PORT}` }, stderr: 'ignore',
+    // nomes antigos SNIPERPAY_* ainda valem: a chave inválida chega à API local e volta 401
+    env: { ...process.env as Record<string, string>, SNIPERPAY_API_KEY: 'sp_test_invalida', SNIPERPAY_BASE_URL: `http://localhost:${PORT}` }, stderr: 'ignore',
   }));
   const denied = await bad.callTool({ name: 'get_balance', arguments: {} });
   assert.ok(denied.isError && /401/.test(text(denied)));
