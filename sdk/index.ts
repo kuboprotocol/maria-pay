@@ -48,7 +48,8 @@ export interface CreatePixCharge {
 
 export type Charge = PixCharge;
 
-export interface BoletoCustomer { name: string; taxId: string; email?: string; cellphone?: string }
+/** address: obrigatório para boleto quando o provedor é o Inter */
+export interface BoletoCustomer { name: string; taxId: string; email?: string; cellphone?: string; address?: Partial<Address> & Pick<Address, 'zipCode' | 'street' | 'city' | 'state'> }
 
 export interface CreateBoleto {
   /** centavos (mínimo R$ 5,00) */
@@ -127,7 +128,7 @@ export interface CreateTransparent {
   method: PayMethod;
   data: {
     amount: number; expiresIn?: number; dueDate?: string; description?: string;
-    customer?: { name: string; taxId: string; email?: string; cellphone?: string };
+    customer?: { name: string; taxId: string; email?: string; cellphone?: string; address?: Address };
     externalId?: string; interest?: Interest; fine?: Fine; coupon?: string; metadata?: Record<string, unknown>; utm?: Utm;
   };
 }

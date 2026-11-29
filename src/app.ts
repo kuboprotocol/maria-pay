@@ -14,6 +14,7 @@ import { efiBoletoProvider, efiResolveNotification } from './providers/boleto-ef
 import { testBoletoProvider } from './providers/boleto-test.js';
 import { efiProvider, registerEfiWebhook } from './providers/efi.js';
 import { coraBoletoProvider, coraClient, coraPixProvider, type CoraClient } from './providers/cora.js';
+import { interBoletoProvider, interClient, interPixProvider, type InterClient } from './providers/inter.js';
 import { staticProvider } from './providers/static.js';
 import type { BoletoProvider, BoletoResult, PixProvider } from './providers/types.js';
 import type { Charge, Store } from './store.js';
@@ -34,6 +35,8 @@ export interface AppOptions {
   allowInsecureWebhooks?: boolean;
   /** cliente da Cora já montado (os testes passam um com fetch falso) */
   coraClient?: CoraClient;
+  /** cliente do Inter já montado (os testes passam um com fetch falso) */
+  interClient?: InterClient;
 }
 
 export function createApp(store: Store, opts: AppOptions = {}) {
@@ -45,11 +48,14 @@ export function createApp(store: Store, opts: AppOptions = {}) {
   };
   let cora: CoraClient | null = opts.coraClient ?? null;
   const getCora = () => (cora ??= coraClient());
+  let inter: InterClient | null = opts.interClient ?? null;
+  const getInter = () => (inter ??= interClient());
   const pixFor = (mode: Mode, name?: string): PixProvider => {
     if (mode === 'test') return pix.test;
     const n = name ?? config.pixProvider;
     if (n === 'efi') return (pix.efi ??= efiProvider());
     if (n === 'cora') return (pix.cora ??= coraPixProvider(getCora()));
+    if (n === 'inter') return (pix.inter ??= interPixProvider(getInter()));
     return pix.static;
   };
   const boletos: Record<string, BoletoProvider> = { test: testBoletoProvider() };
@@ -58,10 +64,15 @@ export function createApp(store: Store, opts: AppOptions = {}) {
     const n = name ?? config.boletoProvider;
     if (n === 'efi') return (boletos.efi ??= efiBoletoProvider());
     if (n === 'cora') return (boletos.cora ??= coraBoletoProvider(getCora()));
-    throw new HttpError(501, 'Boleto em produção exige BOLETO_PROVIDER=cora ou efi');
+    if (n === 'inter') return (boletos.inter ??= interBoletoProvider(getInter()));
+    throw new HttpError(501, 'Boleto em produção exige BOLETO_PROVIDER=inter, cora ou efi');
   };
-  /** Pagamento simulado no PSP: só com chave live apontando para o ambiente de testes do PSP (stage da Cora). */
-  const liveSimulation = () => (config.pixProvider === 'cora' || config.boletoProvider === 'cora') && (opts.coraClient?.env ?? config.cora.env) === 'stage';
+  /** Pagamento simulado no PSP: só com chave live apontando para o ambiente de testes do PSP (stage da Cora, sandbox do Inter). */
+  const testEnv = (name: string) =>
+    name === 'cora' ? (opts.coraClient?.env ?? config.cora.env) === 'stage'
+    : name === 'inter' ? (opts.interClient?.env ?? config.inter.env) === 'sandbox'
+    : false;
+  const liveSimulation = () => testEnv(config.pixProvider) || testEnv(config.boletoProvider);
   async function simulateLive(ch: Charge): Promise<Charge> {
     if (ch.kind === 'pix') {
       const p = pixFor('live', ch.provider);
@@ -140,8 +151,14 @@ export function createApp(store: Store, opts: AppOptions = {}) {
         const st = await pixFor('live', ch.provider).getStatus(ch.txid).catch(() => null);
         if (st?.paid) return markPaid(ch, st.endToEndId);
       } else if (ch.boleto) {
-        const st = await boletoFor('live', ch.provider).getStatus(ch.boleto.providerChargeId).catch(() => null);
+        const p = boletoFor('live', ch.provider);
+        const st = await p.getStatus(ch.boleto.providerChargeId).catch(() => null);
         if (st?.paid) return markPaid(ch);
+        // Inter: boleto emitido de forma assíncrona, a linha digitável pode ter chegado depois da criação
+        if (!ch.boleto.barcode && p.getBoleto) {
+          const r = await p.getBoleto(ch.boleto.providerChargeId).catch(() => null);
+          if (r?.barcode) ch = await store.updateCharge(ch.id, { boleto: { ...ch.boleto, barcode: r.barcode, digitableLine: r.digitableLine }, ...(r.brCode && !ch.brCode ? { brCode: r.brCode } : {}) });
+        }
       }
     }
     if (ch.expiresAt < new Date()) {
@@ -190,6 +207,16 @@ export function createApp(store: Store, opts: AppOptions = {}) {
     const ch = await store.getChargePublic(c.req.param('id'));
     if (!ch) return c.json(fail('Cobrança não encontrada'), 404);
     return c.json(ok({ status: (await refresh(ch)).status }));
+  });
+
+  // PDF do boleto quando o PSP só entrega pela API (Inter): busca na hora, não guarda
+  app.get('/pay/:id/boleto.pdf', async c => {
+    const ch = await store.getChargePublic(c.req.param('id'));
+    if (!ch || ch.kind !== 'boleto' || !ch.boleto || ch.mode !== 'live') return c.text('Boleto não encontrado', 404);
+    const p = boletoFor('live', ch.provider);
+    if (!p.getPdf) return c.redirect(`/pay/${ch.id}`);
+    const pdf = await p.getPdf(ch.boleto.providerChargeId);
+    return c.body(new Uint8Array(pdf), 200, { 'Content-Type': 'application/pdf', 'Content-Disposition': `inline; filename="boleto-${ch.id}.pdf"`, 'Cache-Control': 'private, max-age=300' });
   });
 
   app.route('/admin', adminRoutes(store, config.adminToken));
@@ -289,11 +316,16 @@ export function createApp(store: Store, opts: AppOptions = {}) {
   });
 
   // ---------- Boletos ----------
+  const addressSchema = z.object({
+    zipCode: z.string().max(12), street: z.string().min(1).max(200), number: z.string().max(20).optional(),
+    neighborhood: z.string().max(120).optional(), city: z.string().min(1).max(120), state: z.string().length(2), complement: z.string().max(120).optional(),
+  });
   const boletoBase = {
     description: z.string().min(1).max(255),
     customer: customerSchema.extend({
       name: z.string().min(2).max(200),
       taxId: z.string().refine(isTaxId, 'CPF ou CNPJ inválido'),
+      address: addressSchema.optional(), // obrigatório com o Inter
     }),
     finePercent: z.number().min(0).max(2).optional(),          // limite legal de multa: 2%
     interestMonthly: z.number().min(0).max(10).optional(),
@@ -301,9 +333,11 @@ export function createApp(store: Store, opts: AppOptions = {}) {
   };
   const dueDateSchema = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'use YYYY-MM-DD').refine(d => d >= todaySP(), 'vencimento no passado');
 
-  async function saveBoleto(c: C, r: BoletoResult, b: any, providerName: string, extra: { installment?: number; installments?: number; carnetId?: string; id?: string }) {
+  async function saveBoleto(c: C, r: BoletoResult, b: any, providerName: string | BoletoProvider, extra: { installment?: number; installments?: number; carnetId?: string; id?: string }) {
     const mode = c.get('mode');
     const id = extra.id ?? newId('bol');
+    const provider = typeof providerName === 'string' ? null : providerName;
+    if (provider) providerName = provider.name;
     let brCode = r.brCode ?? '';
     if (!brCode && mode === 'test') {
       brCode = buildStaticBrCode({ pixKey: (await merchantKey(c.get('merchantId'), mode)) ?? (config.pixKey || 'teste@sniperpay.dev'), merchantName: config.merchantName, merchantCity: config.merchantCity, amountCents: r.amount, txid: id.replace(/[^A-Za-z0-9]/g, '').slice(-25) });
@@ -311,11 +345,11 @@ export function createApp(store: Store, opts: AppOptions = {}) {
     const expires = new Date(`${r.dueDate}T23:59:59-03:00`);
     expires.setDate(expires.getDate() + config.boletoGraceDays);
     const ch: Charge = {
-      id, merchantId: c.get('merchantId'), mode, kind: 'boleto', provider: providerName, txid: `b${rand(24)}`,
+      id, merchantId: c.get('merchantId'), mode, kind: 'boleto', provider: providerName as string, txid: `b${rand(24)}`,
       amount: r.amount, fee: feeFor('boleto'), description: b.description, status: 'PENDING', brCode,
       boleto: {
         providerChargeId: r.providerChargeId, barcode: r.barcode, digitableLine: r.digitableLine, dueDate: r.dueDate,
-        pdfUrl: r.pdfUrl ?? `${baseUrl()}/pay/${id}`, installment: extra.installment ?? null, installments: extra.installments ?? null, carnetId: extra.carnetId ?? null,
+        pdfUrl: r.pdfUrl ?? (provider?.getPdf ? `${baseUrl()}/pay/${id}/boleto.pdf` : `${baseUrl()}/pay/${id}`), installment: extra.installment ?? null, installments: extra.installments ?? null, carnetId: extra.carnetId ?? null,
       },
       customer: b.customer, metadata: b.metadata ?? null, endToEndId: null, expiresAt: expires, paidAt: null, createdAt: new Date(),
     };
@@ -328,7 +362,7 @@ export function createApp(store: Store, opts: AppOptions = {}) {
     const provider = boletoFor(c.get('mode'));
     const id = newId('bol');
     const r = await provider.createBoleto({ customId: id, amountCents: b.amount, dueDate: b.dueDate, description: b.description, customer: b.customer as any, finePercent: b.finePercent, interestMonthly: b.interestMonthly });
-    return c.json(ok(await view(await saveBoleto(c, r, b, provider.name, { id }))), 201);
+    return c.json(ok(await view(await saveBoleto(c, r, b, provider, { id }))), 201);
   });
 
   // Boleto parcelado (carnê)
@@ -344,7 +378,7 @@ export function createApp(store: Store, opts: AppOptions = {}) {
     const r = await provider.createCarnet({ customId: carnetCustomId, totalCents: b.totalAmount, installments: b.installments, firstDueDate: b.firstDueDate, description: b.description, customer: b.customer as any, finePercent: b.finePercent, interestMonthly: b.interestMonthly });
     const parcels: Charge[] = [];
     for (const [i, p] of r.parcels.entries()) {
-      parcels.push(await saveBoleto(c, p, { ...b, description: `${b.description} (${i + 1}/${r.parcels.length})` }, provider.name, { installment: i + 1, installments: r.parcels.length, carnetId: r.carnetId }));
+      parcels.push(await saveBoleto(c, p, { ...b, description: `${b.description} (${i + 1}/${r.parcels.length})` }, provider, { installment: i + 1, installments: r.parcels.length, carnetId: r.carnetId }));
     }
     return c.json(ok({
       carnetId: r.carnetId,
@@ -459,6 +493,37 @@ export function createApp(store: Store, opts: AppOptions = {}) {
     pendingPsp.add(job); job.finally(() => pendingPsp.delete(job));
     return c.json({ ok: true });
   });
+
+  // Inter: Pix chega como { pix: [{ txid, endToEndId, ... }] } e Cobrança como [{ codigoSolicitacao, situacao, ... }].
+  // Sem assinatura: token na URL e consulta da cobrança no Inter antes da baixa. Responde 200 na hora e processa em seguida.
+  async function onInterPix(item: { txid?: string; endToEndId?: string }) {
+    if (!item.txid) return;
+    const ch = await store.getChargeByTxid(item.txid);
+    if (!ch || ch.provider !== 'inter' || ch.mode !== 'live' || ch.kind !== 'pix') return;
+    if (ch.status !== 'PENDING' && ch.status !== 'EXPIRED') return; // pago depois de expirar: o dinheiro entrou
+    const st = await pixFor('live', 'inter').getStatus(ch.txid);
+    if (st?.paid) await markPaid(ch, st.endToEndId ?? item.endToEndId);
+  }
+  async function onInterCobranca(item: { codigoSolicitacao?: string; situacao?: string }) {
+    if (!item.codigoSolicitacao || !['RECEBIDO', 'MARCADO_RECEBIDO'].includes(String(item.situacao))) return;
+    const ch = await store.getChargeByProviderId(item.codigoSolicitacao);
+    if (!ch || ch.provider !== 'inter' || ch.mode !== 'live' || !ch.boleto) return;
+    if (ch.status !== 'PENDING' && ch.status !== 'EXPIRED') return;
+    const st = await boletoFor('live', 'inter').getStatus(ch.boleto.providerChargeId);
+    if (st?.paid) await markPaid(ch);
+  }
+  const interHook = async (c: Context) => {
+    checkToken(c);
+    const b: any = await c.req.json().catch(() => null);
+    const jobs: Promise<unknown>[] = [];
+    if (Array.isArray(b)) for (const it of b) jobs.push(onInterCobranca(it ?? {}));
+    else if (Array.isArray(b?.pix)) for (const it of b.pix) jobs.push(onInterPix(it ?? {}));
+    const job = Promise.all(jobs.map(j => j.catch(e => console.error('[inter webhook]', (e as Error).message))));
+    pendingPsp.add(job); job.finally(() => pendingPsp.delete(job));
+    return c.json({ ok: true });
+  };
+  app.post('/psp/inter/:token', interHook);
+  app.post('/psp/inter/:token/:kind', interHook); // /pix e /cobranca
 
   app.post('/psp/efi-boleto/:token', async c => {
     checkToken(c);

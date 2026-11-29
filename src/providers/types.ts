@@ -26,7 +26,10 @@ export interface PixProvider {
   simulatePayment?(txid: string): Promise<void>;
 }
 
-export interface BoletoCustomer { name: string; taxId: string; email?: string; cellphone?: string }
+export interface BoletoAddress { zipCode: string; street: string; number?: string; neighborhood?: string; city: string; state: string; complement?: string }
+
+/** address é opcional, mas o Inter exige o endereço do pagador para emitir boleto */
+export interface BoletoCustomer { name: string; taxId: string; email?: string; cellphone?: string; address?: BoletoAddress | null }
 
 export interface BoletoResult {
   providerChargeId: string;
@@ -60,6 +63,10 @@ export interface BoletoProvider {
   createCarnet(i: CarnetInput): Promise<{ carnetId: string; pdfUrl: string | null; parcels: BoletoResult[] }>;
   getStatus(providerChargeId: string): Promise<{ paid: boolean } | null>;
   cancel?(providerChargeId: string): Promise<void>;
+  /** dados do boleto de novo (o Inter emite de forma assíncrona; a linha digitável pode chegar depois) */
+  getBoleto?(providerChargeId: string): Promise<BoletoResult | null>;
+  /** PDF do boleto pela API do PSP, quando ele não dá uma URL pública (Inter) */
+  getPdf?(providerChargeId: string): Promise<Buffer>;
   /** paga o boleto no ambiente de testes do PSP (ex.: stage da Cora), se houver */
   simulatePayment?(providerChargeId: string): Promise<void>;
 }

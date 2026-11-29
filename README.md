@@ -37,8 +37,9 @@ As chaves são salvas **só como hash SHA-256**. A chave em texto aparece uma ú
 - **`static`**: gera o BR Code oficial do Banco Central (EMV + CRC16) com a **sua chave Pix**. O dinheiro cai direto na sua conta, mas o pagamento **não é confirmado automaticamente**, porque não há PSP avisando. Serve para começar hoje.
 - **`efi`**: Efí Bank (API Pix oficial, mTLS). O webhook confirma o pagamento sozinho, e a SniperPay sempre consulta o PSP de novo antes de marcar como pago (não confia só no payload).
 - **`cora`**: Cora, modalidade Integração Direta (mTLS com `client_id`, certificado e chave privada). Pix por QR Code de cobrança e boleto registrado que já sai com QR Code Pix. A Cora avisa por webhook e a SniperPay consulta a fatura antes de marcar como paga. Detalhes em [Cora](#cora).
+- **`inter`**: Banco Inter (Inter Empresas), OAuth com `client_id` + `client_secret` e certificado mTLS. Pix por cobrança imediata da API Pix (com devolução para reembolso) e boleto com Pix pela API Cobrança v3. O Inter avisa por webhook e a SniperPay consulta a cobrança antes de marcar como paga. Detalhes em [Inter](#inter).
 
-Escolha do provedor em produção, nesta ordem: `PIX_PROVIDER` e `BOLETO_PROVIDER`; depois `PSP_PROVIDER` (`cora` ou `efi`, vale para os dois); depois Cora, se `CORA_CLIENT_ID`, `CORA_CERT_BASE64` e `CORA_KEY_BASE64` estiverem definidos; por fim `static` (Pix) e `none` (boleto). O log de subida mostra o resultado.
+Escolha do provedor em produção, nesta ordem: `PIX_PROVIDER` e `BOLETO_PROVIDER`; depois `PSP_PROVIDER` (`inter`, `cora` ou `efi`, vale para os dois); depois Inter, se `INTER_CLIENT_ID`, `INTER_CLIENT_SECRET`, `INTER_CERT_BASE64` e `INTER_KEY_BASE64` estiverem definidos; depois Cora, se `CORA_CLIENT_ID`, `CORA_CERT_BASE64` e `CORA_KEY_BASE64` estiverem definidos; por fim `static` (Pix) e `none` (boleto). O log de subida mostra o resultado.
 
 A arquitetura de provedores (`src/providers/`) já está pronta para receber outros PSPs, como Mercado Pago, Asaas, Woovi ou um banco próprio no futuro (Vibe Bank).
 
@@ -49,7 +50,7 @@ A arquitetura de provedores (`src/providers/`) já está pronta para receber out
 ```bash
 npm install
 npm run dev          # sem DATABASE_URL: roda em memória e imprime uma chave sp_test_
-npm test             # teste ponta a ponta (API + SDK + webhook assinado) e Cora com API simulada
+npm test             # teste ponta a ponta (API + SDK + webhook assinado), Cora e Inter com API simulada
 ```
 
 ### Produção (Supabase + Railway)
@@ -72,7 +73,7 @@ npm test             # teste ponta a ponta (API + SDK + webhook assinado) e Cora
 4. Faça o deploy no Railway (o `Dockerfile` já está incluído) com as mesmas variáveis.
 5. **Boleto em produção:** `BOLETO_PROVIDER=efi` (usa as mesmas credenciais `EFI_*`).
 6. **Se usar a Efí:** coloque o certificado `.p12` em `certs/`, defina `PIX_PROVIDER=efi`, `EFI_*`, `PUBLIC_URL` e `PSP_WEBHOOK_TOKEN`, e depois rode `npm run efi:webhook`.
-7. **Se usar a Cora:** veja abaixo.
+7. **Se usar a Cora ou o Inter:** veja abaixo.
 
 ### Cora
 
@@ -98,6 +99,34 @@ Como funciona:
 - Carnê: uma fatura por parcela, com vencimento mês a mês.
 - Com `CORA_ENV=stage`, `simulate-payment` também funciona com chave `sp_live_`: chama o pagamento de teste da Cora e confirma pela consulta. Em produção continua só para `sp_test_`.
 - **Reembolso:** a API da Cora não faz devolução nem transferência Pix. Com a Cora, `/refund` responde 400 `Reembolso indisponível para este provedor no momento.`; a devolução é feita no app da Cora (Pix recebido > "Devolver pagamento Pix", até 90 dias).
+
+### Inter
+
+1. Conta Inter Empresas **PJ**. Pela Central de Ajuda do Inter, as APIs não estão disponíveis para contas PF e MEI.
+2. Uma chave Pix cadastrada na conta (vai em `INTER_PIX_KEY`; sem ela o boleto sai sem QR Code Pix).
+3. No Internet Banking: Soluções para sua empresa > Nova Integração. Marque as permissões de Pix (cobrança imediata, consulta, devolução e webhook) e de Cobrança (emitir, consultar e cancelar boleto com Pix). Baixe o `.crt` e o `.key` e ative a integração. O certificado vale 1 ano.
+4. Variáveis:
+   ```bash
+   PSP_PROVIDER=inter                # ou PIX_PROVIDER=inter e BOLETO_PROVIDER=inter
+   INTER_ENV=sandbox                 # production quando for para valer
+   INTER_CLIENT_ID=...
+   INTER_CLIENT_SECRET=...
+   INTER_CERT_BASE64=$(base64 -w0 Inter_API_Certificado.crt)
+   INTER_KEY_BASE64=$(base64 -w0 Inter_API_Chave.key)
+   INTER_PIX_KEY=65822139000166      # chave Pix da conta Inter
+   # INTER_ACCOUNT=12345678          # só se a integração tiver mais de uma conta (header x-conta-corrente)
+   PUBLIC_URL=https://sua-api
+   PSP_WEBHOOK_TOKEN=um-segredo-longo
+   ```
+5. `npm run inter:webhook` cadastra os dois webhooks: Pix em `PUBLIC_URL/psp/inter/PSP_WEBHOOK_TOKEN` e Cobrança em `PUBLIC_URL/psp/inter/PSP_WEBHOOK_TOKEN/cobranca`. O Inter usa PUT, então rodar de novo só troca a URL.
+
+Como funciona:
+- Token de 60 min em memória, com os escopos de Pix, webhook e cobrança; renovado sozinho e de novo se o Inter responder 401.
+- Pix: `PUT /pix/v2/cob/:txid` (txid de 32 caracteres). Nome e CPF/CNPJ do pagador são opcionais. Cancelar muda a cob para `REMOVIDA_PELO_USUARIO_RECEBEDOR`.
+- Boleto: `POST /cobranca/v3/cobrancas` com `BOLETO` e `PIX`. O Inter exige o **endereço do pagador** (CEP, rua, cidade e UF): envie `customer.address` em `/v1/boletos`, no checkout transparente, ou deixe no cadastro do cliente. Mínimo do Inter: R$ 2,50. A emissão é assíncrona: a SniperPay consulta algumas vezes até a linha digitável aparecer e, se ainda não veio, completa na próxima consulta. O PDF sai em `/pay/:id/boleto.pdf`.
+- Webhook sem assinatura: a URL leva o `PSP_WEBHOOK_TOKEN` e a SniperPay sempre consulta a cobrança no Inter antes de dar baixa. O `endToEndId` do Pix fica guardado na cobrança. Daí saem `charge.paid`, `checkout.completed` e `transparent.completed`.
+- **Reembolso:** devolução Pix (`PUT /pix/v2/pix/:e2eId/devolucao/:id`) do valor total; a taxa da venda não volta (`REFUND_RETURNS_FEE`). Boleto não tem reembolso. Prazo do Pix: 90 dias.
+- Com `INTER_ENV=sandbox`, `simulate-payment` também funciona com chave `sp_live_`: paga no sandbox do Inter (`/pix/v2/cob/pagar/:txid` e `/cobranca/v3/cobrancas/:id/pagar`) e confirma pela consulta.
 
 ---
 
@@ -231,7 +260,7 @@ const checkout = await sp.v2.checkouts.create({
 
 - **Página de pagamento** (`/pay/bill_...`): lista os itens, aceita os cupons liberados em `coupons`, pede nome, e-mail e CPF/CNPJ quando o checkout não tem cliente, e gera o Pix ou o boleto pelos mesmos provedores da v1. Guarda `utm_source`, `utm_medium`, `utm_campaign`, `utm_term` e `utm_content` da URL. `?skip_customer=true` gera o Pix sem pedir os dados.
 - **externalId**: repetir num checkout ou link devolve o que já existe; num Pix transparente ainda pendente, devolve o mesmo Pix.
-- **Reembolso** (igual à AbacatePay): só Pix pago, sempre do valor total, **sai do saldo do lojista** e **a taxa da venda não volta**. Sem saldo: 400 `Saldo insuficiente para realizar o reembolso.`; repetido: 400 `Esta cobrança já foi reembolsada.`; boleto: 400 `Método de pagamento não suportado para reembolso.` Resposta `{ id: "tran_...", status: "COMPLETE", amount, reason, originalId, createdAt }`. Em teste é imediato; em produção usa a devolução Pix da Efí (`PIX_PROVIDER=efi`); com a Cora responde 400 `Reembolso indisponível para este provedor no momento.` `REFUND_RETURNS_FEE=true` faz a taxa voltar nos reembolsos seguintes (cada reembolso guarda `feeReturned`, então o histórico não muda).
+- **Reembolso** (igual à AbacatePay): só Pix pago, sempre do valor total, **sai do saldo do lojista** e **a taxa da venda não volta**. Sem saldo: 400 `Saldo insuficiente para realizar o reembolso.`; repetido: 400 `Esta cobrança já foi reembolsada.`; boleto: 400 `Método de pagamento não suportado para reembolso.` Resposta `{ id: "tran_...", status: "COMPLETE", amount, reason, originalId, createdAt }`. Em teste é imediato; em produção usa a devolução Pix do Inter (`PIX_PROVIDER=inter`) ou da Efí (`PIX_PROVIDER=efi`); com a Cora responde 400 `Reembolso indisponível para este provedor no momento.` `REFUND_RETURNS_FEE=true` faz a taxa voltar nos reembolsos seguintes (cada reembolso guarda `feeReturned`, então o histórico não muda).
 - **Webhooks**: cadastre quantos quiser em `/v2/webhooks/create`, cada um com seus eventos e seu secret. Emitidos hoje: `checkout.completed`, `checkout.refunded`, `transparent.completed` e `transparent.refunded`, com `{ id, event, apiVersion: 2, devMode, data }`, secret na URL e em `X-Webhook-Secret` e `X-Webhook-Signature` (veja Webhooks acima). A URL da v1 também recebe esses eventos, no mesmo esquema. Cobranças da v1 continuam com `charge.*`.
 - **Ainda não**: cartão (`CARD` responde 400 `CARD not available yet`), assinaturas, upsell, split e exclusão de checkout.
 
@@ -244,12 +273,12 @@ src/v2.ts             rotas da API v2 (produtos, clientes, cupons, checkout, lin
 src/hosted.ts         página de pagamento do checkout e do link (/pay/bill_...)
 src/permissions.ts    permissões por chave e limite de requisições
 src/brcode.ts         gerador BR Code Pix (EMV/CRC16)
-src/providers/        static | efi | cora  (adicione novos PSPs aqui)
+src/providers/        static | efi | cora | inter  (adicione novos PSPs aqui)
 src/store.ts          Postgres (Supabase) + memória
 src/webhooks.ts       envio (secret + X-Webhook-Signature), retentativas, validação de URL e chave pública
 sdk/index.ts          SDK TypeScript sem dependências
 sql/*.sql             migrações (rodam no boot)
-scripts/              criar API key, registrar webhook Efí e Cora
+scripts/              criar API key, registrar webhook Efí, Cora e Inter
 ```
 
 ## Próximos passos no roadmap

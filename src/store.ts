@@ -240,7 +240,7 @@ export interface Store {
   getChargeByTxid(txid: string): Promise<Charge | null>;
   getChargeByProviderId(providerChargeId: string): Promise<Charge | null>;
   listCharges(merchantId: string, mode: Mode, f: ListFilter): Promise<Charge[]>;
-  updateCharge(id: string, patch: Partial<Pick<Charge, 'status' | 'paidAt' | 'endToEndId' | 'refund' | 'customerId'>>): Promise<Charge>;
+  updateCharge(id: string, patch: Partial<Pick<Charge, 'status' | 'paidAt' | 'endToEndId' | 'refund' | 'customerId' | 'boleto' | 'brCode'>>): Promise<Charge>;
   createPixKey(k: PixKey): Promise<void>;
   listPixKeys(merchantId: string, mode: Mode): Promise<PixKey[]>;
   summary(merchantId: string, mode: Mode): Promise<Summary>;
@@ -457,6 +457,8 @@ export class PgStore implements Store {
         end_to_end_id = coalesce(${p.endToEndId ?? null}, end_to_end_id),
         refund = coalesce(${this.j(p.refund ?? null)}, refund),
         customer_id = coalesce(${p.customerId ?? null}, customer_id),
+        boleto = coalesce(${this.j(p.boleto ?? null)}, boleto),
+        br_code = coalesce(${p.brCode ?? null}, br_code),
         updated_at = now()
       where id = ${id} returning *`;
     return toCharge(r);

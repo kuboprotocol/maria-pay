@@ -1,5 +1,18 @@
 # Diário de bordo
 
+## 2026-11-29 · Provedor Banco Inter (Inter Empresas) (branch `feat/v2-vender`)
+
+- Novo provedor `inter` (`src/providers/inter.ts`) para Pix e boleto, ao lado de Efí e Cora. OAuth `client_credentials` com `client_id` + `client_secret` e certificado mTLS (`.crt` + `.key`) em todas as chamadas; token de 60 min em cache (renova um minuto antes e de novo no 401), escopos de cob, pix, webhook e boleto-cobranca. Header `x-conta-corrente` quando `INTER_ACCOUNT` está definido. Base `cdpj(-sandbox).partners...`.
+- Pix: `PUT /pix/v2/cob/:txid` (txid de 32), consulta `GET /pix/v2/cob/:txid` (`CONCLUIDA` = pago, guarda o `endToEndId`), cancelamento por `PATCH` com `REMOVIDA_PELO_USUARIO_RECEBEDOR`. Devedor opcional.
+- Reembolso: devolução Pix `PUT /pix/v2/pix/:e2eId/devolucao/:id`, valor total, taxa não volta (regra `REFUND_RETURNS_FEE` de sempre). Boleto sem reembolso.
+- Boleto com Pix: API Cobrança v3 (`POST /cobranca/v3/cobrancas`, `BOLETO` + `PIX`). O Inter exige endereço do pagador: `customer.address` passou a ser aceito em `/v1/boletos`, carnê e checkout transparente, e o endereço do cadastro do cliente é usado quando existe. Emissão assíncrona: consulta até a linha digitável aparecer; se não vier, a próxima consulta completa (`getBoleto`). PDF em `/pay/:id/boleto.pdf` (busca na API na hora). Cancelamento por `/cancelar`. Carnê = uma cobrança por parcela.
+- Webhooks: `POST /psp/inter/:PSP_WEBHOOK_TOKEN` (Pix, também com `/pix` no fim) e `/psp/inter/:PSP_WEBHOOK_TOKEN/cobranca`. Responde 200 na hora, consulta a cobrança no Inter antes da baixa e daí saem `charge.paid`, `checkout.completed`, `transparent.completed`. `npm run inter:webhook` cadastra os dois (PUT, idempotente).
+- Sandbox: com `INTER_ENV=sandbox`, `simulate-payment` aceita chave `sp_live_` e usa `/pix/v2/cob/pagar/:txid` e `/cobrancas/:id/pagar`.
+- Escolha: `PIX_PROVIDER`/`BOLETO_PROVIDER` > `PSP_PROVIDER` > Inter se `INTER_*` preenchidas > Cora se `CORA_*` > `static`/`none`. Variáveis novas: `INTER_ENV` (padrão `sandbox`), `INTER_CLIENT_ID`, `INTER_CLIENT_SECRET`, `INTER_CERT_BASE64`, `INTER_KEY_BASE64` (ou `_PATH`), `INTER_PIX_KEY`, `INTER_ACCOUNT`.
+- `PgStore.updateCharge` passou a gravar `boleto` e `br_code` (para completar a linha digitável). Sem migração nova.
+- Taxas iguais (Pix R$ 0,81, boleto R$ 2,55). `test/inter.ts` roda tudo contra um Inter falso em memória; mTLS conferido à parte contra um servidor HTTPS local que exige certificado do cliente.
+- Atenção: a Central de Ajuda do Inter diz que as APIs são só para PJ e que **contas MEI não têm acesso**. Nada publicado: sem merge, sem deploy, sem tocar em banco ou variáveis de produção.
+
 ## 2026-11-29 · Provedor Cora, Integração Direta (branch `feat/v2-vender`)
 
 - Novo provedor `cora` (`src/providers/cora.ts`) para Pix e boleto, ao lado da Efí. mTLS com `client_id` + `certificate.pem` + `private-key.key` em todas as chamadas, token `client_credentials` em cache por 24 h (renova um minuto antes e de novo se vier 401). Base `matls-clients.api(.stage).cora.com.br`.

@@ -11,7 +11,7 @@ import { HttpError } from './errors.js';
 import { feeFor } from './fees.js';
 import { newId, rand, type Mode } from './ids.js';
 import { hasPermission, rateLimiter, type Permission } from './permissions.js';
-import type { BoletoProvider, PixProvider } from './providers/types.js';
+import type { BoletoAddress, BoletoProvider, PixProvider } from './providers/types.js';
 import { hostedCheckoutPage, type HostedState } from './hosted.js';
 import type { Charge, Checkout, Coupon, CustomerRecord, Page, Paged, Product, Store, Utm, WebhookRecord } from './store.js';
 import { isTaxId, todaySP } from './validate.js';
@@ -126,6 +126,7 @@ const transparentSchema = z.object({
     customer: z.object({
       name: z.string().min(1).max(200), taxId: z.string().max(30),
       email: z.string().email().optional(), cellphone: z.string().max(30).optional(),
+      address: addressSchema.optional(), // boleto pelo Inter exige endereço
     }).optional(),
     ensureSameTaxId: z.boolean().optional(),
     externalId: z.string().min(1).max(200).optional(),
@@ -310,7 +311,7 @@ export function createV2(d: V2Deps) {
   }
 
   async function createBoleto(o: NewCharge & {
-    dueDate: string; customer: { name: string; taxId: string; email?: string; cellphone?: string };
+    dueDate: string; customer: { name: string; taxId: string; email?: string; cellphone?: string; address?: BoletoAddress | null };
     interest?: { value: number } | null; fine?: { value: number; type: 'PERCENTAGE' | 'FIXED' } | null;
   }) {
     if (o.mode === 'live' && config.boletoProvider === 'none') throw bad('BOLETO is not available for this store');
@@ -322,7 +323,7 @@ export function createV2(d: V2Deps) {
     const description = (o.description || 'Pagamento').slice(0, 255);
     const r = await provider.createBoleto({
       customId: id, amountCents: o.amount, dueDate: o.dueDate, description, finePercent, interestMonthly,
-      customer: { name: o.customer.name, taxId: digits(o.customer.taxId), email: o.customer.email, cellphone: o.customer.cellphone },
+      customer: { name: o.customer.name, taxId: digits(o.customer.taxId), email: o.customer.email, cellphone: o.customer.cellphone, address: o.customer.address ?? null },
     });
     let brCode = r.brCode ?? '';
     if (!brCode && o.mode === 'test') {
@@ -340,7 +341,7 @@ export function createV2(d: V2Deps) {
       fee: feeFor('boleto'), description, status: 'PENDING', brCode,
       boleto: {
         providerChargeId: r.providerChargeId, barcode: r.barcode, digitableLine: r.digitableLine, dueDate: r.dueDate,
-        pdfUrl: r.pdfUrl ?? payUrl(id), installment: null, installments: null, carnetId: null,
+        pdfUrl: r.pdfUrl ?? (provider.getPdf ? `${payUrl(id)}/boleto.pdf` : payUrl(id)), installment: null, installments: null, carnetId: null,
       },
       customer: cleanCustomer(o.customer), metadata: o.metadata ?? null, endToEndId: null, expiresAt: expires, paidAt: null, createdAt: now,
       origin: o.origin, checkoutId: o.checkoutId ?? null, externalId: o.externalId ?? null, customerId: o.customerId ?? null,
@@ -459,7 +460,7 @@ export function createV2(d: V2Deps) {
       let providerId: string | null = null;
       if (ch.mode === 'live') {
         const p = d.pixFor('live', ch.provider);
-        if (!p.refund) throw bad(p.name === 'cora' ? 'Reembolso indisponível para este provedor no momento.' : 'Reembolso automático exige PIX_PROVIDER=efi. Faça a devolução pelo app do seu banco.');
+        if (!p.refund) throw bad(p.name === 'cora' ? 'Reembolso indisponível para este provedor no momento.' : 'Reembolso automático exige PIX_PROVIDER=inter ou efi. Faça a devolução pelo app do seu banco.');
         if (!ch.endToEndId) throw bad('Não foi possível identificar o Pix desta cobrança para reembolso. Entre em contato com o suporte.');
         try {
           const r = await p.refund({ endToEndId: ch.endToEndId, refundId, amountCents: ch.amount, reason });
@@ -812,7 +813,7 @@ export function createV2(d: V2Deps) {
         if (!b.customer) throw bad('BOLETO requires customer with name and taxId');
         const dueDate = b.dueDate ?? addBusinessDays(todaySP(), 3);
         checkDueDate(dueDate);
-        ch = await createBoleto({ ...common, customer: b.customer, dueDate, interest: b.interest ?? null, fine: b.fine ?? null });
+        ch = await createBoleto({ ...common, customer: { ...b.customer, address: b.customer.address ?? customer?.address ?? null }, dueDate, interest: b.interest ?? null, fine: b.fine ?? null });
       }
       return ok(c, await transparentView(ch));
     });
@@ -967,7 +968,7 @@ export function createV2(d: V2Deps) {
       try {
         const ch = b.method === 'PIX'
           ? await createPix({ ...common, expiresIn: 3600 })
-          : await createBoleto({ ...common, customer: { name: cu.name, taxId: cu.taxId, email: cu.email }, dueDate: ck.dueDate && ck.dueDate >= todaySP() ? ck.dueDate : addBusinessDays(todaySP(), 3), interest: ck.interest, fine: ck.fine });
+          : await createBoleto({ ...common, customer: { name: cu.name, taxId: cu.taxId, email: cu.email, address: known?.address ?? record?.address ?? null }, dueDate: ck.dueDate && ck.dueDate >= todaySP() ? ck.dueDate : addBusinessDays(todaySP(), 3), interest: ck.interest, fine: ck.fine });
         return c.json({ data: { url: `/pay/${ch.id}`, chargeId: ch.id }, error: null });
       } catch (e) {
         if (e instanceof HttpError) return fail(c, e.message);

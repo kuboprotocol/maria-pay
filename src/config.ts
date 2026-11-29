@@ -3,9 +3,13 @@ const env = process.env;
 /** Cora configurada: client_id, certificado e chave privada (base64 ou caminho do arquivo). */
 const coraReady = !!(env.CORA_CLIENT_ID && (env.CORA_CERT_BASE64 || env.CORA_CERT_PATH) && (env.CORA_KEY_BASE64 || env.CORA_KEY_PATH));
 
+/** Inter configurado: client_id, client_secret, certificado e chave (base64 ou caminho do arquivo). */
+const interReady = !!(env.INTER_CLIENT_ID && env.INTER_CLIENT_SECRET && (env.INTER_CERT_BASE64 || env.INTER_CERT_PATH) && (env.INTER_KEY_BASE64 || env.INTER_KEY_PATH));
+const autoPsp = interReady ? 'inter' : coraReady ? 'cora' : undefined;
+
 /**
  * Provedor de cada meio de pagamento em produção. Ordem: PIX_PROVIDER / BOLETO_PROVIDER, depois PSP_PROVIDER
- * (vale para os dois), depois Cora se as credenciais dela estiverem no ambiente, e por fim static / none.
+ * (vale para os dois), depois Inter ou Cora se as credenciais estiverem no ambiente (Inter primeiro), e por fim static / none.
  */
 const psp = env.PSP_PROVIDER?.trim().toLowerCase() || undefined;
 
@@ -13,8 +17,8 @@ export const config = {
   port: Number(env.PORT ?? 3000),
   databaseUrl: env.DATABASE_URL,
   pspProvider: psp,
-  pixProvider: (env.PIX_PROVIDER || psp || (coraReady ? 'cora' : 'static')) as 'static' | 'efi' | 'cora',
-  boletoProvider: (env.BOLETO_PROVIDER || psp || (coraReady ? 'cora' : 'none')) as 'none' | 'efi' | 'cora',
+  pixProvider: (env.PIX_PROVIDER?.trim().toLowerCase() || psp || autoPsp || 'static') as 'static' | 'efi' | 'cora' | 'inter',
+  boletoProvider: (env.BOLETO_PROVIDER?.trim().toLowerCase() || psp || autoPsp || 'none') as 'none' | 'efi' | 'cora' | 'inter',
   /** dias após o vencimento em que o boleto ainda é acompanhado antes de virar EXPIRED */
   boletoGraceDays: Number(process.env.BOLETO_GRACE_DAYS ?? 30),
   pixKey: process.env.PIX_KEY ?? '',
@@ -39,6 +43,21 @@ export const config = {
     keyPath: env.CORA_KEY_PATH ?? '',
     /** stage (padrão) ou production. Cada ambiente tem suas próprias credenciais. */
     env: (env.CORA_ENV === 'production' ? 'production' : 'stage') as 'stage' | 'production',
+  },
+  inter: {
+    clientId: env.INTER_CLIENT_ID ?? '',
+    clientSecret: env.INTER_CLIENT_SECRET ?? '',
+    /** .crt e .key da integração em base64 (base64 -w0 arquivo). Também aceita o PEM direto. */
+    certBase64: env.INTER_CERT_BASE64 ?? '',
+    keyBase64: env.INTER_KEY_BASE64 ?? '',
+    certPath: env.INTER_CERT_PATH ?? '',
+    keyPath: env.INTER_KEY_PATH ?? '',
+    /** sandbox (padrão) ou production */
+    env: (env.INTER_ENV === 'production' ? 'production' : 'sandbox') as 'sandbox' | 'production',
+    /** chave Pix da conta Inter usada nas cobranças e no webhook Pix */
+    pixKey: env.INTER_PIX_KEY?.trim() ?? '',
+    /** conta corrente (header x-conta-corrente), só números com dígito; necessário se a integração tiver mais de uma conta */
+    account: (env.INTER_ACCOUNT ?? '').replace(/\D/g, '').replace(/^0+/, ''),
   },
   pspWebhookToken: process.env.PSP_WEBHOOK_TOKEN ?? '',
   publicUrl: process.env.PUBLIC_URL ?? '',
