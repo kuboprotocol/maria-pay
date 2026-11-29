@@ -335,8 +335,8 @@ export class PgStore implements Store {
   coupons: Repo<Coupon>;
   checkouts: Repo<Checkout>;
   chargeRepo: Repo<Charge>;
-  constructor(url: string) {
-    this.sql = postgres(url, { max: 10, onnotice: () => {} });
+  constructor(url: string, opts: { max?: number } = {}) {
+    this.sql = postgres(url, { max: opts.max ?? 10, onnotice: () => {} });
     const dated = (keys: string[]) => (r: any): any => toDates(Object.fromEntries(Object.entries(r).map(([k, v]) => [k.replace(/_([a-z])/g, (_, c) => c.toUpperCase()), v])), keys);
     const num = (keys: string[]) => (o: any) => { for (const k of keys) if (o[k] != null) o[k] = Number(o[k]); return o; };
     this.products = new PgRepo<Product>(this.sql, {

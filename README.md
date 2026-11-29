@@ -50,7 +50,7 @@ npm test             # teste ponta a ponta (API + SDK + webhook assinado)
 ```
 
 ### Produção (Supabase + Railway)
-1. No **SQL Editor** do Supabase, rode `sql/001_init.sql` e depois `sql/002_boleto_taxas_chaves.sql`.
+1. As migrações (`sql/001_init.sql`, `sql/002_boleto_taxas_chaves.sql`, `sql/003_v2_vender.sql`) rodam sozinhas quando o servidor sobe. Se preferir, rode no **SQL Editor** do Supabase na ordem.
 2. Copie `.env.example` para `.env` e preencha `DATABASE_URL`, `PIX_KEY`, `PIX_MERCHANT_NAME` e `PIX_MERCHANT_CITY`.
 3. As tabelas são criadas sozinhas quando o servidor sobe (`sql/*.sql`, controladas em `sp_migrations`).
    Para cadastrar um lojista e receber as chaves `sp_test_` e `sp_live_`:
@@ -62,7 +62,10 @@ npm test             # teste ponta a ponta (API + SDK + webhook assinado)
    ```bash
    npm run create-key -- --name "VERTAL COMPANY" --mode test
    npm run create-key -- --merchant mer_XXXX --mode live
+   # chave só com algumas permissões (sem --permissions = acesso total)
+   npm run create-key -- --merchant mer_XXXX --mode live --permissions CHECKOUT:CREATE,CHECKOUT:READ
    ```
+   Pela API admin: `POST /admin/merchants/:id/keys?mode=live` com `{"permissions": ["CHECKOUT:CREATE"]}`.
 4. Faça o deploy no Railway (o `Dockerfile` já está incluído) com as mesmas variáveis.
 5. **Boleto em produção:** `BOLETO_PROVIDER=efi` (usa as mesmas credenciais `EFI_*`).
 6. **Se usar a Efí:** coloque o certificado `.p12` em `certs/`, defina `PIX_PROVIDER=efi`, `EFI_*`, `PUBLIC_URL` e `PSP_WEBHOOK_TOKEN`, e depois rode `npm run efi:webhook`.
@@ -149,17 +152,64 @@ app.post('/webhook', express.raw({ type: '*/*' }), (req, res) => {
 
 ---
 
+## API v2: catálogo, checkout, links e checkout transparente
+
+Mesma chave (`sp_test_` / `sp_live_`), base `https://SEU_HOST/v2`. Respostas em `{ "data": ..., "success": true, "error": null }`, valores em centavos. Regra de negócio ou registro inexistente responde **400**; corpo fora do formato responde **422**; chave sem a permissão da rota responde **401** `Insufficient permissions`; mais de 100 requisições por segundo na loja responde **429** (headers `RateLimit-Limit`, `RateLimit-Remaining`, `RateLimit-Reset`).
+
+| Método | Rota | Permissão | O que faz |
+|---|---|---|---|
+| `POST` | `/v2/products/create` | `PRODUCT:CREATE` | Cria produto (`externalId` único, `cycle` opcional para assinaturas futuras) |
+| `GET` | `/v2/products/list` · `/v2/products/get` | `PRODUCT:READ` | Lista (cursor) e busca por `id`, `externalId` ou `name` |
+| `POST` | `/v2/products/delete?id=` | `PRODUCT:DELETE` | Arquiva o produto |
+| `POST` | `/v2/customers/create` | `CUSTOMER:CREATE` | Cria ou atualiza (procura por CPF/CNPJ, e-mail, celular) |
+| `GET` | `/v2/customers/list` · `/v2/customers/get` | `CUSTOMER:READ` | Lista e busca por `id`, `email` ou `taxId` |
+| `POST` | `/v2/customers/delete?id=` | `CUSTOMER:DELETE` | Tira da lista (as cobranças continuam) |
+| `POST` | `/v2/coupons/create` | `COUPON:CREATE` | `PERCENTAGE` ou `FIXED`, `maxRedeems`, validade. Mesmo código devolve o existente |
+| `GET` | `/v2/coupons/list` · `/v2/coupons/get?id=` | `COUPON:READ` | |
+| `POST` | `/v2/coupons/toggle` · `/v2/coupons/delete?id=` | `COUPON:UPDATE` · `COUPON:DELETE` | Ativa/desativa · exclui |
+| `POST` | `/v2/checkouts/create` | `CHECKOUT:CREATE` | Página de pagamento pronta (`url`) para um pagamento, Pix e/ou boleto |
+| `GET` | `/v2/checkouts/list` · `/v2/checkouts/get` | `CHECKOUT:READ` | Por `id`, `externalId` ou `customerId` |
+| `POST` | `/v2/checkouts/refund` | `REFUND:CREATE` | Reembolso total do Pix pago (`bill_...` ou `pix_char_...`) |
+| `POST` | `/v2/payment-links/create` | `CHECKOUT:CREATE` | Link que vários clientes pagam |
+| `GET` | `/v2/payment-links/list` · `/v2/payment-links/get` | `CHECKOUT:READ` | |
+| `POST` | `/v2/payment-links/refund` | `REFUND:CREATE` | Reembolso de um pagamento do link (`pix_char_...`) |
+| `POST` | `/v2/transparents/create` | `TRANSPARENT:CREATE` | Pix (`brCode`, `brCodeBase64`) ou boleto (`barCode`, `identificationNumber`, `url`) na hora |
+| `GET` | `/v2/transparents/list` · `/get` · `/check` | `TRANSPARENT:READ` | |
+| `POST` | `/v2/transparents/simulate-payment?id=` | `TRANSPARENT:CREATE` | Só com `sp_test_` |
+| `POST` | `/v2/transparents/refund` | `REFUND:CREATE` | Reembolso total do Pix pago |
+
+```ts
+const sp = new SniperPay(process.env.SNIPERPAY_KEY!);
+const produto = await sp.v2.products.create({ externalId: 'plano-pro', name: 'Plano Pro', price: 4990 });
+const checkout = await sp.v2.checkouts.create({
+  items: [{ id: produto.id, quantity: 1 }], methods: ['PIX', 'BOLETO'],
+  coupons: ['BEMVINDO10'], externalId: 'pedido-123', completionUrl: 'https://seusite.com/obrigado',
+});
+// checkout.url → página com itens, cupom, dados do cliente, Pix ou boleto
+```
+
+- **Página de pagamento** (`/pay/bill_...`): lista os itens, aceita os cupons liberados em `coupons`, pede nome, e-mail e CPF/CNPJ quando o checkout não tem cliente, e gera o Pix ou o boleto pelos mesmos provedores da v1. Guarda `utm_source`, `utm_medium`, `utm_campaign`, `utm_term` e `utm_content` da URL. `?skip_customer=true` gera o Pix sem pedir os dados.
+- **externalId**: repetir num checkout ou link devolve o que já existe; num Pix transparente ainda pendente, devolve o mesmo Pix.
+- **Reembolso**: só Pix pago, sempre do valor total. Em teste é imediato; em produção usa a devolução Pix da Efí (`PIX_PROVIDER=efi`). Boleto não tem reembolso.
+- **Webhooks**: `checkout.completed`, `checkout.refunded`, `transparent.completed` e `transparent.refunded`, com `{ id, event, apiVersion: 2, devMode, data }` e a mesma assinatura `X-SniperPay-Signature` da v1. Cobranças da v1 continuam com `charge.*`.
+- **Ainda não**: cartão (`CARD` responde 400 `CARD not available yet`), assinaturas, upsell, split e exclusão de checkout.
+
+---
+
 ## Estrutura
 ```
-src/app.ts            rotas da API
+src/app.ts            rotas da API v1, autenticação e página /pay
+src/v2.ts             rotas da API v2 (produtos, clientes, cupons, checkout, links, transparente, reembolso)
+src/hosted.ts         página de pagamento do checkout e do link (/pay/bill_...)
+src/permissions.ts    permissões por chave e limite de requisições
 src/brcode.ts         gerador BR Code Pix (EMV/CRC16)
 src/providers/        static | efi  (adicione novos PSPs aqui)
 src/store.ts          Postgres (Supabase) + memória
 src/webhooks.ts       envio assinado com retentativas
 sdk/index.ts          SDK TypeScript sem dependências
-sql/001_init.sql      schema
+sql/*.sql             migrações (rodam no boot)
 scripts/              criar API key, registrar webhook Efí
 ```
 
 ## Próximos passos no roadmap
-Painel web do lojista (chaves, extrato e webhooks), split de pagamentos, Pix Automático (recorrência), checkout hospedado, saques e liquidação via Vibe Bank, além de recompensas em token para os lojistas.
+Painel web do lojista (chaves, extrato e webhooks), assinaturas, cartão, split de pagamentos, Pix Automático (recorrência), saques e liquidação via Vibe Bank, além de recompensas em token para os lojistas.
