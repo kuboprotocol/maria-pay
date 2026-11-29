@@ -1,5 +1,17 @@
 # Diário de bordo
 
+## 2026-11-29 · Provedor Woovi, temporário até o Inter aprovar (branch `feat/v2-vender`)
+
+- Novo provedor `woovi` (`src/providers/woovi.ts`) para Pix e boleto, ao lado de Efí, Cora e Inter. Autenticação só com o AppID no header `Authorization` (sem OAuth nem certificado). Base `api.woovi.com` (produção) e `api.woovi-sandbox.com` (sandbox), conferidas na OpenAPI oficial.
+- Pix: `POST /api/v1/charge?return_existing=true` com valor em centavos e `correlationID` = txid da SniperPay (32). Expiração mínima da Woovi de 5 min (`expiresIn` menor vira 300 s). Consulta `GET /api/v1/charge/:id` (`COMPLETED` = pago); o `endToEndId` vem de `GET /api/v1/transaction?charge=`. Cancelamento por `DELETE`.
+- Reembolso: `POST /api/v1/charge/:id/refund` do valor total, `correlationID` = id do reembolso (`tran_...`); taxa não volta (`REFUND_RETURNS_FEE`). `PixProvider` ganhou `refundByTxid` e o reembolso recebe o `txid`, porque a Woovi reembolsa pela cobrança.
+- Boleto com Pix: mesma rota com `type: BOLETO`; exige endereço completo do pagador (com número e bairro). Multa em basis points; juros convertidos de % ao mês para % ao dia (a Woovi cobra juros diários). Carnê = uma cobrança por parcela. Precisa ser liberado na conta pela Woovi.
+- Webhook `POST /psp/woovi/:PSP_WEBHOOK_TOKEN`: confere `x-webhook-signature` (RSA-SHA256 do corpo cru) com as chaves públicas da Woovi (produção e sandbox no código, `WOOVI_WEBHOOK_PUBLIC_KEY` opcional, busca em `/api/v1/webhook/public-keys` se a chave mudar). Sem assinatura válida: 401. Assinado: responde 200 e consulta a cobrança antes da baixa; daí saem `charge.paid`, `checkout.completed`, `transparent.completed`. `npm run woovi:webhook` cadastra `OPENPIX:CHARGE_COMPLETED` (idempotente pela URL).
+- Sandbox: com `WOOVI_ENV=sandbox`, `simulate-payment` aceita chave `sp_live_` e usa `GET /openpix/testing?transactionID=`.
+- Escolha: `PIX_PROVIDER`/`BOLETO_PROVIDER` > `PSP_PROVIDER` > Inter se `INTER_*` > Woovi se `WOOVI_APP_ID` > Cora > `static`/`none`. Trocar para o Inter é só env (`PSP_PROVIDER=inter`, ou apagar `PSP_PROVIDER` com as `INTER_*` preenchidas). Variáveis novas: `WOOVI_APP_ID`, `WOOVI_ENV` (padrão `sandbox`), `WOOVI_WEBHOOK_PUBLIC_KEY` (opcional).
+- Taxas da SniperPay iguais (Pix R$ 0,81, boleto R$ 2,55). `test/woovi.ts` roda tudo contra uma Woovi falsa em memória, com webhooks assinados por chave RSA gerada no teste (inclui rotação de chave). Sem migração.
+- Atenção: na tabela pública da Woovi o Pix custa R$ 0,85 (plano fixo) ou 0,80% (mín. R$ 0,50) e o boleto R$ 2,99, acima das taxas da SniperPay. A Central de Ajuda da Woovi recomenda que gateways/intermediadores entrem pelo programa de parceiros. Nada publicado: sem merge, sem deploy, sem tocar em banco ou variáveis de produção.
+
 ## 2026-11-29 · Provedor Banco Inter (Inter Empresas) (branch `feat/v2-vender`)
 
 - Novo provedor `inter` (`src/providers/inter.ts`) para Pix e boleto, ao lado de Efí e Cora. OAuth `client_credentials` com `client_id` + `client_secret` e certificado mTLS (`.crt` + `.key`) em todas as chamadas; token de 60 min em cache (renova um minuto antes e de novo no 401), escopos de cob, pix, webhook e boleto-cobranca. Header `x-conta-corrente` quando `INTER_ACCOUNT` está definido. Base `cdpj(-sandbox).partners...`.
