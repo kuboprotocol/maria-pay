@@ -30,6 +30,13 @@ jobs:
       - run: npm install --no-audit --no-fund
       - run: npm run build
       - run: npm pack --dry-run
-      - run: npm publish --access public
+      - name: npm publish
         env:
-          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+          RAW_NPM_TOKEN: ${{ secrets.NPM_TOKEN }}
+        run: |
+          NODE_AUTH_TOKEN="$(printf '%s' "$RAW_NPM_TOKEN" | grep -oE 'npm_[A-Za-z0-9]{20,}' | head -n1)"
+          if [ -z "$NODE_AUTH_TOKEN" ]; then echo "Token npm_ não encontrado no segredo NPM_TOKEN"; exit 1; fi
+          echo "::add-mask::$NODE_AUTH_TOKEN"
+          export NODE_AUTH_TOKEN
+          npm whoami
+          npm publish --access public
