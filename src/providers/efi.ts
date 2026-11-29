@@ -9,7 +9,7 @@ function efiClient() {
   let token: { value: string; exp: number } | null = null;
 
   const getAgent = () =>
-    (agent ??= new Agent({ connect: { pfx: readFileSync(config.efi.certPath), passphrase: config.efi.certPassphrase } }));
+    (agent ??= new Agent({ connect: { pfx: config.efi.certBase64 ? Buffer.from(config.efi.certBase64, 'base64') : readFileSync(config.efi.certPath), passphrase: config.efi.certPassphrase } }));
 
   async function auth(): Promise<string> {
     if (token && token.exp > Date.now() + 30_000) return token.value;

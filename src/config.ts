@@ -12,6 +12,8 @@ export const config = {
     clientId: process.env.EFI_CLIENT_ID ?? '',
     clientSecret: process.env.EFI_CLIENT_SECRET ?? '',
     certPath: process.env.EFI_CERT_PATH ?? '',
+    /** certificado .p12 em base64 (alternativa ao arquivo; ideal no Railway) */
+    certBase64: process.env.EFI_CERT_BASE64 ?? '',
     certPassphrase: process.env.EFI_CERT_PASSPHRASE ?? '',
     sandbox: process.env.EFI_SANDBOX === 'true',
   },
