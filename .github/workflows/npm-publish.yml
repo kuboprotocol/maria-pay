@@ -1,0 +1,35 @@
+name: Publicar no npm
+
+on:
+  workflow_dispatch:
+    inputs:
+      package:
+        description: "Pacote (mcp ou sdk)"
+        required: true
+        type: choice
+        options:
+          - mcp
+          - sdk
+
+permissions:
+  contents: read
+  id-token: write
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: packages/${{ inputs.package }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          registry-url: https://registry.npmjs.org
+      - run: npm install --no-audit --no-fund
+      - run: npm run build
+      - run: npm pack --dry-run
+      - run: npm publish --access public --provenance
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
