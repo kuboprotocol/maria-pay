@@ -13,14 +13,14 @@ const pix = await sp.pix.create({ amount: 1990, description: 'Plano Pro' }); // 
 
 ---
 
-## 💰 Taxas: 5% abaixo do AbacatePay
+## 💰 Taxas
 
 | Método | AbacatePay | **SniperPay** | Quando cobra |
 |---|---|---|---|
-| Pix | R$ 0,80 | **R$ 0,76** | só se pago |
-| Boleto (e cada parcela do carnê) | R$ 2,50 | **R$ 2,37** | só se pago |
+| Pix | R$ 0,80 | **R$ 0,81** | só se pago |
+| Boleto (e cada parcela do carnê) | R$ 2,50 | **R$ 2,55** | só se pago |
 
-Sem mensalidade. A taxa já vem em cada cobrança (`fee` e `netAmount`) e no saldo (`GET /v1/merchant/balance`). Dá para ajustar com `FEE_PIX_CENTS` e `FEE_BOLETO_CENTS`.
+Taxa fixa 2% acima da referência do AbacatePay, sem mensalidade. A taxa já vem em cada cobrança (`fee` e `netAmount`) e no saldo (`GET /v1/merchant/balance`). Dá para ajustar com `FEE_PIX_CENTS` e `FEE_BOLETO_CENTS`.
 
 ---
 

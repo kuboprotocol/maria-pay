@@ -117,7 +117,7 @@ export class SniperPay {
     simulatePayment: (id: string) => this.req<Charge>('POST', `/v1/boletos/${id}/simulate-payment`),
   };
 
-  fees = () => this.req<{ method: string; sniperpay: number; abacatepay: number; savingPercent: number }[]>('GET', '/v1/fees');
+  fees = () => this.req<{ method: string; sniperpay: number; abacatepay: number; differencePercent: number }[]>('GET', '/v1/fees');
   balance = () => this.req<{ paidCount: number; gross: number; fees: number; net: number; pendingCount: number; pendingAmount: number }>('GET', '/v1/merchant/balance');
 
   webhooks = {

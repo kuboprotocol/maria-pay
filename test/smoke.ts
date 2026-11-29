@@ -24,8 +24,8 @@ assert.equal(barcodeToLine('00193373700000001000500940144816060680935031'), '001
 assert.deepEqual(splitInstallments(1000, 3), [334, 333, 333]);
 assert.equal(addMonths('2026-01-31', 1), '2026-02-28');
 assert.ok(isCPF('529.982.247-25') && !isCPF('111.111.111-11') && isCNPJ('65.822.139/0001-66'));
-assert.equal(FEES.pix, 76); assert.equal(FEES.boleto, 237);
-assert.ok(FEES.pix <= ABACATEPAY_FEES.pix * 0.95 && FEES.boleto <= ABACATEPAY_FEES.boleto * 0.95);
+assert.equal(FEES.pix, 81); assert.equal(FEES.boleto, 255);
+assert.ok(FEES.pix <= ABACATEPAY_FEES.pix * 1.02 && FEES.boleto <= ABACATEPAY_FEES.boleto * 1.02);
 console.log('✔ Unidades: BR Code, boleto FEBRABAN, CPF/CNPJ, taxas');
 
 // ---------- servidor ----------
@@ -48,7 +48,7 @@ const { secret } = await sp.webhooks.setUrl('http://localhost:4011/hook');
 
 // taxas
 const fees = await sp.fees();
-assert.equal(fees.find(f => f.method === 'pix')!.savingPercent, 5);
+assert.equal(fees.find(f => f.method === 'boleto')!.differencePercent, 2);
 console.log('✔ Taxas:', fees.map(f => `${f.method} R$ ${(f.sniperpay / 100).toFixed(2)} (Abacate R$ ${(f.abacatepay / 100).toFixed(2)})`).join(' · '));
 
 // chaves Pix
@@ -66,7 +66,7 @@ console.log('✔ QR Pix com valor fixo');
 
 // cobrança Pix
 const charge = await sp.pix.create({ amount: 1000, description: 'Plano KUBO Vibe', metadata: { pedido: 42 } });
-assert.equal(charge.status, 'PENDING'); assert.equal(charge.fee, 76); assert.equal(charge.netAmount, 924);
+assert.equal(charge.status, 'PENDING'); assert.equal(charge.fee, 81); assert.equal(charge.netAmount, 919);
 assert.ok(isValidBrCode(charge.brCode!) && charge.brCode!.includes('financeiro@kuboprotocol.org'));
 await assert.rejects(sp.pix.create({ amount: 50 }), /mínimo/);
 assert.equal((await sp.pix.simulatePayment(charge.id)).status, 'PAID');
@@ -78,7 +78,7 @@ const customer = { name: 'Maria Silva', taxId: '529.982.247-25', email: 'maria@x
 await assert.rejects(sp.boletos.create({ amount: 5000, dueDate: due, description: 'x', customer: { ...customer, taxId: '123' } }), /CPF ou CNPJ/);
 await assert.rejects(sp.boletos.create({ amount: 5000, dueDate: '2020-01-01', description: 'x', customer }), /passado/);
 const bol = await sp.boletos.create({ amount: 15000, dueDate: due, description: 'Mensalidade', customer, finePercent: 2, interestMonthly: 1 });
-assert.equal(bol.kind, 'boleto'); assert.equal(bol.fee, 237);
+assert.equal(bol.kind, 'boleto'); assert.equal(bol.fee, 255);
 assert.ok(isValidBarcode(bol.boleto!.barcode)); assert.equal(bol.boleto!.digitableLine, barcodeToLine(bol.boleto!.barcode));
 assert.ok(bol.boleto!.barcode.slice(9, 19) === '0000015000');
 assert.ok(isValidBrCode(bol.brCode!)); // boleto híbrido: também paga com Pix
@@ -101,8 +101,8 @@ console.log('✔ Carnê 12x criado; parcela 1 paga');
 const bal = await sp.balance();
 assert.equal(bal.paidCount, 2);
 assert.equal(bal.gross, 1000 + 10000);
-assert.equal(bal.fees, 76 + 237);
-assert.equal(bal.net, 11000 - 313);
+assert.equal(bal.fees, 81 + 255);
+assert.equal(bal.net, 11000 - 336);
 console.log(`✔ Saldo: bruto R$ ${bal.gross / 100} · taxas R$ ${bal.fees / 100} · líquido R$ ${bal.net / 100}`);
 
 // webhooks
