@@ -1,0 +1,56 @@
+export interface CreatePixInput {
+  txid: string;
+  amountCents: number;
+  description?: string;
+  expiresIn: number; // segundos
+  payer?: { name?: string; taxId?: string };
+  /** chave Pix recebedora (padrão: PIX_KEY) */
+  pixKey?: string;
+}
+
+export interface PixProvider {
+  name: string;
+  /** tamanho do txid exigido pelo provedor */
+  txidLength: number;
+  createCharge(input: CreatePixInput): Promise<{ brCode: string }>;
+  /** consulta o status real no PSP (null = provedor não confirma automaticamente) */
+  getStatus(txid: string): Promise<{ paid: boolean; endToEndId?: string } | null>;
+  /** cria uma chave Pix aleatória (EVP) no PSP, se suportado */
+  createRandomKey?(): Promise<string>;
+}
+
+export interface BoletoCustomer { name: string; taxId: string; email?: string; cellphone?: string }
+
+export interface BoletoResult {
+  providerChargeId: string;
+  amount: number;
+  dueDate: string;
+  barcode: string;
+  digitableLine: string;
+  pdfUrl: string | null;
+  brCode: string | null; // Pix do boleto híbrido (bolepix), quando o PSP oferece
+}
+
+export interface BoletoInput {
+  customId: string;
+  amountCents: number;
+  dueDate: string; // YYYY-MM-DD
+  description: string;
+  customer: BoletoCustomer;
+  finePercent?: number;      // multa após vencimento (%)
+  interestMonthly?: number;  // juros ao mês (%)
+}
+
+export interface CarnetInput extends Omit<BoletoInput, 'amountCents' | 'dueDate'> {
+  totalCents: number;
+  installments: number;
+  firstDueDate: string;
+}
+
+export interface BoletoProvider {
+  name: string;
+  createBoleto(i: BoletoInput): Promise<BoletoResult>;
+  createCarnet(i: CarnetInput): Promise<{ carnetId: string; pdfUrl: string | null; parcels: BoletoResult[] }>;
+  getStatus(providerChargeId: string): Promise<{ paid: boolean } | null>;
+  cancel?(providerChargeId: string): Promise<void>;
+}

@@ -1,0 +1,386 @@
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { Hono, type Context } from 'hono';
+import { cors } from 'hono/cors';
+import QRCode from 'qrcode';
+import { z } from 'zod';
+import { buildStaticBrCode } from './brcode.js';
+import { checkoutPage } from './checkout.js';
+import { config } from './config.js';
+import { feeFor, feeTable, type ChargeKind } from './fees.js';
+import { generateWebhookSecret, hashKey, modeOfKey, newId, rand, type Mode } from './ids.js';
+import { efiBoletoProvider, efiResolveNotification } from './providers/boleto-efi.js';
+import { testBoletoProvider } from './providers/boleto-test.js';
+import { efiProvider, registerEfiWebhook } from './providers/efi.js';
+import { staticProvider } from './providers/static.js';
+import type { BoletoProvider, BoletoResult, PixProvider } from './providers/types.js';
+import type { Charge, Store } from './store.js';
+import { isTaxId, pixKeyType, todaySP } from './validate.js';
+import { dispatchWebhook } from './webhooks.js';
+
+type Vars = { merchantId: string; mode: Mode };
+type C = Context<{ Variables: Vars }>;
+
+class HttpError extends Error { constructor(public status: 400 | 403 | 404 | 409 | 501 | 502, msg: string) { super(msg); } }
+
+export function createApp(store: Store) {
+  // ---------- Provedores ----------
+  const pix: Record<string, PixProvider> = {
+    test: staticProvider(config.pixKey || 'teste@sniperpay.dev', true),
+    static: staticProvider(),
+  };
+  const pixFor = (mode: Mode, name?: string): PixProvider => {
+    if (mode === 'test') return pix.test;
+    if ((name ?? config.pixProvider) === 'efi') return (pix.efi ??= efiProvider());
+    return pix.static;
+  };
+  const boletos: Record<string, BoletoProvider> = { test: testBoletoProvider() };
+  const boletoFor = (mode: Mode, name?: string): BoletoProvider => {
+    if (mode === 'test') return boletos.test;
+    if ((name ?? config.boletoProvider) === 'efi') return (boletos.efi ??= efiBoletoProvider());
+    throw new HttpError(501, 'Boleto em produção exige BOLETO_PROVIDER=efi');
+  };
+  const merchantKey = async (merchantId: string, mode: Mode) => (await store.listPixKeys(merchantId, mode))[0]?.key;
+
+  const app = new Hono<{ Variables: Vars }>();
+  app.use('*', cors());
+
+  const ok = (data: unknown) => ({ data, error: null });
+  const fail = (error: string) => ({ data: null, error });
+
+  app.onError((err, c) => {
+    if (err instanceof HttpError) return c.json(fail(err.message), err.status);
+    console.error(err);
+    return c.json(fail('Erro interno'), 500);
+  });
+
+  const body = async <T extends z.ZodTypeAny>(c: C, schema: T): Promise<z.infer<T>> => {
+    const r = schema.safeParse(await c.req.json().catch(() => ({})));
+    if (!r.success) throw new HttpError(400, r.error.issues.map(i => `${i.path.join('.') || 'body'}: ${i.message}`).join('; '));
+    return r.data;
+  };
+
+  const baseUrl = () => config.publicUrl.replace(/\/$/, '');
+  const brl = (cents: number) => (cents / 100).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
+
+  const view = async (ch: Charge) => ({
+    id: ch.id,
+    kind: ch.kind,
+    amount: ch.amount,
+    fee: ch.fee,
+    netAmount: ch.amount - ch.fee,
+    status: ch.status,
+    devMode: ch.mode === 'test',
+    description: ch.description,
+    brCode: ch.brCode || null,
+    brCodeBase64: ch.brCode ? await QRCode.toDataURL(ch.brCode, { margin: 1, width: 400 }) : null,
+    boleto: ch.boleto,
+    paymentUrl: `${baseUrl()}/pay/${ch.id}`,
+    customer: ch.customer,
+    metadata: ch.metadata,
+    endToEndId: ch.endToEndId,
+    expiresAt: ch.expiresAt.toISOString(),
+    paidAt: ch.paidAt?.toISOString() ?? null,
+    createdAt: ch.createdAt.toISOString(),
+  });
+
+  async function notify(ch: Charge, event: string) {
+    const m = await store.getMerchant(ch.merchantId);
+    if (m) dispatchWebhook(m, event, await view(ch));
+  }
+
+  async function markPaid(ch: Charge, endToEndId?: string) {
+    if (ch.status === 'PAID') return ch;
+    const u = await store.updateCharge(ch.id, { status: 'PAID', paidAt: new Date(), endToEndId: endToEndId ?? null });
+    await notify(u, 'charge.paid');
+    return u;
+  }
+
+  async function refresh(ch: Charge): Promise<Charge> {
+    if (ch.status !== 'PENDING') return ch;
+    if (ch.mode === 'live') {
+      if (ch.kind === 'pix') {
+        const st = await pixFor('live', ch.provider).getStatus(ch.txid).catch(() => null);
+        if (st?.paid) return markPaid(ch, st.endToEndId);
+      } else if (ch.boleto) {
+        const st = await boletoFor('live', ch.provider).getStatus(ch.boleto.providerChargeId).catch(() => null);
+        if (st?.paid) return markPaid(ch);
+      }
+    }
+    if (ch.expiresAt < new Date()) {
+      const exp = await store.updateCharge(ch.id, { status: 'EXPIRED' });
+      await notify(exp, 'charge.expired');
+      return exp;
+    }
+    return ch;
+  }
+
+  const customerSchema = z.object({
+    name: z.string().min(2).max(200).optional(),
+    email: z.string().email().optional(),
+    taxId: z.string().max(20).optional(),
+    cellphone: z.string().max(20).optional(),
+  });
+
+  // ---------- Públicas ----------
+  app.get('/', c => c.json({ name: 'SniperPay', version: '1.1.0' }));
+  app.get('/health', c => c.json({ ok: true }));
+  app.get('/fees', c => c.json(ok(feeTable())));
+
+  let logo: Buffer | null = null;
+  app.get('/logo.png', c => {
+    logo ??= readFileSync(join(process.cwd(), 'assets', 'logo-256.png'));
+    return c.body(new Uint8Array(logo), 200, { 'Content-Type': 'image/png', 'Cache-Control': 'public, max-age=86400' });
+  });
+  app.get('/pay/:id', async c => {
+    const ch = await store.getChargePublic(c.req.param('id'));
+    if (!ch) return c.text('Cobrança não encontrada', 404);
+    const fresh = await refresh(ch);
+    const qr = fresh.brCode ? await QRCode.toDataURL(fresh.brCode, { margin: 1, width: 400 }) : null;
+    return c.html(checkoutPage(fresh, qr));
+  });
+  app.get('/pay/:id/status', async c => {
+    const ch = await store.getChargePublic(c.req.param('id'));
+    if (!ch) return c.json(fail('Cobrança não encontrada'), 404);
+    return c.json(ok({ status: (await refresh(ch)).status }));
+  });
+
+  // ---------- Autenticação por API key ----------
+  app.use('/v1/*', async (c, next) => {
+    const key = c.req.header('Authorization')?.replace(/^Bearer\s+/i, '') ?? '';
+    const rec = modeOfKey(key) ? await store.findApiKey(hashKey(key)) : null;
+    if (!rec) return c.json(fail('API key inválida'), 401);
+    c.set('merchantId', rec.merchantId);
+    c.set('mode', rec.mode);
+    await next();
+  });
+
+  app.get('/v1/fees', c => c.json(ok(feeTable())));
+
+  // ---------- Chaves Pix ----------
+  app.post('/v1/pix/keys', async c => {
+    const b = await body(c, z.object({ key: z.string().max(77).optional() }));
+    const mode = c.get('mode');
+    let key: string, type: string;
+    if (b.key) {
+      const t = pixKeyType(b.key);
+      if (!t) throw new HttpError(400, 'Chave Pix inválida (CPF, CNPJ, e-mail, +55 telefone ou aleatória)');
+      key = b.key.trim(); type = t;
+    } else {
+      const p = pixFor(mode);
+      if (!p.createRandomKey) throw new HttpError(501, 'Gerar chave aleatória exige PIX_PROVIDER=efi. Ou envie { "key": "sua-chave" } para cadastrar uma existente.');
+      key = await p.createRandomKey(); type = 'evp';
+      if (mode === 'live' && p.name === 'efi' && config.publicUrl && config.pspWebhookToken) {
+        await registerEfiWebhook(`${baseUrl()}/psp/efi/${config.pspWebhookToken}`, key).catch(e => console.error('[efi webhook]', e.message));
+      }
+    }
+    const rec = { id: newId('pixkey'), merchantId: c.get('merchantId'), mode, key, type, createdAt: new Date() };
+    await store.createPixKey(rec);
+    return c.json(ok({ id: rec.id, key, type, default: true, devMode: mode === 'test', createdAt: rec.createdAt.toISOString() }), 201);
+  });
+
+  app.get('/v1/pix/keys', async c => {
+    const keys = await store.listPixKeys(c.get('merchantId'), c.get('mode'));
+    return c.json(ok(keys.map((k, i) => ({ id: k.id, key: k.key, type: k.type, default: i === 0, createdAt: k.createdAt.toISOString() }))));
+  });
+
+  // ---------- Pix com valor fixo (QR estático, reutilizável) ----------
+  app.post('/v1/pix/static', async c => {
+    const b = await body(c, z.object({ amount: z.number().int().min(1).max(100_000_000).optional(), description: z.string().max(40).optional() }));
+    const key = (await merchantKey(c.get('merchantId'), c.get('mode'))) ?? (c.get('mode') === 'test' ? config.pixKey || 'teste@sniperpay.dev' : config.pixKey);
+    if (!key) throw new HttpError(400, 'Cadastre uma chave em POST /v1/pix/keys');
+    const brCode = buildStaticBrCode({ pixKey: key, merchantName: config.merchantName, merchantCity: config.merchantCity, amountCents: b.amount, description: b.description });
+    return c.json(ok({
+      amount: b.amount ?? null, amountFormatted: b.amount ? brl(b.amount) : 'valor livre', pixKey: key, brCode,
+      brCodeBase64: await QRCode.toDataURL(brCode, { margin: 1, width: 400 }),
+      note: 'QR estático: reutilizável e sem confirmação automática. Para rastrear pagamento use POST /v1/pix/charges.',
+    }), 201);
+  });
+
+  // ---------- Cobranças Pix ----------
+  app.post('/v1/pix/charges', async c => {
+    const b = await body(c, z.object({
+      amount: z.number().int().min(100, 'mínimo R$ 1,00').max(100_000_000),
+      expiresIn: z.number().int().min(60).max(60 * 60 * 24 * 30).default(3600),
+      description: z.string().max(140).optional(),
+      customer: customerSchema.optional(),
+      metadata: z.record(z.unknown()).optional(),
+    }));
+    const mode = c.get('mode');
+    const provider = pixFor(mode);
+    const txid = rand(provider.txidLength);
+    const { brCode } = await provider.createCharge({
+      txid, amountCents: b.amount, description: b.description, expiresIn: b.expiresIn,
+      payer: { name: b.customer?.name, taxId: b.customer?.taxId },
+      pixKey: await merchantKey(c.get('merchantId'), mode),
+    });
+    const now = new Date();
+    const ch: Charge = {
+      id: newId('pix_char'), merchantId: c.get('merchantId'), mode, kind: 'pix', provider: provider.name, txid,
+      amount: b.amount, fee: feeFor('pix'), description: b.description ?? null, status: 'PENDING', brCode, boleto: null,
+      customer: b.customer ?? null, metadata: b.metadata ?? null, endToEndId: null,
+      expiresAt: new Date(now.getTime() + b.expiresIn * 1000), paidAt: null, createdAt: now,
+    };
+    await store.createCharge(ch);
+    return c.json(ok(await view(ch)), 201);
+  });
+
+  // ---------- Boletos ----------
+  const boletoBase = {
+    description: z.string().min(1).max(255),
+    customer: customerSchema.extend({
+      name: z.string().min(2).max(200),
+      taxId: z.string().refine(isTaxId, 'CPF ou CNPJ inválido'),
+    }),
+    finePercent: z.number().min(0).max(2).optional(),          // limite legal de multa: 2%
+    interestMonthly: z.number().min(0).max(10).optional(),
+    metadata: z.record(z.unknown()).optional(),
+  };
+  const dueDateSchema = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'use YYYY-MM-DD').refine(d => d >= todaySP(), 'vencimento no passado');
+
+  async function saveBoleto(c: C, r: BoletoResult, b: any, providerName: string, extra: { installment?: number; installments?: number; carnetId?: string; id?: string }) {
+    const mode = c.get('mode');
+    const id = extra.id ?? newId('bol');
+    let brCode = r.brCode ?? '';
+    if (!brCode && mode === 'test') {
+      brCode = buildStaticBrCode({ pixKey: (await merchantKey(c.get('merchantId'), mode)) ?? (config.pixKey || 'teste@sniperpay.dev'), merchantName: config.merchantName, merchantCity: config.merchantCity, amountCents: r.amount, txid: id.replace(/[^A-Za-z0-9]/g, '').slice(-25) });
+    }
+    const expires = new Date(`${r.dueDate}T23:59:59-03:00`);
+    expires.setDate(expires.getDate() + config.boletoGraceDays);
+    const ch: Charge = {
+      id, merchantId: c.get('merchantId'), mode, kind: 'boleto', provider: providerName, txid: `b${rand(24)}`,
+      amount: r.amount, fee: feeFor('boleto'), description: b.description, status: 'PENDING', brCode,
+      boleto: {
+        providerChargeId: r.providerChargeId, barcode: r.barcode, digitableLine: r.digitableLine, dueDate: r.dueDate,
+        pdfUrl: r.pdfUrl ?? `${baseUrl()}/pay/${id}`, installment: extra.installment ?? null, installments: extra.installments ?? null, carnetId: extra.carnetId ?? null,
+      },
+      customer: b.customer, metadata: b.metadata ?? null, endToEndId: null, expiresAt: expires, paidAt: null, createdAt: new Date(),
+    };
+    await store.createCharge(ch);
+    return ch;
+  }
+
+  app.post('/v1/boletos', async c => {
+    const b = await body(c, z.object({ ...boletoBase, amount: z.number().int().min(500, 'mínimo R$ 5,00').max(100_000_000), dueDate: dueDateSchema }));
+    const provider = boletoFor(c.get('mode'));
+    const id = newId('bol');
+    const r = await provider.createBoleto({ customId: id, amountCents: b.amount, dueDate: b.dueDate, description: b.description, customer: b.customer as any, finePercent: b.finePercent, interestMonthly: b.interestMonthly });
+    return c.json(ok(await view(await saveBoleto(c, r, b, provider.name, { id }))), 201);
+  });
+
+  // Boleto parcelado (carnê)
+  app.post('/v1/boletos/carne', async c => {
+    const b = await body(c, z.object({
+      ...boletoBase,
+      totalAmount: z.number().int().max(1_000_000_000),
+      installments: z.number().int().min(2).max(24),
+      firstDueDate: dueDateSchema,
+    }).refine(v => v.totalAmount / v.installments >= 500, 'cada parcela precisa ser de no mínimo R$ 5,00'));
+    const provider = boletoFor(c.get('mode'));
+    const carnetCustomId = newId('car');
+    const r = await provider.createCarnet({ customId: carnetCustomId, totalCents: b.totalAmount, installments: b.installments, firstDueDate: b.firstDueDate, description: b.description, customer: b.customer as any, finePercent: b.finePercent, interestMonthly: b.interestMonthly });
+    const parcels: Charge[] = [];
+    for (const [i, p] of r.parcels.entries()) {
+      parcels.push(await saveBoleto(c, p, { ...b, description: `${b.description} (${i + 1}/${r.parcels.length})` }, provider.name, { installment: i + 1, installments: r.parcels.length, carnetId: r.carnetId }));
+    }
+    return c.json(ok({
+      carnetId: r.carnetId,
+      totalAmount: b.totalAmount,
+      installments: parcels.length,
+      pdfUrl: r.pdfUrl,
+      parcels: await Promise.all(parcels.map(view)),
+    }), 201);
+  });
+
+  app.get('/v1/boletos/carne/:carnetId', async c => {
+    const list = await store.listCharges(c.get('merchantId'), c.get('mode'), { kind: 'boleto', carnetId: c.req.param('carnetId'), limit: 100 });
+    if (!list.length) throw new HttpError(404, 'Carnê não encontrado');
+    const fresh = await Promise.all(list.map(refresh));
+    fresh.sort((a, b) => (a.boleto!.installment ?? 0) - (b.boleto!.installment ?? 0));
+    return c.json(ok({
+      carnetId: c.req.param('carnetId'),
+      totalAmount: fresh.reduce((s, x) => s + x.amount, 0),
+      paidInstallments: fresh.filter(x => x.status === 'PAID').length,
+      installments: fresh.length,
+      parcels: await Promise.all(fresh.map(view)),
+    }));
+  });
+
+  // ---------- Rotas comuns (Pix e boleto) ----------
+  const mountCommon = (prefix: string, kind: ChargeKind) => {
+    app.get(prefix, async c => {
+      const limit = Math.min(Number(c.req.query('limit') ?? 20) || 20, 100);
+      return c.json(ok(await Promise.all((await store.listCharges(c.get('merchantId'), c.get('mode'), { kind, limit })).map(view))));
+    });
+    const load = async (c: C) => {
+      const ch = await store.getCharge(c.req.param('id')!, c.get('merchantId'));
+      if (!ch || ch.kind !== kind) throw new HttpError(404, 'Cobrança não encontrada');
+      return ch;
+    };
+    app.get(`${prefix}/:id`, async c => c.json(ok(await view(await refresh(await load(c))))));
+    app.post(`${prefix}/:id/simulate-payment`, async c => {
+      if (c.get('mode') !== 'test') throw new HttpError(403, 'Disponível apenas com chave sp_test_');
+      const ch = await load(c);
+      if (ch.status !== 'PENDING') throw new HttpError(409, `Cobrança está ${ch.status}`);
+      return c.json(ok(await view(await markPaid(ch, kind === 'pix' ? `E${rand(31)}` : undefined))));
+    });
+    app.post(`${prefix}/:id/cancel`, async c => {
+      const ch = await load(c);
+      if (ch.status !== 'PENDING') throw new HttpError(409, `Cobrança está ${ch.status}`);
+      if (ch.mode === 'live' && ch.kind === 'boleto' && ch.boleto) await boletoFor('live', ch.provider).cancel?.(ch.boleto.providerChargeId);
+      const u = await store.updateCharge(ch.id, { status: 'CANCELLED' });
+      await notify(u, 'charge.cancelled');
+      return c.json(ok(await view(u)));
+    });
+  };
+  mountCommon('/v1/pix/charges', 'pix');
+  mountCommon('/v1/boletos', 'boleto');
+
+  // ---------- Lojista ----------
+  app.put('/v1/merchant/webhook', async c => {
+    const b = await body(c, z.object({ url: z.string().url().nullable() }));
+    const m = await store.getMerchant(c.get('merchantId'));
+    const secret = m?.webhookSecret ?? generateWebhookSecret();
+    await store.updateMerchantWebhook(c.get('merchantId'), b.url, secret);
+    return c.json(ok({ url: b.url, secret }));
+  });
+
+  app.get('/v1/merchant/balance', async c => {
+    const s = await store.summary(c.get('merchantId'), c.get('mode'));
+    return c.json(ok({ ...s, grossFormatted: brl(s.gross), feesFormatted: brl(s.fees), netFormatted: brl(s.net) }));
+  });
+
+  // ---------- Webhooks de entrada dos PSPs ----------
+  const checkToken = (c: Context) => {
+    if (!config.pspWebhookToken || c.req.param('token') !== config.pspWebhookToken) throw new HttpError(403, 'forbidden');
+  };
+
+  app.post('/psp/efi/:token/pix', async c => {
+    checkToken(c);
+    const b = (await c.req.json().catch(() => ({}))) as { pix?: { txid?: string; endToEndId?: string }[] };
+    for (const p of b.pix ?? []) {
+      if (!p.txid) continue;
+      const ch = await store.getChargeByTxid(p.txid);
+      if (!ch || ch.status !== 'PENDING') continue;
+      const st = await pixFor('live', ch.provider).getStatus(ch.txid); // confirma no PSP
+      if (st?.paid) await markPaid(ch, st.endToEndId ?? p.endToEndId);
+    }
+    return c.json({ ok: true });
+  });
+  app.post('/psp/efi/:token', c => { checkToken(c); return c.json({ ok: true }); });
+
+  app.post('/psp/efi-boleto/:token', async c => {
+    checkToken(c);
+    const form = await c.req.parseBody().catch(() => ({} as Record<string, unknown>));
+    const notification = String(form.notification ?? '');
+    if (!notification) return c.json({ ok: true });
+    for (const ev of await efiResolveNotification(notification)) {
+      if (!ev.paid) continue;
+      const ch = await store.getChargeByProviderId(ev.chargeId);
+      if (ch && ch.status === 'PENDING') await markPaid(ch);
+    }
+    return c.json({ ok: true });
+  });
+
+  return app;
+}
