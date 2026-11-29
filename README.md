@@ -2,7 +2,7 @@
 
 # 🎯 SniperPay
 
-**Gateway Pix com integração em 3 linhas.** Um produto KUBO Protocol, no mesmo estilo do AbacatePay: uma API key, um endpoint e um webhook.
+**Gateway Pix e boleto com integração em 3 linhas.** Um produto KUBO Protocol: uma API key, um endpoint e um webhook.
 
 ```ts
 import SniperPay from 'sniperpay';
@@ -15,12 +15,12 @@ const pix = await sp.pix.create({ amount: 1990, description: 'Plano Pro' }); // 
 
 ## 💰 Taxas
 
-| Método | AbacatePay | **SniperPay** | Quando cobra |
-|---|---|---|---|
-| Pix | R$ 0,80 | **R$ 0,81** | só se pago |
-| Boleto (e cada parcela do carnê) | R$ 2,50 | **R$ 2,55** | só se pago |
+| Método | Taxa | Quando cobra |
+|---|---|---|
+| Pix | **R$ 0,81** | só se pago |
+| Boleto (e cada parcela do carnê) | **R$ 2,55** | só se pago |
 
-Taxa fixa 2% acima da referência do AbacatePay, sem mensalidade. A taxa já vem em cada cobrança (`fee` e `netAmount`) e no saldo (`GET /v1/merchant/balance`). Dá para ajustar com `FEE_PIX_CENTS` e `FEE_BOLETO_CENTS`.
+Taxa fixa por transação paga, sem mensalidade. A taxa já vem em cada cobrança (`fee` e `netAmount`) e no saldo (`GET /v1/merchant/balance`). Dá para ajustar com `FEE_PIX_CENTS` e `FEE_BOLETO_CENTS`.
 
 ---
 
@@ -89,6 +89,7 @@ Base: `https://SEU_HOST` · Header: `Authorization: Bearer sp_test_...` · Respo
 | `GET` | `/v1/boletos/:id` · `.../cancel` · `.../simulate-payment` | Consultar, cancelar e simular |
 | `GET` | `/v1/merchant/balance` | Bruto, taxas e líquido |
 | `GET` | `/v1/fees` | Tabela de taxas |
+| `GET` | `/docs` | Painel de documentação |
 | `PUT` | `/v1/merchant/webhook` | Define a URL do webhook e devolve o `secret` |
 | `GET` | `/pay/:id` | **Página pública de pagamento** com a marca (QR, copia e cola, contador e atualização automática). Vem em `paymentUrl` |
 

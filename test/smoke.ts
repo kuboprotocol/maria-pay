@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import { createApp } from '../src/app.js';
 import { addMonths, barcodeToLine, dueFactor, isValidBarcode, mod10, splitInstallments } from '../src/boleto.js';
 import { buildStaticBrCode, crc16, isValidBrCode } from '../src/brcode.js';
-import { ABACATEPAY_FEES, FEES } from '../src/fees.js';
+import { FEES } from '../src/fees.js';
 import { generateApiKey, generateWebhookSecret, hashKey, newId } from '../src/ids.js';
 import { MemoryStore } from '../src/store.js';
 import { isCNPJ, isCPF, todaySP } from '../src/validate.js';
@@ -25,7 +25,6 @@ assert.deepEqual(splitInstallments(1000, 3), [334, 333, 333]);
 assert.equal(addMonths('2026-01-31', 1), '2026-02-28');
 assert.ok(isCPF('529.982.247-25') && !isCPF('111.111.111-11') && isCNPJ('65.822.139/0001-66'));
 assert.equal(FEES.pix, 81); assert.equal(FEES.boleto, 255);
-assert.ok(FEES.pix <= ABACATEPAY_FEES.pix * 1.02 && FEES.boleto <= ABACATEPAY_FEES.boleto * 1.02);
 console.log('✔ Unidades: BR Code, boleto FEBRABAN, CPF/CNPJ, taxas');
 
 // ---------- servidor ----------
@@ -48,8 +47,9 @@ const { secret } = await sp.webhooks.setUrl('http://localhost:4011/hook');
 
 // taxas
 const fees = await sp.fees();
-assert.equal(fees.find(f => f.method === 'boleto')!.differencePercent, 2);
-console.log('✔ Taxas:', fees.map(f => `${f.method} R$ ${(f.sniperpay / 100).toFixed(2)} (Abacate R$ ${(f.abacatepay / 100).toFixed(2)})`).join(' · '));
+assert.equal(fees.find(f => f.method === 'boleto')!.fee, 255);
+assert.ok(!JSON.stringify(fees).toLowerCase().includes('abacate'));
+console.log('✔ Taxas:', fees.map(f => `${f.method} ${f.feeFormatted}`).join(' · '));
 
 // chaves Pix
 const k = await sp.pix.keys.create();
@@ -118,7 +118,9 @@ assert.ok(pPix.includes('Pagamento confirmado'));
 const pBol = await fetch(`http://localhost:4010/pay/${car.parcels[1].id}`).then(r => r.text());
 assert.ok(pBol.includes('Parcela 2 de 12') && pBol.includes('Linha digitável') && pBol.includes('ou pague na hora com Pix'));
 assert.equal((await fetch('http://localhost:4010/logo.png')).headers.get('content-type'), 'image/png');
-console.log('✔ Checkout Pix e boleto com a logo');
+const docs = await fetch('http://localhost:4010/docs').then(r => r.text());
+assert.ok(docs.includes('R$\u00a00,81') && docs.includes('R$\u00a02,55') && !/desconto|abacate/i.test(docs));
+console.log('✔ Checkout Pix e boleto com a logo · /docs com taxas reais');
 
 // cancelamento
 const c2 = await sp.pix.create({ amount: 500 });

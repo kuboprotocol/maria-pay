@@ -7,6 +7,7 @@ import { z } from 'zod';
 import { buildStaticBrCode } from './brcode.js';
 import { adminRoutes } from './admin.js';
 import { checkoutPage } from './checkout.js';
+import { docsPage } from './docs.js';
 import { config } from './config.js';
 import { feeFor, feeTable, type ChargeKind } from './fees.js';
 import { generateWebhookSecret, hashKey, modeOfKey, newId, rand, type Mode } from './ids.js';
@@ -127,6 +128,7 @@ export function createApp(store: Store) {
   app.get('/', c => c.json({ name: 'SniperPay', version: '1.1.0' }));
   app.get('/health', c => c.json({ ok: true }));
   app.get('/fees', c => c.json(ok(feeTable())));
+  app.get('/docs', c => c.html(docsPage(baseUrl())));
 
   let logo: Buffer | null = null;
   app.get('/logo.png', c => {
