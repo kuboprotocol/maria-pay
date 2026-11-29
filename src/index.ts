@@ -24,7 +24,8 @@ async function main() {
   serve({ fetch: createApp(store, { allowInsecureWebhooks: config.allowInsecureWebhooks || !config.databaseUrl }).fetch, port: config.port }, info =>
     console.log(`🎯 SniperPay rodando em http://localhost:${info.port} — produção: Pix ${config.pixProvider}, boleto ${config.boletoProvider}` +
       (config.pixProvider === 'cora' || config.boletoProvider === 'cora' ? ` (Cora ${config.cora.env})` : '') +
-      (config.pixProvider === 'inter' || config.boletoProvider === 'inter' ? ` (Inter ${config.inter.env})` : '')),
+      (config.pixProvider === 'inter' || config.boletoProvider === 'inter' ? ` (Inter ${config.inter.env})` : '') +
+      (config.pixProvider === 'woovi' || config.boletoProvider === 'woovi' ? ` (Woovi ${config.woovi.env})` : '')),
   );
   if (config.pspProvider && (process.env.PIX_PROVIDER || process.env.BOLETO_PROVIDER) && (config.pixProvider !== config.pspProvider || config.boletoProvider !== config.pspProvider)) {
     console.warn(`⚠️  PSP_PROVIDER=${config.pspProvider}, mas PIX_PROVIDER/BOLETO_PROVIDER definidos têm prioridade (Pix ${config.pixProvider}, boleto ${config.boletoProvider}).`);

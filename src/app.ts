@@ -15,6 +15,7 @@ import { testBoletoProvider } from './providers/boleto-test.js';
 import { efiProvider, registerEfiWebhook } from './providers/efi.js';
 import { coraBoletoProvider, coraClient, coraPixProvider, type CoraClient } from './providers/cora.js';
 import { interBoletoProvider, interClient, interPixProvider, type InterClient } from './providers/inter.js';
+import { verifyWooviWebhook, wooviBoletoProvider, wooviClient, wooviPixProvider, type WooviClient } from './providers/woovi.js';
 import { staticProvider } from './providers/static.js';
 import type { BoletoProvider, BoletoResult, PixProvider } from './providers/types.js';
 import type { Charge, Store } from './store.js';
@@ -37,6 +38,8 @@ export interface AppOptions {
   coraClient?: CoraClient;
   /** cliente do Inter já montado (os testes passam um com fetch falso) */
   interClient?: InterClient;
+  /** cliente da Woovi já montado (os testes passam um com fetch falso) */
+  wooviClient?: WooviClient;
 }
 
 export function createApp(store: Store, opts: AppOptions = {}) {
@@ -50,12 +53,15 @@ export function createApp(store: Store, opts: AppOptions = {}) {
   const getCora = () => (cora ??= coraClient());
   let inter: InterClient | null = opts.interClient ?? null;
   const getInter = () => (inter ??= interClient());
+  let woovi: WooviClient | null = opts.wooviClient ?? null;
+  const getWoovi = () => (woovi ??= wooviClient());
   const pixFor = (mode: Mode, name?: string): PixProvider => {
     if (mode === 'test') return pix.test;
     const n = name ?? config.pixProvider;
     if (n === 'efi') return (pix.efi ??= efiProvider());
     if (n === 'cora') return (pix.cora ??= coraPixProvider(getCora()));
     if (n === 'inter') return (pix.inter ??= interPixProvider(getInter()));
+    if (n === 'woovi') return (pix.woovi ??= wooviPixProvider(getWoovi()));
     return pix.static;
   };
   const boletos: Record<string, BoletoProvider> = { test: testBoletoProvider() };
@@ -65,12 +71,14 @@ export function createApp(store: Store, opts: AppOptions = {}) {
     if (n === 'efi') return (boletos.efi ??= efiBoletoProvider());
     if (n === 'cora') return (boletos.cora ??= coraBoletoProvider(getCora()));
     if (n === 'inter') return (boletos.inter ??= interBoletoProvider(getInter()));
-    throw new HttpError(501, 'Boleto em produção exige BOLETO_PROVIDER=inter, cora ou efi');
+    if (n === 'woovi') return (boletos.woovi ??= wooviBoletoProvider(getWoovi()));
+    throw new HttpError(501, 'Boleto em produção exige BOLETO_PROVIDER=inter, woovi, cora ou efi');
   };
-  /** Pagamento simulado no PSP: só com chave live apontando para o ambiente de testes do PSP (stage da Cora, sandbox do Inter). */
+  /** Pagamento simulado no PSP: só com chave live apontando para o ambiente de testes do PSP (stage da Cora, sandbox do Inter e da Woovi). */
   const testEnv = (name: string) =>
     name === 'cora' ? (opts.coraClient?.env ?? config.cora.env) === 'stage'
     : name === 'inter' ? (opts.interClient?.env ?? config.inter.env) === 'sandbox'
+    : name === 'woovi' ? (opts.wooviClient?.env ?? config.woovi.env) === 'sandbox'
     : false;
   const liveSimulation = () => testEnv(config.pixProvider) || testEnv(config.boletoProvider);
   async function simulateLive(ch: Charge): Promise<Charge> {
@@ -524,6 +532,42 @@ export function createApp(store: Store, opts: AppOptions = {}) {
   };
   app.post('/psp/inter/:token', interHook);
   app.post('/psp/inter/:token/:kind', interHook); // /pix e /cobranca
+
+  // Woovi: { event: 'OPENPIX:CHARGE_COMPLETED', charge: { correlationID, status, ... }, pix?: { endToEndId }, boleto? }.
+  // Assinado em x-webhook-signature (RSA-SHA256 do corpo cru, chave pública da Woovi): sem assinatura válida, 401 e nada muda.
+  // Mesmo assinado, a cobrança é consultada na Woovi antes da baixa. Responde 200 na hora e processa em seguida.
+  const wooviSeen = new Set<string>();
+  async function onWooviPaid(b: any) {
+    const corr = String(b?.charge?.correlationID ?? '');
+    if (!corr) return;
+    const ch = (await store.getChargeByTxid(corr)) ?? (await store.getChargeByProviderId(corr));
+    if (!ch || ch.provider !== 'woovi' || ch.mode !== 'live') return;
+    if (ch.status !== 'PENDING' && ch.status !== 'EXPIRED') return; // pago depois de expirar: o dinheiro entrou
+    if (ch.kind === 'pix') {
+      const st = await pixFor('live', 'woovi').getStatus(ch.txid);
+      if (st?.paid) await markPaid(ch, st.endToEndId ?? b?.pix?.endToEndId ?? undefined);
+    } else if (ch.boleto) {
+      const st = await boletoFor('live', 'woovi').getStatus(ch.boleto.providerChargeId);
+      if (st?.paid) await markPaid(ch);
+    }
+  }
+  app.post('/psp/woovi/:token', async c => {
+    checkToken(c);
+    const raw = await c.req.text();
+    let b: any = null;
+    try { b = JSON.parse(raw); } catch { /* corpo inválido */ }
+    if (b?.evento === 'teste_webhook') return c.json({ ok: true }); // chamada de teste da Woovi ao cadastrar
+    if (!(await verifyWooviWebhook(raw, c.req.header('x-webhook-signature') ?? '', getWoovi()))) return c.json({ ok: false, error: 'assinatura inválida' }, 401);
+    const event = String(b?.event ?? '');
+    const key = `${event}:${b?.charge?.correlationID ?? ''}:${b?.charge?.status ?? ''}`;
+    if (/CHARGE_COMPLETED/.test(event) && !wooviSeen.has(key)) {
+      const job = onWooviPaid(b)
+        .then(() => { if (wooviSeen.size > 10_000) wooviSeen.clear(); wooviSeen.add(key); })
+        .catch(e => console.error('[woovi webhook]', (e as Error).message));
+      pendingPsp.add(job); job.finally(() => pendingPsp.delete(job));
+    }
+    return c.json({ ok: true });
+  });
 
   app.post('/psp/efi-boleto/:token', async c => {
     checkToken(c);

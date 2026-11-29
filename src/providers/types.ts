@@ -19,7 +19,9 @@ export interface PixProvider {
   /** cria uma chave Pix aleatória (EVP) no PSP, se suportado */
   createRandomKey?(): Promise<string>;
   /** devolução (reembolso) de um Pix recebido, se suportado pelo PSP */
-  refund?(input: { endToEndId: string; refundId: string; amountCents: number; reason?: string }): Promise<{ providerId: string; status: 'COMPLETE' | 'PROCESSING' }>;
+  refund?(input: { endToEndId: string; refundId: string; amountCents: number; reason?: string; txid?: string }): Promise<{ providerId: string; status: 'COMPLETE' | 'PROCESSING' }>;
+  /** reembolso pela cobrança (txid), sem precisar do endToEndId (Woovi) */
+  refundByTxid?: boolean;
   /** cancela a cobrança no PSP, se suportado */
   cancel?(txid: string): Promise<void>;
   /** paga a cobrança no ambiente de testes do PSP (ex.: stage da Cora), se houver */

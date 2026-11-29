@@ -460,10 +460,10 @@ export function createV2(d: V2Deps) {
       let providerId: string | null = null;
       if (ch.mode === 'live') {
         const p = d.pixFor('live', ch.provider);
-        if (!p.refund) throw bad(p.name === 'cora' ? 'Reembolso indisponível para este provedor no momento.' : 'Reembolso automático exige PIX_PROVIDER=inter ou efi. Faça a devolução pelo app do seu banco.');
-        if (!ch.endToEndId) throw bad('Não foi possível identificar o Pix desta cobrança para reembolso. Entre em contato com o suporte.');
+        if (!p.refund) throw bad(p.name === 'cora' ? 'Reembolso indisponível para este provedor no momento.' : 'Reembolso automático exige PIX_PROVIDER=inter, woovi ou efi. Faça a devolução pelo app do seu banco.');
+        if (!ch.endToEndId && !p.refundByTxid) throw bad('Não foi possível identificar o Pix desta cobrança para reembolso. Entre em contato com o suporte.');
         try {
-          const r = await p.refund({ endToEndId: ch.endToEndId, refundId, amountCents: ch.amount, reason });
+          const r = await p.refund({ endToEndId: ch.endToEndId ?? '', refundId, amountCents: ch.amount, reason, txid: ch.txid });
           status = r.status; providerId = r.providerId;
         } catch (e) {
           console.error(`[refund] ${ch.id}: o banco recusou a devolução:`, (e as Error).message);

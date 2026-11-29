@@ -5,11 +5,14 @@ const coraReady = !!(env.CORA_CLIENT_ID && (env.CORA_CERT_BASE64 || env.CORA_CER
 
 /** Inter configurado: client_id, client_secret, certificado e chave (base64 ou caminho do arquivo). */
 const interReady = !!(env.INTER_CLIENT_ID && env.INTER_CLIENT_SECRET && (env.INTER_CERT_BASE64 || env.INTER_CERT_PATH) && (env.INTER_KEY_BASE64 || env.INTER_KEY_PATH));
-const autoPsp = interReady ? 'inter' : coraReady ? 'cora' : undefined;
+/** Woovi configurada: só o AppID. */
+const wooviReady = !!env.WOOVI_APP_ID?.trim();
+const autoPsp = interReady ? 'inter' : wooviReady ? 'woovi' : coraReady ? 'cora' : undefined;
 
 /**
  * Provedor de cada meio de pagamento em produção. Ordem: PIX_PROVIDER / BOLETO_PROVIDER, depois PSP_PROVIDER
- * (vale para os dois), depois Inter ou Cora se as credenciais estiverem no ambiente (Inter primeiro), e por fim static / none.
+ * (vale para os dois), depois Inter, Woovi ou Cora se as credenciais estiverem no ambiente (nessa ordem), e por fim static / none.
+ * Com PSP_PROVIDER vazio, preencher as INTER_* faz o Inter passar na frente da Woovi sem mudar código.
  */
 const psp = env.PSP_PROVIDER?.trim().toLowerCase() || undefined;
 
@@ -17,8 +20,8 @@ export const config = {
   port: Number(env.PORT ?? 3000),
   databaseUrl: env.DATABASE_URL,
   pspProvider: psp,
-  pixProvider: (env.PIX_PROVIDER?.trim().toLowerCase() || psp || autoPsp || 'static') as 'static' | 'efi' | 'cora' | 'inter',
-  boletoProvider: (env.BOLETO_PROVIDER?.trim().toLowerCase() || psp || autoPsp || 'none') as 'none' | 'efi' | 'cora' | 'inter',
+  pixProvider: (env.PIX_PROVIDER?.trim().toLowerCase() || psp || autoPsp || 'static') as 'static' | 'efi' | 'cora' | 'inter' | 'woovi',
+  boletoProvider: (env.BOLETO_PROVIDER?.trim().toLowerCase() || psp || autoPsp || 'none') as 'none' | 'efi' | 'cora' | 'inter' | 'woovi',
   /** dias após o vencimento em que o boleto ainda é acompanhado antes de virar EXPIRED */
   boletoGraceDays: Number(process.env.BOLETO_GRACE_DAYS ?? 30),
   pixKey: process.env.PIX_KEY ?? '',
@@ -58,6 +61,14 @@ export const config = {
     pixKey: env.INTER_PIX_KEY?.trim() ?? '',
     /** conta corrente (header x-conta-corrente), só números com dígito; necessário se a integração tiver mais de uma conta */
     account: (env.INTER_ACCOUNT ?? '').replace(/\D/g, '').replace(/^0+/, ''),
+  },
+  woovi: {
+    /** AppID da API criada em API/Plugins na Woovi (vai no header Authorization) */
+    appId: env.WOOVI_APP_ID?.trim() ?? '',
+    /** sandbox (padrão) ou production. Cada ambiente tem seu próprio AppID. */
+    env: (env.WOOVI_ENV === 'production' ? 'production' : 'sandbox') as 'sandbox' | 'production',
+    /** chave pública extra para conferir x-webhook-signature (PEM ou base64). Opcional: as chaves da Woovi já estão no código. */
+    webhookPublicKey: env.WOOVI_WEBHOOK_PUBLIC_KEY?.trim() ?? '',
   },
   pspWebhookToken: process.env.PSP_WEBHOOK_TOKEN ?? '',
   publicUrl: process.env.PUBLIC_URL ?? '',
