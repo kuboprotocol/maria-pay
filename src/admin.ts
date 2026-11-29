@@ -31,6 +31,16 @@ export function adminRoutes(store: Store, adminToken: string) {
     return c.json({ data: { merchantId, name: b.data.name, apiKeys: keys, warning: 'Guarde as chaves agora: elas não serão exibidas de novo.' }, error: null }, 201);
   });
 
+  // Renomeia lojista
+  app.patch('/merchants/:id', async c => {
+    const b = z.object({ name: z.string().min(2).max(120) }).safeParse(await c.req.json().catch(() => ({})));
+    if (!b.success) return c.json({ data: null, error: 'Envie { "name": "..." }' }, 400);
+    const m = await store.getMerchant(c.req.param('id'));
+    if (!m) return c.json({ data: null, error: 'Lojista não encontrado' }, 404);
+    await store.updateMerchantName(m.id, b.data.name);
+    return c.json({ data: { merchantId: m.id, name: b.data.name }, error: null });
+  });
+
   // Emite uma nova chave para lojista existente
   app.post('/merchants/:id/keys', async c => {
     const m = await store.getMerchant(c.req.param('id'));

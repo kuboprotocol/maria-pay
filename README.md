@@ -2,7 +2,7 @@
 
 # 🎯 SniperPay
 
-**Gateway Pix e boleto com integração em 3 linhas.** Um produto KUBO Protocol: uma API key, um endpoint e um webhook.
+**Gateway Pix e boleto com integração em 3 linhas.** Um produto VERTAL COMPANY: uma API key, um endpoint e um webhook.
 
 ```ts
 import SniperPay from 'sniperpay';

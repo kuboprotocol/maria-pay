@@ -51,6 +51,7 @@ export interface Store {
   createApiKey(k: ApiKeyRecord & { hash: string; prefix: string }): Promise<void>;
   getMerchant(id: string): Promise<Merchant | null>;
   updateMerchantWebhook(id: string, url: string | null, secret: string): Promise<void>;
+  updateMerchantName(id: string, name: string): Promise<void>;
   createCharge(c: Charge): Promise<void>;
   getCharge(id: string, merchantId: string): Promise<Charge | null>;
   getChargePublic(id: string): Promise<Charge | null>;
@@ -85,6 +86,7 @@ export class MemoryStore implements Store {
   async updateMerchantWebhook(id: string, url: string | null, secret: string) {
     const m = this.merchants.get(id); if (m) { m.webhookUrl = url; m.webhookSecret = secret; }
   }
+  async updateMerchantName(id: string, name: string) { const m = this.merchants.get(id); if (m) m.name = name; }
   async createCharge(c: Charge) { this.charges.set(c.id, structuredClone(c)); }
   async getCharge(id: string, merchantId: string) {
     const c = this.charges.get(id); return c && c.merchantId === merchantId ? structuredClone(c) : null;
@@ -147,6 +149,9 @@ export class PgStore implements Store {
   }
   async updateMerchantWebhook(id: string, url: string | null, secret: string) {
     await this.sql`update sp_merchants set webhook_url = ${url}, webhook_secret = ${secret} where id = ${id}`;
+  }
+  async updateMerchantName(id: string, name: string) {
+    await this.sql`update sp_merchants set name = ${name} where id = ${id}`;
   }
   async createCharge(c: Charge) {
     await this.sql`insert into sp_charges (id, merchant_id, mode, kind, provider, txid, amount, fee, description, status, br_code, boleto, customer, metadata, expires_at)

@@ -13,7 +13,7 @@ import { SniperPay } from '../sdk/index.js';
 
 // ---------- unidades ----------
 assert.equal(crc16('123456789'), '29B1');
-const code = buildStaticBrCode({ pixKey: '65822139000166', merchantName: 'KUBO Protocol', merchantCity: 'São Paulo', amountCents: 1990, txid: 'ABC123' });
+const code = buildStaticBrCode({ pixKey: '65822139000166', merchantName: 'VERTAL COMPANY', merchantCity: 'São Paulo', amountCents: 1990, txid: 'ABC123' });
 assert.ok(isValidBrCode(code) && code.includes('540519.90'));
 assert.equal(dueFactor('2025-02-22'), '1000');        // reinício do fator FEBRABAN
 assert.equal(dueFactor('2025-02-21'), '9999');
@@ -55,19 +55,19 @@ console.log('✔ Taxas:', fees.map(f => `${f.method} ${f.feeFormatted}`).join(' 
 const k = await sp.pix.keys.create();
 assert.equal(k.type, 'evp');
 await assert.rejects(sp.pix.keys.create('chave-invalida'), /inválida/);
-assert.equal((await sp.pix.keys.create('financeiro@kuboprotocol.org')).type, 'email');
-assert.equal((await sp.pix.keys.list())[0].key, 'financeiro@kuboprotocol.org');
+assert.equal((await sp.pix.keys.create('financeiro@vertal.company')).type, 'email');
+assert.equal((await sp.pix.keys.list())[0].key, 'financeiro@vertal.company');
 console.log('✔ Chave Pix aleatória gerada:', k.key);
 
 // Pix de valor fixo
 const st = await sp.pix.staticQr({ amount: 2500, description: 'Doacao' });
-assert.ok(isValidBrCode(st.brCode) && st.brCode.includes('financeiro@kuboprotocol.org') && st.brCode.includes('540525.00'));
+assert.ok(isValidBrCode(st.brCode) && st.brCode.includes('financeiro@vertal.company') && st.brCode.includes('540525.00'));
 console.log('✔ QR Pix com valor fixo');
 
 // cobrança Pix
 const charge = await sp.pix.create({ amount: 1000, description: 'Plano KUBO Vibe', metadata: { pedido: 42 } });
 assert.equal(charge.status, 'PENDING'); assert.equal(charge.fee, 81); assert.equal(charge.netAmount, 919);
-assert.ok(isValidBrCode(charge.brCode!) && charge.brCode!.includes('financeiro@kuboprotocol.org'));
+assert.ok(isValidBrCode(charge.brCode!) && charge.brCode!.includes('financeiro@vertal.company'));
 await assert.rejects(sp.pix.create({ amount: 50 }), /mínimo/);
 assert.equal((await sp.pix.simulatePayment(charge.id)).status, 'PAID');
 console.log('✔ Cobrança Pix criada e paga');

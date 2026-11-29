@@ -1,7 +1,7 @@
 {
   "name": "sniperpay",
   "version": "1.1.0",
-  "description": "SniperPay — gateway Pix com API simples (KUBO Protocol)",
+  "description": "SniperPay — gateway Pix com API simples (VERTAL COMPANY)",
   "type": "module",
   "main": "dist/src/index.js",
   "scripts": {
