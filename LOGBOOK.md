@@ -1,5 +1,13 @@
 # Diário de bordo
 
+## 2026-11-29 · Publicado em produção: versão 1.4.0 com MCP (PR #2, squash `18017be`)
+- OK do Laércio (17:13). Build e os cinco testes (`smoke`, `cora`, `inter`, `woovi`, `mcp`) passaram antes do merge. Versão 1.4.0 no `package.json`, em `GET /` e no `User-Agent` dos webhooks (`SniperPay/1.4`). PR #2 marcado como pronto e mesclado (squash) no `main`; o Railway publicou sozinho (deploy `6ac769b8`, SUCCESS). Variáveis do Railway sem mudança.
+- Backup antes de mexer no banco: `work/backups/sniperpay-prod-20261129T201850Z.dump` e `.sql` (fora do repo), por um proxy TCP temporário do Railway, já removido.
+- Conferido ao vivo com uma chave de teste temporária: `POST /mcp` (Bearer) e `POST /mcp/k/:key` com o cliente MCP do SDK, 46 ferramentas, Pix criar → simular → consultar (PAID, taxa 99) → reembolsar (REFUNDED); `GET /mcp/tools.json` (46 funções), `POST /mcp/call`, `GET /llms.txt`; sem chave ou chave inválida: 401 com `WWW-Authenticate`. O pacote stdio (`packages/mcp/dist/cli.js`) fez o mesmo fluxo contra produção.
+- Limpeza: chave temporária revogada; lojista temporário e o antigo "Hark smoke test (interno)" apagados com as cobranças de teste (cascata). Dona Maria, Vertal Dev e VERTAL COMPANY intactos.
+- `sniperpay-mcp` 0.1.0 pronto para `npm publish` (`npm pack --dry-run` limpo, instala e roda sozinho; nome ainda livre). Não publicado.
+- Pendente: o SDK `sniperpay` citado em `/docs` não tem pacote próprio (só `sdk/index.ts`; o `package.json` da raiz chama `sniperpay`, é o servidor e não tem `"private": true`). No modo teste o copia e cola mostra a chave Pix `teste@sniperpay.dev`.
+
 ## 2026-11-29 · MCP completo para agentes de IA (branch `feat/mcp`, PR em rascunho)
 - Pedido do Laércio: integração com DeepSeek, Codex, Claude "e muito mais". Nada publicado: sem merge, sem deploy, sem tocar no Railway.
 - **MCP remoto** em `POST /mcp` (SDK oficial `@modelcontextprotocol/sdk` 1.32, transporte Streamable HTTP sem sessão, resposta JSON). Autenticação `Authorization: Bearer` com as mesmas chaves da API; sem chave ou chave inválida: 401 com `WWW-Authenticate`. GET/DELETE: 405 (não há sessão). `POST /mcp/k/:key` faz o mesmo com a chave na URL, para ChatGPT e Claude na web, que não mandam header.
