@@ -1,10 +1,11 @@
+import { brandHead } from './brand.js';
 import type { Charge } from './store.js';
 
 const esc = (s: string) => s.replace(/[&<>"']/g, ch => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[ch]!);
 const brl = (cents: number) => (cents / 100).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
 const dateBR = (iso: string) => iso.split('-').reverse().join('/');
 
-export function checkoutPage(ch: Charge, qrDataUrl: string | null): string {
+export function checkoutPage(ch: Charge, qrDataUrl: string | null, baseUrl = ''): string {
   const pending = ch.status === 'PENDING';
   const isBoleto = ch.kind === 'boleto' && ch.boleto;
   const label = { PENDING: 'Aguardando pagamento', PAID: 'Pagamento confirmado', EXPIRED: 'Cobrança expirada', CANCELLED: 'Cobrança cancelada' }[ch.status];
@@ -27,7 +28,7 @@ export function checkoutPage(ch: Charge, qrDataUrl: string | null): string {
 <html lang="pt-BR"><head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Pagar ${brl(ch.amount)} · SniperPay</title>
-<link rel="icon" href="/logo.png">
+${brandHead({ title: `Pagar ${brl(ch.amount)} · SniperPay`, description: ch.description ? `${ch.description}: pague com Pix ou boleto.` : 'Pague com Pix ou boleto de forma segura.', baseUrl, path: `/pay/${ch.id}` })}
 <style>
   :root{--bg:#111110;--card:#030602;--line:#232320;--txt:#f5f5f4;--mut:#a3a39c;--ok:#4ade80;--warn:#e5c07b}
   *{box-sizing:border-box;margin:0}

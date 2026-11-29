@@ -1,3 +1,4 @@
+import { brandHead } from './brand.js';
 import { FEES } from './fees.js';
 
 const brl = (c: number) => (c / 100).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
@@ -112,7 +113,7 @@ await sp.boletos.getCarne(carne.carnetId); // parcelas pagas e pendentes`)}`],
 <html lang="pt-BR"><head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Documentação · SniperPay</title>
-<link rel="icon" href="/logo.png">
+${brandHead({ title: 'Documentação · SniperPay', description: 'API de Pix, boleto e carnê: guia completo com exemplos.', baseUrl: B, path: '/docs' })}
 <style>
   :root{--bg:#030602;--panel:#0a0d09;--line:#1f231d;--txt:#ecece8;--mut:#9a9a92;--acc:#c9c9b4;--ok:#4ade80;--warn:#e5c07b}
   *{box-sizing:border-box;margin:0}

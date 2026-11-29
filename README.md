@@ -1,4 +1,4 @@
-<p align="center"><img src="assets/logo.png" width="260" alt="SniperPay"></p>
+<p align="center"><img src="assets/og.png" width="600" alt="SniperPay"></p>
 
 # 🎯 SniperPay
 

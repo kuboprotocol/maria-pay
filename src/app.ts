@@ -1,15 +1,14 @@
-import { readFileSync } from 'node:fs';
-import { join } from 'node:path';
 import { Hono, type Context } from 'hono';
 import { cors } from 'hono/cors';
 import QRCode from 'qrcode';
 import { z } from 'zod';
 import { buildStaticBrCode } from './brcode.js';
 import { adminRoutes } from './admin.js';
+import { assetPaths, homePage, manifest, readAsset } from './brand.js';
 import { checkoutPage } from './checkout.js';
 import { docsPage } from './docs.js';
 import { config } from './config.js';
-import { feeFor, feeTable, type ChargeKind } from './fees.js';
+import { FEES, feeFor, feeTable, type ChargeKind } from './fees.js';
 import { generateWebhookSecret, hashKey, modeOfKey, newId, rand, type Mode } from './ids.js';
 import { efiBoletoProvider, efiResolveNotification } from './providers/boleto-efi.js';
 import { testBoletoProvider } from './providers/boleto-test.js';
@@ -125,22 +124,27 @@ export function createApp(store: Store) {
   });
 
   // ---------- Públicas ----------
-  app.get('/', c => c.json({ name: 'SniperPay', version: '1.1.0' }));
+  app.get('/', c => {
+    if ((c.req.header('Accept') ?? '').includes('text/html')) return c.html(homePage(baseUrl(), { pix: brl(FEES.pix), boleto: brl(FEES.boleto) }));
+    return c.json({ name: 'SniperPay', version: '1.2.0', docs: `${baseUrl()}/docs` });
+  });
+  app.get('/manifest.webmanifest', c => c.json(manifest(), 200, { 'Content-Type': 'application/manifest+json' }));
+  for (const path of assetPaths) {
+    app.get(path, c => {
+      const a = readAsset(path)!;
+      return c.body(a.body, 200, { 'Content-Type': a.type, 'Cache-Control': 'public, max-age=86400' });
+    });
+  }
   app.get('/health', c => c.json({ ok: true }));
   app.get('/fees', c => c.json(ok(feeTable())));
-  app.get('/docs', c => c.html(docsPage(baseUrl())));
+  app.get('/docs', c => c.html(docsPage(baseUrl() || new URL(c.req.url).origin)));
 
-  let logo: Buffer | null = null;
-  app.get('/logo.png', c => {
-    logo ??= readFileSync(join(process.cwd(), 'assets', 'logo-256.png'));
-    return c.body(new Uint8Array(logo), 200, { 'Content-Type': 'image/png', 'Cache-Control': 'public, max-age=86400' });
-  });
   app.get('/pay/:id', async c => {
     const ch = await store.getChargePublic(c.req.param('id'));
     if (!ch) return c.text('Cobrança não encontrada', 404);
     const fresh = await refresh(ch);
     const qr = fresh.brCode ? await QRCode.toDataURL(fresh.brCode, { margin: 1, width: 400 }) : null;
-    return c.html(checkoutPage(fresh, qr));
+    return c.html(checkoutPage(fresh, qr, baseUrl()));
   });
   app.get('/pay/:id/status', async c => {
     const ch = await store.getChargePublic(c.req.param('id'));

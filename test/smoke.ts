@@ -118,6 +118,11 @@ assert.ok(pPix.includes('Pagamento confirmado'));
 const pBol = await fetch(`http://localhost:4010/pay/${car.parcels[1].id}`).then(r => r.text());
 assert.ok(pBol.includes('Parcela 2 de 12') && pBol.includes('Linha digitável') && pBol.includes('ou pague na hora com Pix'));
 assert.equal((await fetch('http://localhost:4010/logo.png')).headers.get('content-type'), 'image/png');
+for (const a of ['/og.png', '/favicon.ico', '/apple-touch-icon.png', '/icon-192.png', '/icon-512.png', '/logo-full.png', '/manifest.webmanifest'])
+  assert.equal((await fetch('http://localhost:4010' + a)).status, 200, a);
+const home = await fetch('http://localhost:4010/', { headers: { Accept: 'text/html' } }).then(r => r.text());
+assert.ok(home.includes('og:image') && home.includes('/logo-mark.png'));
+assert.ok(pBol.includes('og:image') && pBol.includes('apple-touch-icon'));
 const docs = await fetch('http://localhost:4010/docs').then(r => r.text());
 assert.ok(docs.includes('R$\u00a00,81') && docs.includes('R$\u00a02,55') && !/desconto|abacate/i.test(docs));
 console.log('✔ Checkout Pix e boleto com a logo · /docs com taxas reais');
