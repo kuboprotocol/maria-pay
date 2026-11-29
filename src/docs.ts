@@ -260,6 +260,7 @@ POST /v2/transparents/refund   { "id": "pix_char_..." }`)}
       <tr><td><code>Só é possível reembolsar cobranças pagas. O status atual desta cobrança não permite reembolso.</code></td><td>O pagamento ainda não foi confirmado</td></tr>
       <tr><td><code>Método de pagamento não suportado para reembolso.</code></td><td>Boleto</td></tr>
       <tr><td><code>Saldo insuficiente para realizar o reembolso.</code></td><td>Seu saldo é menor que o valor do pagamento</td></tr>
+      <tr><td><code>Reembolso indisponível para este provedor no momento.</code></td><td>O provedor da cobrança não faz devolução Pix pela API (Cora). A devolução é feita direto no banco</td></tr>
       <tr><td><code>Outro reembolso está em andamento para esta loja. Tente novamente em instantes.</code></td><td>Já há um reembolso sendo processado</td></tr>
       <tr><td><code>Falha ao processar o reembolso.</code></td><td>O banco recusou a devolução. Tente de novo e, se repetir, fale com o suporte</td></tr>
       <tr><td><code>Não foi possível identificar o Pix desta cobrança para reembolso. Entre em contato com o suporte.</code></td><td>Falta a identificação do Pix original</td></tr></table>

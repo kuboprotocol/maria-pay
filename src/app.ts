@@ -13,6 +13,7 @@ import { generateWebhookSecret, hashKey, modeOfKey, newId, rand, type Mode } fro
 import { efiBoletoProvider, efiResolveNotification } from './providers/boleto-efi.js';
 import { testBoletoProvider } from './providers/boleto-test.js';
 import { efiProvider, registerEfiWebhook } from './providers/efi.js';
+import { coraBoletoProvider, coraClient, coraPixProvider, type CoraClient } from './providers/cora.js';
 import { staticProvider } from './providers/static.js';
 import type { BoletoProvider, BoletoResult, PixProvider } from './providers/types.js';
 import type { Charge, Store } from './store.js';
@@ -31,6 +32,8 @@ export interface AppOptions {
   rateLimitPerSecond?: number;
   /** aceita URL de webhook http:// e localhost. Só para testes e modo memória; em produção, só HTTPS público. */
   allowInsecureWebhooks?: boolean;
+  /** cliente da Cora já montado (os testes passam um com fetch falso) */
+  coraClient?: CoraClient;
 }
 
 export function createApp(store: Store, opts: AppOptions = {}) {
@@ -40,19 +43,39 @@ export function createApp(store: Store, opts: AppOptions = {}) {
     test: staticProvider(config.pixKey || 'teste@sniperpay.dev', true),
     static: staticProvider(),
   };
+  let cora: CoraClient | null = opts.coraClient ?? null;
+  const getCora = () => (cora ??= coraClient());
   const pixFor = (mode: Mode, name?: string): PixProvider => {
     if (mode === 'test') return pix.test;
-    if ((name ?? config.pixProvider) === 'efi') return (pix.efi ??= efiProvider());
+    const n = name ?? config.pixProvider;
+    if (n === 'efi') return (pix.efi ??= efiProvider());
+    if (n === 'cora') return (pix.cora ??= coraPixProvider(getCora()));
     return pix.static;
   };
   const boletos: Record<string, BoletoProvider> = { test: testBoletoProvider() };
   const boletoFor = (mode: Mode, name?: string): BoletoProvider => {
     if (mode === 'test') return boletos.test;
-    if ((name ?? config.boletoProvider) === 'efi') return (boletos.efi ??= efiBoletoProvider());
-    throw new HttpError(501, 'Boleto em produção exige BOLETO_PROVIDER=efi');
+    const n = name ?? config.boletoProvider;
+    if (n === 'efi') return (boletos.efi ??= efiBoletoProvider());
+    if (n === 'cora') return (boletos.cora ??= coraBoletoProvider(getCora()));
+    throw new HttpError(501, 'Boleto em produção exige BOLETO_PROVIDER=cora ou efi');
   };
+  /** Pagamento simulado no PSP: só com chave live apontando para o ambiente de testes do PSP (stage da Cora). */
+  const liveSimulation = () => (config.pixProvider === 'cora' || config.boletoProvider === 'cora') && (opts.coraClient?.env ?? config.cora.env) === 'stage';
+  async function simulateLive(ch: Charge): Promise<Charge> {
+    if (ch.kind === 'pix') {
+      const p = pixFor('live', ch.provider);
+      if (!p.simulatePayment) throw new HttpError(403, 'Disponível apenas com chave sp_test_');
+      await p.simulatePayment(ch.txid);
+    } else if (ch.boleto) {
+      const p = boletoFor('live', ch.provider);
+      if (!p.simulatePayment) throw new HttpError(403, 'Disponível apenas com chave sp_test_');
+      await p.simulatePayment(ch.boleto.providerChargeId);
+    }
+    return refresh(ch); // confirma no PSP antes de marcar como pago
+  }
   const merchantKey = async (merchantId: string, mode: Mode) => (await store.listPixKeys(merchantId, mode))[0]?.key;
-  const v2 = createV2({ store, pixFor, boletoFor, merchantKey, baseUrl: () => baseUrl(), refresh: ch => refresh(ch), markPaid: (ch, e) => markPaid(ch, e), allowInsecureWebhooks });
+  const v2 = createV2({ store, pixFor, boletoFor, merchantKey, liveSimulation, simulateLive: ch => simulateLive(ch), baseUrl: () => baseUrl(), refresh: ch => refresh(ch), markPaid: (ch, e) => markPaid(ch, e), allowInsecureWebhooks });
 
   const app = new Hono<{ Variables: Vars }>();
   app.use('*', cors());
@@ -246,12 +269,14 @@ export function createApp(store: Store, opts: AppOptions = {}) {
     }));
     const mode = c.get('mode');
     const provider = pixFor(mode);
-    const txid = rand(provider.txidLength);
-    const { brCode } = await provider.createCharge({
-      txid, amountCents: b.amount, description: b.description, expiresIn: b.expiresIn,
-      payer: { name: b.customer?.name, taxId: b.customer?.taxId },
+    const ourTxid = rand(provider.txidLength);
+    const created = await provider.createCharge({
+      txid: ourTxid, amountCents: b.amount, description: b.description, expiresIn: b.expiresIn,
+      payer: { name: b.customer?.name, taxId: b.customer?.taxId, email: b.customer?.email },
       pixKey: await merchantKey(c.get('merchantId'), mode),
     });
+    const { brCode } = created;
+    const txid = created.txid ?? ourTxid;
     const now = new Date();
     const ch: Charge = {
       id: newId('pix_char'), merchantId: c.get('merchantId'), mode, kind: 'pix', provider: provider.name, txid,
@@ -357,15 +382,17 @@ export function createApp(store: Store, opts: AppOptions = {}) {
     };
     app.get(`${prefix}/:id`, async c => c.json(ok(await view(await refresh(await load(c))))));
     app.post(`${prefix}/:id/simulate-payment`, async c => {
-      if (c.get('mode') !== 'test') throw new HttpError(403, 'Disponível apenas com chave sp_test_');
+      if (c.get('mode') !== 'test' && !liveSimulation()) throw new HttpError(403, 'Disponível apenas com chave sp_test_');
       const ch = await load(c);
       if (ch.status !== 'PENDING') throw new HttpError(409, `Cobrança está ${ch.status}`);
+      if (ch.mode === 'live') return c.json(ok(await view(await simulateLive(ch)))); // stage da Cora
       return c.json(ok(await view(await markPaid(ch, kind === 'pix' ? `E${rand(31)}` : undefined))));
     });
     app.post(`${prefix}/:id/cancel`, async c => {
       const ch = await load(c);
       if (ch.status !== 'PENDING') throw new HttpError(409, `Cobrança está ${ch.status}`);
       if (ch.mode === 'live' && ch.kind === 'boleto' && ch.boleto) await boletoFor('live', ch.provider).cancel?.(ch.boleto.providerChargeId);
+      if (ch.mode === 'live' && ch.kind === 'pix') await pixFor('live', ch.provider).cancel?.(ch.txid);
       const u = await store.updateCharge(ch.id, { status: 'CANCELLED' });
       await notify(u, 'charge.cancelled');
       return c.json(ok(await view(u)));
@@ -390,6 +417,8 @@ export function createApp(store: Store, opts: AppOptions = {}) {
   });
 
   // ---------- Webhooks de entrada dos PSPs ----------
+  /** processamentos de webhook de PSP em andamento (os testes esperam por eles) */
+  const pendingPsp = new Set<Promise<unknown>>();
   const checkToken = (c: Context) => {
     if (!config.pspWebhookToken || c.req.param('token') !== config.pspWebhookToken) throw new HttpError(403, 'forbidden');
   };
@@ -408,6 +437,29 @@ export function createApp(store: Store, opts: AppOptions = {}) {
   });
   app.post('/psp/efi/:token', c => { checkToken(c); return c.json({ ok: true }); });
 
+  // Cora: POST sem corpo; o que importa vem nos headers (webhook-event-type, webhook-resource-id).
+  // Responde 200 na hora (a Cora espera no máximo 2 s) e confirma a fatura pela API antes de marcar como paga.
+  const coraSeen = new Set<string>();
+  async function onCoraEvent(eventId: string, type: string, resourceId: string) {
+    if (!/^invoice\.paid$/i.test(type) || !resourceId) return;
+    const ch = (await store.getChargeByTxid(resourceId)) ?? (await store.getChargeByProviderId(resourceId));
+    if (!ch || ch.provider !== 'cora' || ch.mode !== 'live') return;
+    // EXPIRED também: o QR da Cora continua pagável depois do vencimento, e o dinheiro já entrou
+    if (ch.status !== 'PENDING' && ch.status !== 'EXPIRED') return;
+    const st = ch.kind === 'pix' ? await pixFor('live', ch.provider).getStatus(ch.txid) : await boletoFor('live', ch.provider).getStatus(ch.boleto!.providerChargeId);
+    if (st?.paid) await markPaid(ch);
+    if (eventId) { if (coraSeen.size > 10_000) coraSeen.clear(); coraSeen.add(eventId); }
+  }
+  app.post('/psp/cora/:token', async c => {
+    checkToken(c);
+    const eventId = c.req.header('webhook-event-id') ?? '';
+    if (eventId && coraSeen.has(eventId)) return c.json({ ok: true });
+    const job = onCoraEvent(eventId, c.req.header('webhook-event-type') ?? '', c.req.header('webhook-resource-id') ?? '')
+      .catch(e => console.error('[cora webhook]', (e as Error).message));
+    pendingPsp.add(job); job.finally(() => pendingPsp.delete(job));
+    return c.json({ ok: true });
+  });
+
   app.post('/psp/efi-boleto/:token', async c => {
     checkToken(c);
     const form = await c.req.parseBody().catch(() => ({} as Record<string, unknown>));
@@ -421,5 +473,5 @@ export function createApp(store: Store, opts: AppOptions = {}) {
     return c.json({ ok: true });
   });
 
-  return app;
+  return Object.assign(app, { settlePsp: () => Promise.all([...pendingPsp]) });
 }

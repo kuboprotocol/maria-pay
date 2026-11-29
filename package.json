@@ -10,7 +10,8 @@
     "start": "node dist/src/index.js",
     "create-key": "tsx scripts/create-key.ts",
     "efi:webhook": "tsx scripts/efi-register-webhook.ts",
-    "test": "tsx test/smoke.ts"
+    "test": "tsx test/smoke.ts && tsx test/cora.ts",
+    "cora:webhook": "tsx scripts/cora-register-webhook.ts"
   },
   "dependencies": {
     "@hono/node-server": "^1.13.7",

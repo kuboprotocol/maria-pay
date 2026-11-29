@@ -29,13 +29,16 @@ Taxa fixa por transação paga, sem mensalidade. A taxa já vem em cada cobranç
 | Chave | Para que serve |
 |---|---|
 | `sp_test_...` | Ambiente de testes. Gera QR válido, nenhum dinheiro real entra. Permite `simulate-payment`. |
-| `sp_live_...` | Produção. Cobrança real pelo provedor configurado (`PIX_PROVIDER`). |
+| `sp_live_...` | Produção. Cobrança real pelo provedor configurado (`PIX_PROVIDER` / `BOLETO_PROVIDER`, ou `PSP_PROVIDER`). |
 
 As chaves são salvas **só como hash SHA-256**. A chave em texto aparece uma única vez, quando é criada.
 
 ### Provedores Pix (modo live)
 - **`static`**: gera o BR Code oficial do Banco Central (EMV + CRC16) com a **sua chave Pix**. O dinheiro cai direto na sua conta, mas o pagamento **não é confirmado automaticamente**, porque não há PSP avisando. Serve para começar hoje.
 - **`efi`**: Efí Bank (API Pix oficial, mTLS). O webhook confirma o pagamento sozinho, e a SniperPay sempre consulta o PSP de novo antes de marcar como pago (não confia só no payload).
+- **`cora`**: Cora, modalidade Integração Direta (mTLS com `client_id`, certificado e chave privada). Pix por QR Code de cobrança e boleto registrado que já sai com QR Code Pix. A Cora avisa por webhook e a SniperPay consulta a fatura antes de marcar como paga. Detalhes em [Cora](#cora).
+
+Escolha do provedor em produção, nesta ordem: `PIX_PROVIDER` e `BOLETO_PROVIDER`; depois `PSP_PROVIDER` (`cora` ou `efi`, vale para os dois); depois Cora, se `CORA_CLIENT_ID`, `CORA_CERT_BASE64` e `CORA_KEY_BASE64` estiverem definidos; por fim `static` (Pix) e `none` (boleto). O log de subida mostra o resultado.
 
 A arquitetura de provedores (`src/providers/`) já está pronta para receber outros PSPs, como Mercado Pago, Asaas, Woovi ou um banco próprio no futuro (Vibe Bank).
 
@@ -46,7 +49,7 @@ A arquitetura de provedores (`src/providers/`) já está pronta para receber out
 ```bash
 npm install
 npm run dev          # sem DATABASE_URL: roda em memória e imprime uma chave sp_test_
-npm test             # teste ponta a ponta (API + SDK + webhook assinado)
+npm test             # teste ponta a ponta (API + SDK + webhook assinado) e Cora com API simulada
 ```
 
 ### Produção (Supabase + Railway)
@@ -69,6 +72,32 @@ npm test             # teste ponta a ponta (API + SDK + webhook assinado)
 4. Faça o deploy no Railway (o `Dockerfile` já está incluído) com as mesmas variáveis.
 5. **Boleto em produção:** `BOLETO_PROVIDER=efi` (usa as mesmas credenciais `EFI_*`).
 6. **Se usar a Efí:** coloque o certificado `.p12` em `certs/`, defina `PIX_PROVIDER=efi`, `EFI_*`, `PUBLIC_URL` e `PSP_WEBHOOK_TOKEN`, e depois rode `npm run efi:webhook`.
+7. **Se usar a Cora:** veja abaixo.
+
+### Cora
+
+1. Conta PJ (MEI serve) na Cora, plano CoraPro ativo e uma chave Pix cadastrada na conta (sem chave a Cora não gera o QR).
+2. No app ou no Cora Web, peça as credenciais de **Integração Direta**: você recebe o `client_id`, o `certificate.pem` e o `private-key.key`. Stage e produção têm credenciais diferentes.
+3. Variáveis:
+   ```bash
+   PSP_PROVIDER=cora                 # ou PIX_PROVIDER=cora e BOLETO_PROVIDER=cora
+   CORA_ENV=stage                    # production quando for para valer
+   CORA_CLIENT_ID=int-...
+   CORA_CERT_BASE64=$(base64 -w0 certificate.pem)
+   CORA_KEY_BASE64=$(base64 -w0 private-key.key)
+   PUBLIC_URL=https://sua-api
+   PSP_WEBHOOK_TOKEN=um-segredo-longo
+   ```
+4. `npm run cora:webhook` cadastra `PUBLIC_URL/psp/cora/PSP_WEBHOOK_TOKEN` para o evento `invoice.paid`. Rodar de novo com a mesma URL não duplica.
+
+Como funciona:
+- O token da Cora vale 24 h e fica em memória; é renovado sozinho (e de novo se a Cora responder 401).
+- A Cora exige nome e CPF/CNPJ do pagador também no Pix, e o valor mínimo é R$ 5,00 para Pix e boleto. Sem isso a API responde 400 com a mensagem.
+- O aviso da Cora chega sem corpo e sem assinatura. Por isso a URL leva o `PSP_WEBHOOK_TOKEN` e a SniperPay sempre consulta a fatura (`GET /v2/invoices/:id`) antes de dar baixa. Um Pix pago depois de expirado também é baixado, porque o dinheiro entrou.
+- Cancelar uma cobrança cancela a fatura na Cora (a Cora cobra tarifa por cancelamento de boleto).
+- Carnê: uma fatura por parcela, com vencimento mês a mês.
+- Com `CORA_ENV=stage`, `simulate-payment` também funciona com chave `sp_live_`: chama o pagamento de teste da Cora e confirma pela consulta. Em produção continua só para `sp_test_`.
+- **Reembolso:** a API da Cora não faz devolução nem transferência Pix. Com a Cora, `/refund` responde 400 `Reembolso indisponível para este provedor no momento.`; a devolução é feita no app da Cora (Pix recebido > "Devolver pagamento Pix", até 90 dias).
 
 ---
 
@@ -202,7 +231,7 @@ const checkout = await sp.v2.checkouts.create({
 
 - **Página de pagamento** (`/pay/bill_...`): lista os itens, aceita os cupons liberados em `coupons`, pede nome, e-mail e CPF/CNPJ quando o checkout não tem cliente, e gera o Pix ou o boleto pelos mesmos provedores da v1. Guarda `utm_source`, `utm_medium`, `utm_campaign`, `utm_term` e `utm_content` da URL. `?skip_customer=true` gera o Pix sem pedir os dados.
 - **externalId**: repetir num checkout ou link devolve o que já existe; num Pix transparente ainda pendente, devolve o mesmo Pix.
-- **Reembolso** (igual à AbacatePay): só Pix pago, sempre do valor total, **sai do saldo do lojista** e **a taxa da venda não volta**. Sem saldo: 400 `Saldo insuficiente para realizar o reembolso.`; repetido: 400 `Esta cobrança já foi reembolsada.`; boleto: 400 `Método de pagamento não suportado para reembolso.` Resposta `{ id: "tran_...", status: "COMPLETE", amount, reason, originalId, createdAt }`. Em teste é imediato; em produção usa a devolução Pix da Efí (`PIX_PROVIDER=efi`). `REFUND_RETURNS_FEE=true` faz a taxa voltar nos reembolsos seguintes (cada reembolso guarda `feeReturned`, então o histórico não muda).
+- **Reembolso** (igual à AbacatePay): só Pix pago, sempre do valor total, **sai do saldo do lojista** e **a taxa da venda não volta**. Sem saldo: 400 `Saldo insuficiente para realizar o reembolso.`; repetido: 400 `Esta cobrança já foi reembolsada.`; boleto: 400 `Método de pagamento não suportado para reembolso.` Resposta `{ id: "tran_...", status: "COMPLETE", amount, reason, originalId, createdAt }`. Em teste é imediato; em produção usa a devolução Pix da Efí (`PIX_PROVIDER=efi`); com a Cora responde 400 `Reembolso indisponível para este provedor no momento.` `REFUND_RETURNS_FEE=true` faz a taxa voltar nos reembolsos seguintes (cada reembolso guarda `feeReturned`, então o histórico não muda).
 - **Webhooks**: cadastre quantos quiser em `/v2/webhooks/create`, cada um com seus eventos e seu secret. Emitidos hoje: `checkout.completed`, `checkout.refunded`, `transparent.completed` e `transparent.refunded`, com `{ id, event, apiVersion: 2, devMode, data }`, secret na URL e em `X-Webhook-Secret` e `X-Webhook-Signature` (veja Webhooks acima). A URL da v1 também recebe esses eventos, no mesmo esquema. Cobranças da v1 continuam com `charge.*`.
 - **Ainda não**: cartão (`CARD` responde 400 `CARD not available yet`), assinaturas, upsell, split e exclusão de checkout.
 
@@ -215,12 +244,12 @@ src/v2.ts             rotas da API v2 (produtos, clientes, cupons, checkout, lin
 src/hosted.ts         página de pagamento do checkout e do link (/pay/bill_...)
 src/permissions.ts    permissões por chave e limite de requisições
 src/brcode.ts         gerador BR Code Pix (EMV/CRC16)
-src/providers/        static | efi  (adicione novos PSPs aqui)
+src/providers/        static | efi | cora  (adicione novos PSPs aqui)
 src/store.ts          Postgres (Supabase) + memória
 src/webhooks.ts       envio (secret + X-Webhook-Signature), retentativas, validação de URL e chave pública
 sdk/index.ts          SDK TypeScript sem dependências
 sql/*.sql             migrações (rodam no boot)
-scripts/              criar API key, registrar webhook Efí
+scripts/              criar API key, registrar webhook Efí e Cora
 ```
 
 ## Próximos passos no roadmap

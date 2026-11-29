@@ -1,8 +1,20 @@
+const env = process.env;
+
+/** Cora configurada: client_id, certificado e chave privada (base64 ou caminho do arquivo). */
+const coraReady = !!(env.CORA_CLIENT_ID && (env.CORA_CERT_BASE64 || env.CORA_CERT_PATH) && (env.CORA_KEY_BASE64 || env.CORA_KEY_PATH));
+
+/**
+ * Provedor de cada meio de pagamento em produção. Ordem: PIX_PROVIDER / BOLETO_PROVIDER, depois PSP_PROVIDER
+ * (vale para os dois), depois Cora se as credenciais dela estiverem no ambiente, e por fim static / none.
+ */
+const psp = env.PSP_PROVIDER?.trim().toLowerCase() || undefined;
+
 export const config = {
-  port: Number(process.env.PORT ?? 3000),
-  databaseUrl: process.env.DATABASE_URL,
-  pixProvider: (process.env.PIX_PROVIDER ?? 'static') as 'static' | 'efi',
-  boletoProvider: (process.env.BOLETO_PROVIDER ?? 'none') as 'none' | 'efi',
+  port: Number(env.PORT ?? 3000),
+  databaseUrl: env.DATABASE_URL,
+  pspProvider: psp,
+  pixProvider: (env.PIX_PROVIDER || psp || (coraReady ? 'cora' : 'static')) as 'static' | 'efi' | 'cora',
+  boletoProvider: (env.BOLETO_PROVIDER || psp || (coraReady ? 'cora' : 'none')) as 'none' | 'efi' | 'cora',
   /** dias após o vencimento em que o boleto ainda é acompanhado antes de virar EXPIRED */
   boletoGraceDays: Number(process.env.BOLETO_GRACE_DAYS ?? 30),
   pixKey: process.env.PIX_KEY ?? '',
@@ -16,6 +28,17 @@ export const config = {
     certBase64: process.env.EFI_CERT_BASE64 ?? '',
     certPassphrase: process.env.EFI_CERT_PASSPHRASE ?? '',
     sandbox: process.env.EFI_SANDBOX === 'true',
+  },
+  cora: {
+    clientId: env.CORA_CLIENT_ID ?? '',
+    /** certificate.pem e private-key.key em base64 (base64 -w0 arquivo). Também aceita o PEM direto. */
+    certBase64: env.CORA_CERT_BASE64 ?? '',
+    keyBase64: env.CORA_KEY_BASE64 ?? '',
+    /** alternativa para rodar local: caminho dos arquivos */
+    certPath: env.CORA_CERT_PATH ?? '',
+    keyPath: env.CORA_KEY_PATH ?? '',
+    /** stage (padrão) ou production. Cada ambiente tem suas próprias credenciais. */
+    env: (env.CORA_ENV === 'production' ? 'production' : 'stage') as 'stage' | 'production',
   },
   pspWebhookToken: process.env.PSP_WEBHOOK_TOKEN ?? '',
   publicUrl: process.env.PUBLIC_URL ?? '',

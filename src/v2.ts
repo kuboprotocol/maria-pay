@@ -24,6 +24,9 @@ export interface V2Deps {
   store: Store;
   pixFor(mode: Mode, name?: string): PixProvider;
   boletoFor(mode: Mode, name?: string): BoletoProvider;
+  /** chave live pode simular pagamento (PSP em ambiente de testes, como o stage da Cora) */
+  liveSimulation?(): boolean;
+  simulateLive?(ch: Charge): Promise<Charge>;
   merchantKey(merchantId: string, mode: Mode): Promise<string | undefined>;
   baseUrl(): string;
   refresh(ch: Charge): Promise<Charge>;
@@ -286,12 +289,14 @@ export function createV2(d: V2Deps) {
 
   async function createPix(o: NewCharge & { expiresIn: number }) {
     const provider = d.pixFor(o.mode);
-    const txid = rand(provider.txidLength);
+    const ourTxid = rand(provider.txidLength);
     const description = o.description?.slice(0, 140);
-    const { brCode } = await provider.createCharge({
-      txid, amountCents: o.amount, description, expiresIn: o.expiresIn,
-      payer: { name: o.customer?.name, taxId: o.customer?.taxId }, pixKey: await d.merchantKey(o.merchantId, o.mode),
+    const created = await provider.createCharge({
+      txid: ourTxid, amountCents: o.amount, description, expiresIn: o.expiresIn,
+      payer: { name: o.customer?.name, taxId: o.customer?.taxId, email: o.customer?.email }, pixKey: await d.merchantKey(o.merchantId, o.mode),
     });
+    const { brCode } = created;
+    const txid = created.txid ?? ourTxid;
     const now = new Date();
     const ch: Charge = {
       id: newId('pix_char'), merchantId: o.merchantId, mode: o.mode, kind: 'pix', provider: provider.name, txid, amount: o.amount,
@@ -308,7 +313,7 @@ export function createV2(d: V2Deps) {
     dueDate: string; customer: { name: string; taxId: string; email?: string; cellphone?: string };
     interest?: { value: number } | null; fine?: { value: number; type: 'PERCENTAGE' | 'FIXED' } | null;
   }) {
-    if (o.mode === 'live' && config.boletoProvider !== 'efi') throw bad('BOLETO is not available for this store');
+    if (o.mode === 'live' && config.boletoProvider === 'none') throw bad('BOLETO is not available for this store');
     const provider = d.boletoFor(o.mode);
     const id = newId('bole');
     // fine: centésimos de % ou centavos → %, limitado a 2% (limite legal); interest: centésimos de % ao mês → %
@@ -454,7 +459,7 @@ export function createV2(d: V2Deps) {
       let providerId: string | null = null;
       if (ch.mode === 'live') {
         const p = d.pixFor('live', ch.provider);
-        if (!p.refund) throw bad('Reembolso automático exige PIX_PROVIDER=efi. Faça a devolução pelo app do seu banco.');
+        if (!p.refund) throw bad(p.name === 'cora' ? 'Reembolso indisponível para este provedor no momento.' : 'Reembolso automático exige PIX_PROVIDER=efi. Faça a devolução pelo app do seu banco.');
         if (!ch.endToEndId) throw bad('Não foi possível identificar o Pix desta cobrança para reembolso. Entre em contato com o suporte.');
         try {
           const r = await p.refund({ endToEndId: ch.endToEndId, refundId, amountCents: ch.amount, reason });
@@ -683,7 +688,7 @@ export function createV2(d: V2Deps) {
         if (b.dueDate && !boleto) throw bad('dueDate requires BOLETO in methods');
         if ((b.interest || b.fine) && !boleto) throw bad('interest/fine requires BOLETO in methods');
         if (b.dueDate) checkDueDate(b.dueDate);
-        if (boleto && s.mode === 'live' && config.boletoProvider !== 'efi') throw bad('BOLETO is not available for this store');
+        if (boleto && s.mode === 'live' && config.boletoProvider === 'none') throw bad('BOLETO is not available for this store');
         if (b.externalId) {
           const existing = await store.checkouts.findOne({ ...s, frequency, externalId: b.externalId });
           if (existing) return ok(c, checkoutView(existing));
@@ -831,9 +836,10 @@ export function createV2(d: V2Deps) {
       return ok(c, { id: f.id, status: f.status, expiresAt: iso(f.expiresAt) });
     });
     route('post', '/transparents/simulate-payment', 'TRANSPARENT:CREATE', async c => {
-      if (c.get('mode') !== 'test') throw bad('Simulate payment is only available in dev mode');
+      if (c.get('mode') !== 'test' && !d.liveSimulation?.()) throw bad('Simulate payment is only available in dev mode');
       const ch = await loadTransparent(c, await idFrom(c));
       if (!ch || ch.kind !== 'pix' || ch.status !== 'PENDING') throw bad('Pix QR Code not found');
+      if (ch.mode === 'live') return ok(c, await transparentView(await d.simulateLive!(ch))); // stage da Cora
       return ok(c, await transparentView(await d.markPaid(ch, `E${rand(31)}`)));
     });
     route('post', '/transparents/refund', 'REFUND:CREATE', async c => {

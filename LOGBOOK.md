@@ -1,5 +1,17 @@
 # Diário de bordo
 
+## 2026-11-29 · Provedor Cora, Integração Direta (branch `feat/v2-vender`)
+
+- Novo provedor `cora` (`src/providers/cora.ts`) para Pix e boleto, ao lado da Efí. mTLS com `client_id` + `certificate.pem` + `private-key.key` em todas as chamadas, token `client_credentials` em cache por 24 h (renova um minuto antes e de novo se vier 401). Base `matls-clients.api(.stage).cora.com.br`.
+- Pix: `POST /v2/invoices` com `payment_forms: ["PIX"]`, copia e cola em `pix.emv`. A cobrança guarda o id da fatura (`inv_...`) no `txid`. A Cora exige nome e CPF/CNPJ do pagador e mínimo de R$ 5,00: a SniperPay valida antes e responde 400 com a mensagem.
+- Boleto: mesma rota com `["BANK_SLIP", "PIX"]` (boleto já sai com QR Pix), multa e juros em `%`. Carnê = uma fatura por parcela. Status por `GET /v2/invoices/:id`, cancelamento por `DELETE /v2/invoices/:id`.
+- Webhook: `POST /psp/cora/:PSP_WEBHOOK_TOKEN`. A Cora manda só headers (`webhook-event-type: invoice.PAID`, `webhook-resource-id`), sem assinatura. Responde 200 na hora e consulta a fatura antes de marcar como paga; daí saem os webhooks da SniperPay (`charge.paid`, `checkout.completed`, `transparent.completed`). Pix pago depois de expirado também é baixado. `npm run cora:webhook` cadastra o endpoint (`invoice`/`paid`, idempotente pela URL).
+- Stage: com `CORA_ENV=stage`, `simulate-payment` aceita chave `sp_live_` e chama `POST /v2/invoices/pay`. Em produção, só `sp_test_`.
+- Reembolso: a API da Cora não tem devolução nem transferência Pix (só TED por dados bancários, com aprovação no app). Com a Cora o `/refund` responde 400 `Reembolso indisponível para este provedor no momento.`; a devolução fica no app da Cora.
+- Escolha do provedor: `PIX_PROVIDER`/`BOLETO_PROVIDER` > `PSP_PROVIDER` > Cora se `CORA_*` preenchidas > `static`/`none`. Variáveis novas: `PSP_PROVIDER`, `CORA_ENV` (padrão `stage`), `CORA_CLIENT_ID`, `CORA_CERT_BASE64`, `CORA_KEY_BASE64` (ou `CORA_CERT_PATH`/`CORA_KEY_PATH`).
+- Taxas da SniperPay iguais (Pix R$ 0,81, boleto R$ 2,55); taxa não volta no reembolso.
+- `test/cora.ts` roda a API inteira contra uma Cora falsa em memória (sem rede). mTLS conferido à parte contra um servidor HTTPS local que exige certificado do cliente. Nada publicado: sem merge, sem deploy, sem tocar em banco ou variáveis de produção.
+
 ## 2026-11-29 · Webhooks e reembolso iguais à AbacatePay (branch `feat/v2-vender`)
 
 - **Webhooks:** toda entrega traz o secret do webhook na URL (`?webhookSecret=`) e no header `X-Webhook-Secret`, e `X-Webhook-Signature` = base64(HMAC-SHA256(corpo cru, chave pública da SniperPay)). A chave pública tem 256 caracteres, fica em `src/webhooks.ts` (`SNIPERPAY_WEBHOOK_PUBLIC_KEY`), no SDK e em `/docs` com exemplos em Node, Python e Go; `WEBHOOK_SIGNATURE_KEY` troca a chave.

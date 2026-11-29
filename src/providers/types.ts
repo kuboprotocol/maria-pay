@@ -3,7 +3,7 @@ export interface CreatePixInput {
   amountCents: number;
   description?: string;
   expiresIn: number; // segundos
-  payer?: { name?: string; taxId?: string };
+  payer?: { name?: string; taxId?: string; email?: string };
   /** chave Pix recebedora (padrão: PIX_KEY) */
   pixKey?: string;
 }
@@ -12,13 +12,18 @@ export interface PixProvider {
   name: string;
   /** tamanho do txid exigido pelo provedor */
   txidLength: number;
-  createCharge(input: CreatePixInput): Promise<{ brCode: string }>;
+  /** txid devolvido substitui o gerado (ex.: Cora identifica a cobrança pelo id da fatura, inv_...) */
+  createCharge(input: CreatePixInput): Promise<{ brCode: string; txid?: string }>;
   /** consulta o status real no PSP (null = provedor não confirma automaticamente) */
   getStatus(txid: string): Promise<{ paid: boolean; endToEndId?: string } | null>;
   /** cria uma chave Pix aleatória (EVP) no PSP, se suportado */
   createRandomKey?(): Promise<string>;
   /** devolução (reembolso) de um Pix recebido, se suportado pelo PSP */
   refund?(input: { endToEndId: string; refundId: string; amountCents: number; reason?: string }): Promise<{ providerId: string; status: 'COMPLETE' | 'PROCESSING' }>;
+  /** cancela a cobrança no PSP, se suportado */
+  cancel?(txid: string): Promise<void>;
+  /** paga a cobrança no ambiente de testes do PSP (ex.: stage da Cora), se houver */
+  simulatePayment?(txid: string): Promise<void>;
 }
 
 export interface BoletoCustomer { name: string; taxId: string; email?: string; cellphone?: string }
@@ -55,4 +60,6 @@ export interface BoletoProvider {
   createCarnet(i: CarnetInput): Promise<{ carnetId: string; pdfUrl: string | null; parcels: BoletoResult[] }>;
   getStatus(providerChargeId: string): Promise<{ paid: boolean } | null>;
   cancel?(providerChargeId: string): Promise<void>;
+  /** paga o boleto no ambiente de testes do PSP (ex.: stage da Cora), se houver */
+  simulatePayment?(providerChargeId: string): Promise<void>;
 }
