@@ -20,15 +20,31 @@ export const appCss = () => load().css;
 export const appJs = () => load().js;
 export const serviceWorker = () => load().sw;
 
+// Ícones do app (assets/app/icons): o retrato da Dona Maria, copiado do app Dona Maria. Ficam separados dos
+// ícones de /docs, /pay e da página inicial, que continuam com a marca Maria Pay de antes.
+const ICONS = ['icon-192.png', 'icon-512.png', 'icon-maskable-512.png', 'apple-touch-icon.png', 'favicon.png'];
+const iconCache = new Map<string, Uint8Array<ArrayBuffer>>();
+export const appIconNames = ICONS;
+export function appIcon(name: string): Uint8Array<ArrayBuffer> | null {
+  if (!ICONS.includes(name)) return null;
+  let b = iconCache.get(name);
+  if (!b) {
+    const buf = readFileSync(join(process.cwd(), 'assets', 'app', 'icons', name));
+    b = new Uint8Array(buf.buffer.slice(buf.byteOffset, buf.byteOffset + buf.byteLength) as ArrayBuffer);
+    iconCache.set(name, b);
+  }
+  return b;
+}
+
 export const appManifest = () => ({
   id: '/app',
   name: BRAND.name, short_name: BRAND.name, lang: 'pt-BR',
   description: 'Vendas, cobranças Pix e boleto, links de pagamento e integração.',
   start_url: '/app', scope: '/app', display: 'standalone', orientation: 'portrait',
-  background_color: '#030602', theme_color: '#030602',
+  background_color: '#F7F1E8', theme_color: '#F7F1E8',
   icons: [
-    { src: '/icon-192.png', sizes: '192x192', type: 'image/png' },
-    { src: '/icon-512.png', sizes: '512x512', type: 'image/png' },
-    { src: '/icon-512.png', sizes: '512x512', type: 'image/png', purpose: 'maskable' },
+    { src: '/app/icons/icon-192.png', sizes: '192x192', type: 'image/png' },
+    { src: '/app/icons/icon-512.png', sizes: '512x512', type: 'image/png' },
+    { src: '/app/icons/icon-maskable-512.png', sizes: '512x512', type: 'image/png', purpose: 'maskable' },
   ],
 });
