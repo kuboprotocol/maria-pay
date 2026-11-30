@@ -1,0 +1,70 @@
+name: App do lojista (Postgres + telas)
+
+# Sobe a API com um Postgres novo (aplica todas as migrações, inclusive a 005), faz cadastro, entrada,
+# cobrança, link, chave e webhook pelo navegador e guarda as telas como artefato. Não toca em produção.
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - "assets/app/**"
+      - "src/**"
+      - "sql/**"
+      - "scripts/app-screenshots.py"
+      - ".github/workflows/app-preview.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  preview:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    services:
+      postgres:
+        image: postgres:18
+        env:
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: mariapay
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U postgres" --health-interval 5s --health-timeout 5s --health-retries 10
+    env:
+      DATABASE_URL: postgres://postgres:postgres@localhost:5432/mariapay
+      PORT: "4100"
+      PUBLIC_URL: http://localhost:4100
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci --no-audit --no-fund
+      - run: npm run build
+      - name: Subir a API (migrações no boot)
+        run: |
+          nohup node dist/src/index.js > server.log 2>&1 &
+          for i in $(seq 1 30); do curl -sf http://localhost:4100/health && break; sleep 1; done
+          cat server.log
+      - name: Conferir migração 005
+        run: |
+          psql "$DATABASE_URL" -c "select name from sp_migrations order by name"
+          psql "$DATABASE_URL" -c "\d sp_merchant_users" -c "\d sp_app_sessions"
+          psql "$DATABASE_URL" -c "select column_name from information_schema.columns where table_name='sp_api_keys' and column_name='label'"
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install playwright && python -m playwright install --with-deps chromium
+      - run: python scripts/app-screenshots.py http://localhost:4100 shots
+      - name: Conferir dados no Postgres
+        run: |
+          psql "$DATABASE_URL" -c "select email, left(password_hash, 14) as hash, tax_id from sp_merchant_users"
+          psql "$DATABASE_URL" -c "select count(*) as sessoes from sp_app_sessions"
+          psql "$DATABASE_URL" -c "select mode, left(key_prefix, 8) as prefixo, label, revoked_at is not null as revogada from sp_api_keys"
+      - if: always()
+        run: cat server.log
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: app-lojista-telas
+          path: shots/
+          retention-days: 14
