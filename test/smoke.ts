@@ -537,7 +537,7 @@ assert.ok(wh.id.startsWith('webh_dev_')); assert.equal(wh.v2, true); assert.equa
 assert.deepEqual(Object.keys(wh).sort(), ['createdAt', 'devMode', 'endpoint', 'events', 'id', 'name', 'updatedAt', 'v2']);
 await errv2(400, /^A webhook with this configuration already exists$/, 'POST', '/v2/webhooks/create', { name: 'y', endpoint: 'http://localhost:4011/reg', secret: whSecret, events: ['checkout.completed', 'transparent.refunded', 'transparent.completed'] });
 const whGen = await sp2.webhooks.create({ name: 'Saques', endpoint: 'http://localhost:4011/outro', events: ['payout.completed'] });
-assert.match(whGen.secret!, /^[A-Za-z0-9]{64}$/); // gerado pela Maria Pay, só nesta resposta
+assert.match(whGen.secret!, /^[A-Za-z0-9]{64}$/); // gerado pela Dona Maria Pay, só nesta resposta
 assert.equal((await sp2.webhooks.get(whGen.id)).secret, undefined);
 assert.equal((await sp2.webhooks.list()).data.length, 2);
 assert.deepEqual((await sp2.webhooks.list({ search: 'pagamentos' })).data.map(w => w.id), [wh.id]);

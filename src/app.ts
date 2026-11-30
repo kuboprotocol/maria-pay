@@ -215,7 +215,7 @@ export function createApp(baseStore: Store, opts: AppOptions = {}) {
   // ---------- Públicas ----------
   app.get('/', c => {
     if ((c.req.header('Accept') ?? '').includes('text/html')) return c.html(homePage(baseUrl(), { pix: brl(FEES.pix), boleto: brl(FEES.boleto) }));
-    return c.json({ name: 'Maria Pay', version: '1.5.0', docs: `${baseUrl()}/docs` });
+    return c.json({ name: 'Dona Maria Pay', version: '1.5.0', docs: `${baseUrl()}/docs` });
   });
   app.get('/manifest.webmanifest', c => c.json(manifest(), 200, { 'Content-Type': 'application/manifest+json' }));
   for (const path of assetPaths) {

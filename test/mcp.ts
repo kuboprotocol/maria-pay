@@ -205,7 +205,7 @@ assert.equal((await call({ name: 'simulate_pix_payment', arguments: { id: viaCal
 const llms = await inMemoryFetch(BASE + '/llms.txt');
 assert.equal(llms.status, 200);
 const llmsText = await llms.text();
-assert.match(llmsText, /^# Maria Pay/);
+assert.match(llmsText, /^# Dona Maria Pay/);
 assert.match(llmsText, /\/mcp\/tools\.json/);
 console.log('✔ tools.json (function calling), /mcp/call e /llms.txt');
 

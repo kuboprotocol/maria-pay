@@ -12,7 +12,7 @@ export function docsPage(baseUrl: string): string {
   const KEY = webhookSignatureKey();
   const sections: [string, string, string][] = [
     ['inicio', 'Início rápido', `
-      <p class="lead">A Maria Pay recebe por <b>Pix</b>, <b>boleto</b> e <b>carnê</b> com uma API simples. Você cria a cobrança, mostra o QR Code ou o link de pagamento, e recebe um webhook quando o pagamento entra.</p>
+      <p class="lead">A Dona Maria Pay recebe por <b>Pix</b>, <b>boleto</b> e <b>carnê</b> com uma API simples. Você cria a cobrança, mostra o QR Code ou o link de pagamento, e recebe um webhook quando o pagamento entra.</p>
       ${code('bash', 'npm install mariapay')}
       ${code('ts', `import MariaPay from 'mariapay';
 
@@ -85,7 +85,7 @@ await sp.boletos.getCarne(carne.carnetId); // parcelas pagas e pendentes`)}`],
       <tr><td><code>charge.cancelled</code></td><td>A cobrança foi cancelada</td></tr></table>
       <p>Toda entrega é um <code>POST</code> JSON com <code>User-Agent</code> começando com <code>MariaPay/</code> e traz duas provas. Confira as duas antes de processar (detalhes e exemplos em <a href="#seguranca-webhooks">Segurança dos webhooks</a>):</p>
       <table><tr><th>Prova</th><th>Onde vem</th><th>O que garante</th></tr>
-      <tr><td>Secret</td><td>Na URL (<code>?webhookSecret=</code>) e no header <code>X-Webhook-Secret</code></td><td>Que a requisição veio da Maria Pay</td></tr>
+      <tr><td>Secret</td><td>Na URL (<code>?webhookSecret=</code>) e no header <code>X-Webhook-Secret</code></td><td>Que a requisição veio da Dona Maria Pay</td></tr>
       <tr><td>Assinatura</td><td>Header <code>X-Webhook-Signature</code></td><td>Que o corpo não foi alterado</td></tr></table>
       <p><b>Entrega e retentativas:</b> qualquer <code>2xx</code> em até 30 s conta como entregue. <code>401</code> não gera nova tentativa (secret recusado). <code>410 Gone</code> desativa o webhook. Qualquer outra resposta, timeout ou erro de rede é tentado de novo depois de 5 s, 30 s e 2 min, sempre com o mesmo <code>id</code>. Redirecionamentos não são seguidos.</p>
       <p>Na URL da v1, os eventos <code>charge.*</code> trazem também <code>X-MariaPay-Timestamp</code> e <code>X-MariaPay-Signature</code> (HMAC-SHA256 hex de <code>timestamp.corpo</code> com o secret). Os mesmos valores seguem em <code>X-SniperPay-Timestamp</code> e <code>X-SniperPay-Signature</code>, nomes de antes da troca de marca, para integrações antigas.</p>
@@ -100,8 +100,8 @@ await sp.boletos.getCarne(carne.carnetId); // parcelas pagas e pendentes`)}`],
   res.sendStatus(200);
 });`)}`],
     ['seguranca-webhooks', 'Segurança dos webhooks', `
-      <p><b>Secret:</b> o valor de 32 caracteres ou mais que você definiu ao criar o webhook (ou que a Maria Pay gerou e mostrou uma vez). Chega igual na URL e no header <code>X-Webhook-Secret</code>. Leia de um dos dois (o header não aparece nos logs de URL) e compare sempre em tempo constante.</p>
-      <p><b>Assinatura:</b> <code>X-Webhook-Signature</code> = base64(HMAC-SHA256(corpo cru, chave pública da Maria Pay)). A chave abaixo é a mesma para todas as contas e não tem relação com o seu secret: ela prova que o corpo está intacto, e quem prova a origem é o secret. Calcule sobre os bytes exatos que chegaram, antes de qualquer <code>JSON.parse</code> (no Express, <code>express.raw({ type: "application/json" })</code>).</p>
+      <p><b>Secret:</b> o valor de 32 caracteres ou mais que você definiu ao criar o webhook (ou que a Dona Maria Pay gerou e mostrou uma vez). Chega igual na URL e no header <code>X-Webhook-Secret</code>. Leia de um dos dois (o header não aparece nos logs de URL) e compare sempre em tempo constante.</p>
+      <p><b>Assinatura:</b> <code>X-Webhook-Signature</code> = base64(HMAC-SHA256(corpo cru, chave pública da Dona Maria Pay)). A chave abaixo é a mesma para todas as contas e não tem relação com o seu secret: ela prova que o corpo está intacto, e quem prova a origem é o secret. Calcule sobre os bytes exatos que chegaram, antes de qualquer <code>JSON.parse</code> (no Express, <code>express.raw({ type: "application/json" })</code>).</p>
       ${code('text', KEY)}
       <p>Quando algo não confere, responda <code>401</code> e não processe nada. Um <code>401</code> não gera nova tentativa.</p>
       ${code('ts', `import crypto from "node:crypto";
@@ -280,7 +280,7 @@ POST /v2/transparents/refund   { "id": "pix_char_..." }`)}
       ${code('json', `{ "data": { "id": "webh_prod_...", "name": "Pagamentos da loja", "endpoint": "https://meusite.com/webhooks/mariapay",
   "events": ["checkout.completed", "transparent.completed"], "devMode": false, "v2": true,
   "createdAt": "2026-11-29T00:00:00.000Z", "updatedAt": "2026-11-29T00:00:00.000Z" }, "error": null, "success": true }`)}
-      <p>O <code>secret</code> é seu, com 32 caracteres ou mais (ex.: <code>openssl rand -hex 32</code>). Se não enviar, a Maria Pay gera um e devolve em <code>data.secret</code> só nesta resposta. Também: <span class="m get">GET</span> <code>/v2/webhooks/list</code> (<code>search</code> por nome, id ou URL; paginação), <span class="m get">GET</span> <code>/v2/webhooks/get?id=</code> e <span class="m post">POST</span> <code>/v2/webhooks/delete?id=</code> (responde <code>{ "success": true, "error": null }</code>). Permissões: <code>WEBHOOK:CREATE</code>, <code>WEBHOOK:READ</code> e <code>WEBHOOK:DELETE</code>.</p>
+      <p>O <code>secret</code> é seu, com 32 caracteres ou mais (ex.: <code>openssl rand -hex 32</code>). Se não enviar, a Dona Maria Pay gera um e devolve em <code>data.secret</code> só nesta resposta. Também: <span class="m get">GET</span> <code>/v2/webhooks/list</code> (<code>search</code> por nome, id ou URL; paginação), <span class="m get">GET</span> <code>/v2/webhooks/get?id=</code> e <span class="m post">POST</span> <code>/v2/webhooks/delete?id=</code> (responde <code>{ "success": true, "error": null }</code>). Permissões: <code>WEBHOOK:CREATE</code>, <code>WEBHOOK:READ</code> e <code>WEBHOOK:DELETE</code>.</p>
       <table><tr><th>Erro (400)</th><th>Quando</th></tr>
       <tr><td><code>Webhook secret must be at least 32 characters long</code></td><td>Secret curto</td></tr>
       <tr><td><code>URL validation failed: Webhook URL must use HTTPS protocol</code></td><td>URL não é HTTPS</td></tr>
@@ -333,8 +333,8 @@ POST /v2/transparents/refund   { "id": "pix_char_..." }`)}
   return `<!DOCTYPE html>
 <html lang="pt-BR"><head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Documentação · Maria Pay</title>
-${brandHead({ title: 'Documentação · Maria Pay', description: 'API de Pix, boleto, carnê, checkout e links de pagamento: guia completo com exemplos.', baseUrl: B, path: '/docs' })}
+<title>Documentação · Dona Maria Pay</title>
+${brandHead({ title: 'Documentação · Dona Maria Pay', description: 'API de Pix, boleto, carnê, checkout e links de pagamento: guia completo com exemplos.', baseUrl: B, path: '/docs' })}
 <style>
   :root{--bg:#030602;--panel:#0a0d09;--line:#1f231d;--txt:#ecece8;--mut:#9a9a92;--acc:#c9c9b4;--ok:#4ade80;--warn:#e5c07b}
   *{box-sizing:border-box;margin:0}
@@ -370,7 +370,7 @@ ${brandHead({ title: 'Documentação · Maria Pay', description: 'API de Pix, bo
   .fee small{color:var(--mut)}
   @media(max-width:820px){.wrap{grid-template-columns:1fr} nav{position:static;height:auto;display:flex;gap:4px;overflow-x:auto;border-right:0;border-bottom:1px solid var(--line);padding:10px} nav a{white-space:nowrap} main{padding:16px 18px 60px}}
 </style></head><body>
-<header><img src="/logo.png" alt="Maria Pay"><span class="t">Documentação da API</span><span class="v">v1 · v2 · MCP</span></header>
+<header><img src="/logo.png" alt="Dona Maria Pay"><span class="t">Documentação da API</span><span class="v">v1 · v2 · MCP</span></header>
 <div class="wrap"><nav>${nav}</nav><main>${body}</main></div>
 <script>
   document.querySelectorAll('.cp').forEach(b=>b.onclick=()=>{navigator.clipboard.writeText(b.nextElementSibling.innerText);b.textContent='Copiado';setTimeout(()=>b.textContent='Copiar',1500)});

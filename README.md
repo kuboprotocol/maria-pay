@@ -1,6 +1,6 @@
-<p align="center"><img src="assets/og.png" width="600" alt="Maria Pay"></p>
+<p align="center"><img src="assets/og.png" width="600" alt="Dona Maria Pay"></p>
 
-# Maria Pay
+# Dona Maria Pay
 
 **Gateway Pix e boleto com integração em 3 linhas.** Um produto VERTAL COMPANY: uma API key, um endpoint e um webhook.
 
@@ -35,9 +35,9 @@ As chaves são salvas **só como hash SHA-256**. A chave em texto aparece uma ú
 
 ### Provedores Pix (modo live)
 - **`static`**: gera o BR Code oficial do Banco Central (EMV + CRC16) com a **sua chave Pix**. O dinheiro cai direto na sua conta, mas o pagamento **não é confirmado automaticamente**, porque não há PSP avisando. Serve para começar hoje.
-- **`efi`**: Efí Bank (API Pix oficial, mTLS). O webhook confirma o pagamento sozinho, e a Maria Pay sempre consulta o PSP de novo antes de marcar como pago (não confia só no payload).
-- **`cora`**: Cora, modalidade Integração Direta (mTLS com `client_id`, certificado e chave privada). Pix por QR Code de cobrança e boleto registrado que já sai com QR Code Pix. A Cora avisa por webhook e a Maria Pay consulta a fatura antes de marcar como paga. Detalhes em [Cora](#cora).
-- **`inter`**: Banco Inter (Inter Empresas), OAuth com `client_id` + `client_secret` e certificado mTLS. Pix por cobrança imediata da API Pix (com devolução para reembolso) e boleto com Pix pela API Cobrança v3. O Inter avisa por webhook e a Maria Pay consulta a cobrança antes de marcar como paga. Detalhes em [Inter](#inter).
+- **`efi`**: Efí Bank (API Pix oficial, mTLS). O webhook confirma o pagamento sozinho, e a Dona Maria Pay sempre consulta o PSP de novo antes de marcar como pago (não confia só no payload).
+- **`cora`**: Cora, modalidade Integração Direta (mTLS com `client_id`, certificado e chave privada). Pix por QR Code de cobrança e boleto registrado que já sai com QR Code Pix. A Cora avisa por webhook e a Dona Maria Pay consulta a fatura antes de marcar como paga. Detalhes em [Cora](#cora).
+- **`inter`**: Banco Inter (Inter Empresas), OAuth com `client_id` + `client_secret` e certificado mTLS. Pix por cobrança imediata da API Pix (com devolução para reembolso) e boleto com Pix pela API Cobrança v3. O Inter avisa por webhook e a Dona Maria Pay consulta a cobrança antes de marcar como paga. Detalhes em [Inter](#inter).
 - **`woovi`**: Woovi (antiga OpenPix), autenticação só com o AppID. Pix por cobrança dinâmica (com reembolso), boleto com Pix quando a Woovi libera o boleto na conta, webhook assinado (RSA) e consulta da cobrança antes de marcar como paga. Provedor **temporário** enquanto o Inter não aprova a integração. Detalhes em [Woovi](#woovi).
 
 Escolha do provedor em produção, nesta ordem: `PIX_PROVIDER` e `BOLETO_PROVIDER`; depois `PSP_PROVIDER` (`inter`, `woovi`, `cora` ou `efi`, vale para os dois); depois Inter, se `INTER_CLIENT_ID`, `INTER_CLIENT_SECRET`, `INTER_CERT_BASE64` e `INTER_KEY_BASE64` estiverem definidos; depois Woovi, se `WOOVI_APP_ID` estiver definido; depois Cora, se `CORA_CLIENT_ID`, `CORA_CERT_BASE64` e `CORA_KEY_BASE64` estiverem definidos; por fim `static` (Pix) e `none` (boleto). O log de subida mostra o resultado.
@@ -95,7 +95,7 @@ npm test             # teste ponta a ponta (API + SDK + webhook assinado), Cora,
 Como funciona:
 - O token da Cora vale 24 h e fica em memória; é renovado sozinho (e de novo se a Cora responder 401).
 - A Cora exige nome e CPF/CNPJ do pagador também no Pix, e o valor mínimo é R$ 5,00 para Pix e boleto. Sem isso a API responde 400 com a mensagem.
-- O aviso da Cora chega sem corpo e sem assinatura. Por isso a URL leva o `PSP_WEBHOOK_TOKEN` e a Maria Pay sempre consulta a fatura (`GET /v2/invoices/:id`) antes de dar baixa. Um Pix pago depois de expirado também é baixado, porque o dinheiro entrou.
+- O aviso da Cora chega sem corpo e sem assinatura. Por isso a URL leva o `PSP_WEBHOOK_TOKEN` e a Dona Maria Pay sempre consulta a fatura (`GET /v2/invoices/:id`) antes de dar baixa. Um Pix pago depois de expirado também é baixado, porque o dinheiro entrou.
 - Cancelar uma cobrança cancela a fatura na Cora (a Cora cobra tarifa por cancelamento de boleto).
 - Carnê: uma fatura por parcela, com vencimento mês a mês.
 - Com `CORA_ENV=stage`, `simulate-payment` também funciona com chave `sp_live_`: chama o pagamento de teste da Cora e confirma pela consulta. Em produção continua só para `sp_test_`.
@@ -124,8 +124,8 @@ Como funciona:
 Como funciona:
 - Token de 60 min em memória, com os escopos de Pix, webhook e cobrança; renovado sozinho e de novo se o Inter responder 401.
 - Pix: `PUT /pix/v2/cob/:txid` (txid de 32 caracteres). Nome e CPF/CNPJ do pagador são opcionais. Cancelar muda a cob para `REMOVIDA_PELO_USUARIO_RECEBEDOR`.
-- Boleto: `POST /cobranca/v3/cobrancas` com `BOLETO` e `PIX`. O Inter exige o **endereço do pagador** (CEP, rua, cidade e UF): envie `customer.address` em `/v1/boletos`, no checkout transparente, ou deixe no cadastro do cliente. Mínimo do Inter: R$ 2,50. A emissão é assíncrona: a Maria Pay consulta algumas vezes até a linha digitável aparecer e, se ainda não veio, completa na próxima consulta. O PDF sai em `/pay/:id/boleto.pdf`.
-- Webhook sem assinatura: a URL leva o `PSP_WEBHOOK_TOKEN` e a Maria Pay sempre consulta a cobrança no Inter antes de dar baixa. O `endToEndId` do Pix fica guardado na cobrança. Daí saem `charge.paid`, `checkout.completed` e `transparent.completed`.
+- Boleto: `POST /cobranca/v3/cobrancas` com `BOLETO` e `PIX`. O Inter exige o **endereço do pagador** (CEP, rua, cidade e UF): envie `customer.address` em `/v1/boletos`, no checkout transparente, ou deixe no cadastro do cliente. Mínimo do Inter: R$ 2,50. A emissão é assíncrona: a Dona Maria Pay consulta algumas vezes até a linha digitável aparecer e, se ainda não veio, completa na próxima consulta. O PDF sai em `/pay/:id/boleto.pdf`.
+- Webhook sem assinatura: a URL leva o `PSP_WEBHOOK_TOKEN` e a Dona Maria Pay sempre consulta a cobrança no Inter antes de dar baixa. O `endToEndId` do Pix fica guardado na cobrança. Daí saem `charge.paid`, `checkout.completed` e `transparent.completed`.
 - **Reembolso:** devolução Pix (`PUT /pix/v2/pix/:e2eId/devolucao/:id`) do valor total; a taxa da venda não volta (`REFUND_RETURNS_FEE`). Boleto não tem reembolso. Prazo do Pix: 90 dias.
 - Com `INTER_ENV=sandbox`, `simulate-payment` também funciona com chave `sp_live_`: paga no sandbox do Inter (`/pix/v2/cob/pagar/:txid` e `/cobranca/v3/cobrancas/:id/pagar`) e confirma pela consulta.
 
@@ -146,9 +146,9 @@ Provedor temporário para testes reais enquanto o Inter não aprova a integraç�
 4. `npm run woovi:webhook` cadastra `PUBLIC_URL/psp/woovi/PSP_WEBHOOK_TOKEN` no evento `OPENPIX:CHARGE_COMPLETED` (Pix e boleto pagos). Rodar de novo não duplica.
 
 Como funciona:
-- Pix: `POST /api/v1/charge` com valor em centavos e `correlationID` = txid da Maria Pay (32 caracteres). A Woovi exige no mínimo 5 minutos de expiração; um `expiresIn` menor vira 300 s no QR. Cliente opcional (nome + CPF/CNPJ ou e-mail). Cancelar exclui a cobrança (`DELETE /api/v1/charge/:id`).
+- Pix: `POST /api/v1/charge` com valor em centavos e `correlationID` = txid da Dona Maria Pay (32 caracteres). A Woovi exige no mínimo 5 minutos de expiração; um `expiresIn` menor vira 300 s no QR. Cliente opcional (nome + CPF/CNPJ ou e-mail). Cancelar exclui a cobrança (`DELETE /api/v1/charge/:id`).
 - Boleto: a mesma rota com `type: BOLETO`; o boleto já sai com QR Code Pix. A Woovi exige **endereço completo** do pagador (CEP, rua, número, bairro, cidade e UF). Multa em % e juros convertidos de % ao mês para % ao dia, em basis points. Carnê = uma cobrança por parcela. O boleto só funciona depois que a Woovi libera o recurso na conta (pedido ao suporte); a confirmação de boleto leva de 1 a 3 dias úteis.
-- Webhook: a Maria Pay confere `x-webhook-signature` (RSA-SHA256 do corpo cru com a chave pública da Woovi, que já está no código; se a Woovi trocar a chave, a nova é buscada em `/api/v1/webhook/public-keys`). Sem assinatura válida responde 401 e não muda nada. Mesmo assinado, consulta a cobrança na Woovi antes de dar baixa. Daí saem `charge.paid`, `checkout.completed` e `transparent.completed`. Pix pago depois de expirado também é baixado.
+- Webhook: a Dona Maria Pay confere `x-webhook-signature` (RSA-SHA256 do corpo cru com a chave pública da Woovi, que já está no código; se a Woovi trocar a chave, a nova é buscada em `/api/v1/webhook/public-keys`). Sem assinatura válida responde 401 e não muda nada. Mesmo assinado, consulta a cobrança na Woovi antes de dar baixa. Daí saem `charge.paid`, `checkout.completed` e `transparent.completed`. Pix pago depois de expirado também é baixado.
 - **Reembolso:** `POST /api/v1/charge/:id/refund` do valor total; a taxa da venda não volta (`REFUND_RETURNS_FEE`). Boleto não tem reembolso. Os eventos `checkout.refunded` e `transparent.refunded` saem na hora do pedido, com status `PROCESSING` quando a Woovi ainda processa a devolução.
 - Com `WOOVI_ENV=sandbox`, `simulate-payment` também funciona com chave `sp_live_`: paga pelo endpoint de teste da Woovi (`/openpix/testing`) e confirma pela consulta.
 - **Trocar para o Inter depois, sem mudar código:** preencha as `INTER_*` e mude `PSP_PROVIDER=inter` (ou apague o `PSP_PROVIDER`: com as `INTER_*` preenchidas o Inter passa na frente da Woovi). Mantenha `WOOVI_APP_ID` enquanto houver cobranças da Woovi pendentes ou para reembolsar: cada cobrança continua no provedor em que foi criada. Depois rode `npm run inter:webhook`.
@@ -164,7 +164,7 @@ assinatura (JWKS do provedor), `iss`, `aud`, `exp` e `nonce`.
 | Variável | Para quê |
 | --- | --- |
 | `GOOGLE_CLIENT_ID` / `GOOGLE_CLIENT_SECRET` (ou `MARIAPAY_GOOGLE_*`) | cliente OAuth Web do Google; redirect `https://SEU_HOST/app/auth/google/callback` |
-| `GITMOON_CLIENT_ID` / `GITMOON_CLIENT_SECRET` | cliente "Maria Pay" no servidor OAuth 2.1 do Supabase Auth do GitMoon; redirect `https://SEU_HOST/app/auth/gitmoon/callback` |
+| `GITMOON_CLIENT_ID` / `GITMOON_CLIENT_SECRET` | cliente "Dona Maria Pay" no servidor OAuth 2.1 do Supabase Auth do GitMoon; redirect `https://SEU_HOST/app/auth/gitmoon/callback` |
 | `GITMOON_ISSUER` | opcional; padrão `https://kotfoozekafcjbrbmxvq.supabase.co/auth/v1` |
 | `GITMOON_TRUST_EMAIL` | `true` só se o GitMoon passar a confirmar e-mail no cadastro (padrão: não confia) |
 
@@ -246,8 +246,8 @@ Cada entrega traz duas provas; confira as duas:
 
 | Prova | Onde vem | O que garante |
 |---|---|---|
-| Secret (32+ caracteres) | Na URL (`?webhookSecret=`) e no header `X-Webhook-Secret` | Que veio da Maria Pay |
-| Assinatura | `X-Webhook-Signature` = base64(HMAC-SHA256(corpo cru, chave pública da Maria Pay)) | Que o corpo não foi alterado |
+| Secret (32+ caracteres) | Na URL (`?webhookSecret=`) e no header `X-Webhook-Secret` | Que veio da Dona Maria Pay |
+| Assinatura | `X-Webhook-Signature` = base64(HMAC-SHA256(corpo cru, chave pública da Dona Maria Pay)) | Que o corpo não foi alterado |
 
 A chave pública é uma só para todas as contas: está em `src/webhooks.ts` (`MARIAPAY_WEBHOOK_PUBLIC_KEY`), no SDK e em `/docs` (com exemplos em Node, Python e Go). Dá para trocar por outra com `WEBHOOK_SIGNATURE_KEY`.
 
@@ -295,7 +295,7 @@ Mesma chave (`sp_test_` / `sp_live_`), base `https://SEU_HOST/v2`. Respostas em 
 | `GET` | `/v2/transparents/list` · `/get` · `/check` | `TRANSPARENT:READ` | |
 | `POST` | `/v2/transparents/simulate-payment?id=` | `TRANSPARENT:CREATE` | Só com `sp_test_` |
 | `POST` | `/v2/transparents/refund` | `REFUND:CREATE` | Reembolso total do Pix pago |
-| `POST` | `/v2/webhooks/create` | `WEBHOOK:CREATE` | `name`, `endpoint` (HTTPS), `secret` (32+; sem ele a Maria Pay gera e devolve uma vez), `events` |
+| `POST` | `/v2/webhooks/create` | `WEBHOOK:CREATE` | `name`, `endpoint` (HTTPS), `secret` (32+; sem ele a Dona Maria Pay gera e devolve uma vez), `events` |
 | `GET` | `/v2/webhooks/list` · `/v2/webhooks/get?id=` | `WEBHOOK:READ` | Lista (`search`, cursor) e busca |
 | `POST` | `/v2/webhooks/delete?id=` | `WEBHOOK:DELETE` | Exclui (responde `{ "success": true, "error": null }`) |
 
@@ -319,7 +319,7 @@ const checkout = await sp.v2.checkouts.create({
 
 ## Agentes de IA (MCP)
 
-A Maria Pay fala MCP, então Claude, Codex, Cursor, VS Code, Windsurf, Gemini CLI e ChatGPT conseguem criar cobranças, consultar, simular (em teste) e reembolsar direto da conversa. Guia completo com a configuração de cada cliente em `/docs#mcp`.
+A Dona Maria Pay fala MCP, então Claude, Codex, Cursor, VS Code, Windsurf, Gemini CLI e ChatGPT conseguem criar cobranças, consultar, simular (em teste) e reembolsar direto da conversa. Guia completo com a configuração de cada cliente em `/docs#mcp`.
 
 | Forma | Endereço |
 |---|---|

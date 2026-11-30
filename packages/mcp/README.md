@@ -1,6 +1,6 @@
 # mariapay-mcp
 
-Servidor MCP da [Maria Pay](https://sniperpay-api-production.up.railway.app/docs): Pix, boleto, carnê, checkout, links de pagamento, reembolso e webhooks para agentes de IA (Claude Desktop, Claude Code, Codex CLI, Cursor, VS Code, Windsurf, Gemini CLI e qualquer cliente MCP).
+Servidor MCP da [Dona Maria Pay](https://sniperpay-api-production.up.railway.app/docs): Pix, boleto, carnê, checkout, links de pagamento, reembolso e webhooks para agentes de IA (Claude Desktop, Claude Code, Codex CLI, Cursor, VS Code, Windsurf, Gemini CLI e qualquer cliente MCP).
 
 Valores sempre em centavos (R$ 19,90 = `1990`).
 

@@ -1,4 +1,4 @@
-# Gera os arquivos de marca da Maria Pay em assets/ (logo, ícones, favicon e prévia de link).
+# Gera os arquivos de marca da Dona Maria Pay em assets/ (logo, ícones, favicon e prévia de link).
 # Uso: python3 scripts/brand-assets.py  (precisa de Pillow e das fontes URW base35: C059 e Nimbus Sans)
 from PIL import Image, ImageDraw, ImageFont
 import os
@@ -35,7 +35,7 @@ def monogram(size):
 
 
 def wordmark(height):
-    """'Maria Pay' numa linha, devolve imagem RGBA recortada."""
+    """'Dona Maria Pay' numa linha, devolve imagem RGBA recortada."""
     f1, f2 = font(SERIF, height), font(SANS, round(height * 0.92))
     tmp = Image.new('RGBA', (height * 8, height * 2), (0, 0, 0, 0))
     d = ImageDraw.Draw(tmp)

@@ -1,6 +1,6 @@
 name: Android (APK)
 
-# Gera o APK do Maria Pay (Capacitor, carrega https://sniperpay-api-production.up.railway.app/app).
+# Gera o APK do Dona Maria Pay (Capacitor, carrega https://sniperpay-api-production.up.railway.app/app).
 # Assinado com a chave de debug: serve para instalar e testar, não para a Play Store.
 on:
   workflow_dispatch:

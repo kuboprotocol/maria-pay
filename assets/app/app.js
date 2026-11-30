@@ -1,4 +1,4 @@
-// Maria Pay · app do lojista. Sem dependências: fala com /app/api por cookie de sessão.
+// Dona Maria Pay · app do lojista. Sem dependências: fala com /app/api por cookie de sessão.
 (() => {
   'use strict';
   const $ = (s, el = document) => el.querySelector(s);
@@ -108,7 +108,7 @@
     $('#boot').hidden = true; $('#shell').hidden = true; $('#auth').hidden = false;
     const signup = which === 'signup';
     $('#login-form').hidden = signup; $('#signup-form').hidden = !signup;
-    $('#auth-title').textContent = signup ? 'Criar sua conta' : 'Entrar na Maria Pay';
+    $('#auth-title').textContent = signup ? 'Criar sua conta' : 'Entrar na Dona Maria Pay';
     $('#auth-sub').textContent = signup ? 'Leva um minuto. Você começa no modo de teste.' : 'Acompanhe suas vendas e crie cobranças de onde estiver.';
     $$('.form-error', $('#auth')).forEach(x => (x.textContent = ''));
     $$('.oauth-fine').forEach(x => (x.hidden = !signup || $('#oauth-box').hidden));
@@ -123,9 +123,9 @@
     expirado: 'A tentativa de entrada expirou. Tente de novo.',
     email_nao_verificado: 'Esse e-mail ainda não foi confirmado no provedor. Confirme o e-mail lá ou entre com e-mail e senha.',
     email_em_uso: 'Já existe uma conta com este e-mail. Entre com e-mail e senha (ou Google) e conecte o GitMoon em Conta.',
-    ja_ligado: 'Essa conta já está ligada a outra loja da Maria Pay.',
+    ja_ligado: 'Essa conta já está ligada a outra loja da Dona Maria Pay.',
     falhou: 'Não foi possível concluir a entrada. Tente de novo.',
-    atualize: 'Atualize o app Maria Pay para entrar com Google ou GitMoon.',
+    atualize: 'Atualize o app Dona Maria Pay para entrar com Google ou GitMoon.',
   };
   const oauthMsg = code => OAUTH_MSG[code] || OAUTH_MSG.falhou;
   // App Android (Capacitor): o Google não aceita login dentro de WebView, então o login abre no navegador do
@@ -591,7 +591,7 @@
       <div class="card"><dl class="kv"><dt>Pix</dt><dd>${brl(99)} por pagamento</dd><dt>Boleto</dt><dd>${brl(349)} por boleto pago</dd></dl>
         <p class="fine" style="margin-top:12px">Sem mensalidade. A taxa só é cobrada quando o pagamento entra.</p></div>
       <div class="actions"><a class="btn" href="/docs" target="_blank" rel="noopener">Documentação</a><button class="btn danger" data-logout>Sair</button></div>
-      <p class="fine" style="text-align:center;margin-top:28px">Maria Pay · VERTAL COMPANY</p>`;
+      <p class="fine" style="text-align:center;margin-top:28px">Dona Maria Pay · VERTAL COMPANY</p>`;
     if ($('#tax-form')) bindForm($('#tax-form'), async v => {
       const r = await api('POST', '/account', { taxId: v.taxId });
       me.merchant.taxId = r.taxId; toast('CPF ou CNPJ salvo'); account();

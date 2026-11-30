@@ -2,7 +2,7 @@
 //
 // Cada entrega traz duas provas:
 //  1. O secret do webhook (escolhido pelo lojista, 32+ caracteres), na URL (?webhookSecret=) e no header X-Webhook-Secret.
-//     Prova a origem: só a Maria Pay e o lojista conhecem o valor.
+//     Prova a origem: só a Dona Maria Pay e o lojista conhecem o valor.
 //  2. X-Webhook-Signature = base64(HMAC-SHA256(corpo cru, CHAVE PÚBLICA DA MARIA PAY)).
 //     A chave é a mesma para todos os lojistas e está publicada em /docs. Prova que o corpo chegou intacto.
 //
@@ -15,7 +15,7 @@ import { isIP } from 'node:net';
 import { HttpError } from './errors.js';
 import type { Merchant } from './store.js';
 
-/** Chave pública de assinatura dos webhooks da Maria Pay (256 caracteres). Igual para todas as contas. */
+/** Chave pública de assinatura dos webhooks da Dona Maria Pay (256 caracteres). Igual para todas as contas. */
 export const MARIAPAY_WEBHOOK_PUBLIC_KEY =
   '5I3sRLuE2aSbSx3PtKzAiWgfK39zN2hp8B7Jhi2xn3QUmpT14ZIaWGNXsm6upvRFoiszscwi9CntL1k3reX0DM6PPam89xz0may1j6cccdmAsd59lsec334CMusPBNcQMGajPLSnMbJO8vm7ERYauGYRB1aJjZkQLwUsYoXl72uRhApzI1l10lYR2QbH33ldJEJfCZfBsYa9KacCigrqIKMh1pUk5oU7362svTjneZskovToAXpx4RuShiBlrEfn';
 /** Nome antigo da mesma chave (antes da troca de marca). */
@@ -26,7 +26,7 @@ export const webhookSignatureKey = () => process.env.WEBHOOK_SIGNATURE_KEY || MA
 
 export const WEBHOOK_SECRET_MIN = 32;
 
-/** Eventos aceitos no cadastro Os que a Maria Pay emite hoje estão em EMITTED_EVENTS. */
+/** Eventos aceitos no cadastro Os que a Dona Maria Pay emite hoje estão em EMITTED_EVENTS. */
 export const WEBHOOK_EVENTS = [
   'checkout.completed', 'checkout.refunded', 'checkout.disputed', 'checkout.lost',
   'transparent.completed', 'transparent.refunded', 'transparent.disputed', 'transparent.lost',

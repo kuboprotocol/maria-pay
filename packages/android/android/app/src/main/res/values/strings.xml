@@ -1,7 +1,7 @@
 <?xml version='1.0' encoding='utf-8'?>
 <resources>
-    <string name="app_name">Maria Pay</string>
-    <string name="title_activity_main">Maria Pay</string>
+    <string name="app_name">Dona Maria Pay</string>
+    <string name="title_activity_main">Dona Maria Pay</string>
     <string name="package_name">com.vertal.mariapay</string>
     <string name="custom_url_scheme">com.vertal.mariapay</string>
 </resources>

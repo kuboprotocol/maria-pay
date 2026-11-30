@@ -44,7 +44,7 @@ const OAUTH_ERRORS: Record<string, string> = {
   expirado: 'A tentativa de entrada expirou. Tente de novo.',
   email_nao_verificado: 'Esse e-mail ainda não foi confirmado no provedor. Confirme o e-mail lá ou entre com e-mail e senha.',
   email_em_uso: 'Já existe uma conta com este e-mail. Entre com e-mail e senha (ou Google) e conecte o GitMoon em Conta.',
-  ja_ligado: 'Essa conta já está ligada a outra loja da Maria Pay.',
+  ja_ligado: 'Essa conta já está ligada a outra loja da Dona Maria Pay.',
   falhou: 'Não foi possível concluir a entrada. Tente de novo.',
 };
 
@@ -197,11 +197,11 @@ export function mountWebApp(app: Hono<any>, d: Deps) {
     const e = (v: string) => v.replace(/[&<>"']/g, ch => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[ch]!);
     const go = opts.intent ?? opts.href;
     return c.html(`<!DOCTYPE html><html lang="pt-BR"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Maria Pay</title><meta name="robots" content="noindex"><meta http-equiv="refresh" content="0;url=${e(opts.href)}">
+<title>Dona Maria Pay</title><meta name="robots" content="noindex"><meta http-equiv="refresh" content="0;url=${e(opts.href)}">
 <style>body{margin:0;min-height:100vh;display:grid;place-items:center;background:#F7F1E8;color:#2B1D17;font:16px/1.5 system-ui,sans-serif;padding:24px;text-align:center}
 h1{font:600 26px/1.2 Georgia,serif;margin:16px 0 8px}p{color:#6B5A50;margin:0 0 22px}img{border-radius:50%}
 a{display:inline-block;background:#B4532A;color:#fff;text-decoration:none;font-weight:600;border-radius:14px;padding:14px 22px}</style></head>
-<body><main><img src="/app/icons/icon-192.png" alt="" width="80" height="80"><h1>${e(opts.title)}</h1><p>${e(opts.text)}</p><a href="${e(go)}">Voltar para a Maria Pay</a></main>
+<body><main><img src="/app/icons/icon-192.png" alt="" width="80" height="80"><h1>${e(opts.title)}</h1><p>${e(opts.text)}</p><a href="${e(go)}">Voltar para a Dona Maria Pay</a></main>
 <script>setTimeout(function(){location.replace(${JSON.stringify(go)})},50)</script></body></html>`, 200, noStore);
   };
 
@@ -271,11 +271,11 @@ a{display:inline-block;background:#B4532A;color:#fff;text-decoration:none;font-w
     if (pl === 'android') {
       const handoff = randomToken(32);
       await store.createHandoff({ id: s256(handoff), userId: r.user.id, merchantId: r.user.merchantId, challenge: st.cc!, expiresAt: new Date(Date.now() + HANDOFF_TTL_MS) });
-      return bridgePage(c, { ...androidUrl({ code: handoff }), title: 'Pronto!', text: 'Voltando para o app Maria Pay…' });
+      return bridgePage(c, { ...androidUrl({ code: handoff }), title: 'Pronto!', text: 'Voltando para o app Dona Maria Pay…' });
     }
     await startSession(c, r.user.id, r.user.merchantId);
     // página do próprio site (e não um 302): assim a navegação até /app já é "same-site" e leva o cookie Strict
-    return bridgePage(c, { href: st.u ? '/app#/conta' : '/app#/inicio', title: 'Pronto!', text: 'Abrindo a Maria Pay…' });
+    return bridgePage(c, { href: st.u ? '/app#/conta' : '/app#/inicio', title: 'Pronto!', text: 'Abrindo a Dona Maria Pay…' });
   });
 
   /** Acha (ou cria) o usuário do app para a identidade do provedor. */

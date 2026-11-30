@@ -2,7 +2,7 @@
   "name": "mariapay-api",
   "version": "1.5.0",
   "private": true,
-  "description": "Maria Pay: Pix, boleto e carnê por API (VERTAL COMPANY)",
+  "description": "Dona Maria Pay: Pix, boleto e carnê por API (VERTAL COMPANY)",
   "type": "module",
   "main": "dist/src/index.js",
   "scripts": {

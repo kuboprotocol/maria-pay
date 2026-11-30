@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Servidor MCP local (stdio) da Maria Pay: npx -y mariapay-mcp
+// Servidor MCP local (stdio) da Dona Maria Pay: npx -y mariapay-mcp
 // Variáveis: MARIAPAY_API_KEY (obrigatória), MARIAPAY_BASE_URL, MARIAPAY_TOOLSETS (ex.: pix,account).
 // Os nomes antigos SNIPERPAY_* continuam valendo quando o MARIAPAY_* correspondente não está definido.
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
@@ -18,7 +18,7 @@ const arg = (name: string) => {
 };
 
 if (process.argv.includes('--help') || process.argv.includes('-h')) {
-  console.error(`mariapay-mcp ${MCP_SERVER_VERSION}: servidor MCP (stdio) da Maria Pay
+  console.error(`mariapay-mcp ${MCP_SERVER_VERSION}: servidor MCP (stdio) da Dona Maria Pay
 
 Uso: MARIAPAY_API_KEY=sp_test_... npx -y mariapay-mcp [--toolsets pix,account] [--base-url URL]
 

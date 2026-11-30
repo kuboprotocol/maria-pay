@@ -1,8 +1,8 @@
-// SDK oficial Maria Pay — zero dependências (Node 18+, Deno, Bun, Edge)
+// SDK oficial Dona Maria Pay — zero dependências (Node 18+, Deno, Bun, Edge)
 import { createHmac, timingSafeEqual } from 'node:crypto';
 
 /**
- * Chave pública de assinatura dos webhooks da Maria Pay. Igual para todas as contas:
+ * Chave pública de assinatura dos webhooks da Dona Maria Pay. Igual para todas as contas:
  * X-Webhook-Signature = base64(HMAC-SHA256(corpo cru, esta chave)).
  */
 export const MARIAPAY_WEBHOOK_PUBLIC_KEY =
@@ -147,7 +147,7 @@ export interface CreateWebhook {
   name: string;
   /** URL HTTPS pública */
   endpoint: string;
-  /** 32+ caracteres; sem ele, a Maria Pay gera um e devolve em `secret` só nesta resposta */
+  /** 32+ caracteres; sem ele, a Dona Maria Pay gera um e devolve em `secret` só nesta resposta */
   secret?: string;
   events: WebhookEvent[];
 }
@@ -303,7 +303,7 @@ export class MariaPay {
     return safeEqual(received.secret, expectedSecret) && MariaPay.verifyWebhookSignature(rawBody, received.signature, opts.publicKey);
   }
 
-  /** Só a assinatura: base64(HMAC-SHA256(corpo cru, chave pública da Maria Pay)) === X-Webhook-Signature */
+  /** Só a assinatura: base64(HMAC-SHA256(corpo cru, chave pública da Dona Maria Pay)) === X-Webhook-Signature */
   static verifyWebhookSignature(rawBody: string | Uint8Array, signature: string, publicKey = MARIAPAY_WEBHOOK_PUBLIC_KEY): boolean {
     const expected = createHmac('sha256', publicKey).update(rawBody).digest('base64');
     return safeEqual(expected, signature ?? '');

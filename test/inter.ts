@@ -170,7 +170,7 @@ const address = { zipCode: '04849-065', street: 'Rua Francisco Milano', number: 
 
 // ---------- Pix ----------
 const pix = await sp.pix.create({ amount: 1000, description: 'Plano VERTAL', customer, expiresIn: 3600 });
-assert.equal(pix.status, 'PENDING'); assert.equal(pix.fee, 99); assert.equal(pix.netAmount, 901); // taxa da Maria Pay não muda
+assert.equal(pix.status, 'PENDING'); assert.equal(pix.fee, 99); assert.equal(pix.netAmount, 901); // taxa da Dona Maria Pay não muda
 assert.ok(isValidBrCode(pix.brCode!));
 const put = reqs.at(-1)!;
 assert.equal(put.method, 'PUT'); assert.match(put.path, /^\/pix\/v2\/cob\/[a-zA-Z0-9]{32}$/);
@@ -191,7 +191,7 @@ assert.equal((await post('/psp/inter/tok-inter/pix', { pix: [{ txid: pixRow.txid
 const paidPix = await sp.pix.get(pix.id);
 assert.equal(paidPix.status, 'PAID'); assert.equal(paidPix.endToEndId, e2e);
 await waitFor(() => events.some(e => e.event === 'charge.paid' && e.data.id === pix.id));
-assert.equal((await post('/psp/inter/tok-inter', { pix: [{ txid: 'desconhecido' }] })).status, 200); // fora da Maria Pay: 200 para não repetir
+assert.equal((await post('/psp/inter/tok-inter', { pix: [{ txid: 'desconhecido' }] })).status, 200); // fora da Dona Maria Pay: 200 para não repetir
 assert.equal((await post('/psp/inter/tok-inter', { qualquer: 1 })).status, 200);
 console.log('✔ Inter Pix: PUT /cob/:txid, devedor opcional, webhook com token + consulta, endToEndId guardado, charge.paid');
 

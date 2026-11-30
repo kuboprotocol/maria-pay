@@ -53,7 +53,7 @@ console.log('✔ Senha com scrypt e sal');
   assert.ok(!/\{\{V\}\}/.test(page.body));
   const man = await c.get('/app/manifest.webmanifest');
   assert.equal(man.body.start_url, '/app');
-  assert.equal(man.body.name, 'Maria Pay');
+  assert.equal(man.body.name, 'Dona Maria Pay');
   assert.ok(man.body.icons.some((i: any) => i.sizes === '512x512'));
   const sw = await c.get('/app/sw.js');
   assert.equal(sw.status, 200);
@@ -63,7 +63,7 @@ console.log('✔ Senha com scrypt e sal');
   assert.equal((await c.get('/app/app.css?v=1')).status, 200);
   // a página do app não recebe o CORS aberto da API
   assert.equal(page.headers.get('access-control-allow-origin'), null);
-  assert.equal((await c.get('/')).body.name, 'Maria Pay'); // rota antiga intacta
+  assert.equal((await c.get('/')).body.name, 'Dona Maria Pay'); // rota antiga intacta
   assert.equal((await c.get('/v1/fees')).status, 401);     // continua exigindo chave
   console.log('✔ /app, manifest, service worker e rotas antigas');
 }

@@ -16,7 +16,7 @@ export function mcpSections(B: string, code: Code): [string, string, string][] {
 
   return [
     ['mcp', 'Agentes de IA (MCP)', `
-      <p class="lead">Claude, Codex, Cursor, VS Code, Windsurf, Gemini CLI e ChatGPT podem criar cobranças, consultar pagamentos e reembolsar usando a Maria Pay pelo <b>MCP</b> (Model Context Protocol). Para DeepSeek e outros modelos com function calling, veja <a href="#mcp-function-calling">DeepSeek e function calling</a>.</p>
+      <p class="lead">Claude, Codex, Cursor, VS Code, Windsurf, Gemini CLI e ChatGPT podem criar cobranças, consultar pagamentos e reembolsar usando a Dona Maria Pay pelo <b>MCP</b> (Model Context Protocol). Para DeepSeek e outros modelos com function calling, veja <a href="#mcp-function-calling">DeepSeek e function calling</a>.</p>
       <table><tr><th>Forma</th><th>Endereço</th></tr>
       <tr><td>Servidor remoto (Streamable HTTP)</td><td><code>${B}/mcp</code> com <code>Authorization: Bearer sp_test_...</code></td></tr>
       <tr><td>Servidor local (stdio)</td><td><code>npx -y mariapay-mcp</code> com a variável <code>MARIAPAY_API_KEY</code></td></tr>
@@ -69,7 +69,7 @@ bearer_token_env_var = "MARIAPAY_API_KEY"`)}
       <p>Em <code>.vscode/mcp.json</code>. A chave é pedida uma vez e fica guardada pelo VS Code:</p>
       ${code('json', `{
   "inputs": [
-    { "type": "promptString", "id": "mariapay-key", "description": "Chave da Maria Pay", "password": true }
+    { "type": "promptString", "id": "mariapay-key", "description": "Chave da Dona Maria Pay", "password": true }
   ],
   "servers": {
     "maria-pay": {

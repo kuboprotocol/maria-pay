@@ -1,6 +1,6 @@
 {
   "appId": "com.vertal.mariapay",
-  "appName": "Maria Pay",
+  "appName": "Dona Maria Pay",
   "webDir": "www",
   "server": {
     "url": "https://sniperpay-api-production.up.railway.app/app",

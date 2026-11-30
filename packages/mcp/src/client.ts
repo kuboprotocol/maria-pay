@@ -1,4 +1,4 @@
-// Chamador HTTP da API REST da Maria Pay (usado pelo servidor stdio e por quem executa function calling).
+// Chamador HTTP da API REST da Dona Maria Pay (usado pelo servidor stdio e por quem executa function calling).
 import { buildPath, MCP_SERVER_VERSION, type ApiCaller } from './server.js';
 import { DEFAULT_BASE_URL } from './guide.js';
 

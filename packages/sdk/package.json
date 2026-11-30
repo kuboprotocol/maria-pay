@@ -1,7 +1,7 @@
 {
   "name": "mariapay",
   "version": "1.5.0",
-  "description": "SDK da Maria Pay para Node, Deno e Bun: Pix, boleto, carnê, checkout, links de pagamento, reembolso e webhooks",
+  "description": "SDK da Dona Maria Pay para Node, Deno e Bun: Pix, boleto, carnê, checkout, links de pagamento, reembolso e webhooks",
   "type": "module",
   "main": "dist/index.js",
   "types": "dist/index.d.ts",

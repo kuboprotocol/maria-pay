@@ -1,6 +1,6 @@
 # mariapay
 
-SDK da [Maria Pay](https://sniperpay-api-production.up.railway.app/docs) para Node 18+, Deno e Bun. Sem dependências.
+SDK da [Dona Maria Pay](https://sniperpay-api-production.up.railway.app/docs) para Node 18+, Deno e Bun. Sem dependências.
 
 ```bash
 npm install mariapay

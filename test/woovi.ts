@@ -155,7 +155,7 @@ console.log('✔ Woovi: x-webhook-signature (RSA-SHA256, base64) conferida sobre
 
 // ---------- Pix ----------
 const pix = await sp.pix.create({ amount: 1000, description: 'Plano VERTAL', customer, expiresIn: 3600 });
-assert.equal(pix.status, 'PENDING'); assert.equal(pix.fee, 99); assert.equal(pix.netAmount, 901); // taxa da Maria Pay não muda
+assert.equal(pix.status, 'PENDING'); assert.equal(pix.fee, 99); assert.equal(pix.netAmount, 901); // taxa da Dona Maria Pay não muda
 assert.ok(isValidBrCode(pix.brCode!));
 const created = reqs.at(-1)!;
 assert.deepEqual([created.method, created.path], ['POST', '/api/v1/charge?return_existing=true']);
@@ -179,7 +179,7 @@ const paidPix = await sp.pix.get(pix.id);
 assert.equal(paidPix.status, 'PAID'); assert.equal(paidPix.endToEndId, e2e); // vem das transações da cobrança
 await waitFor(() => events.some(e => e.event === 'charge.paid' && e.data.id === pix.id));
 assert.equal(events.filter(e => e.event === 'charge.paid' && e.data.id === pix.id).length, 1);
-assert.equal((await wooviHook(completed('desconhecido'))).status, 200); // fora da Maria Pay: 200 para não repetir
+assert.equal((await wooviHook(completed('desconhecido'))).status, 200); // fora da Dona Maria Pay: 200 para não repetir
 assert.equal((await wooviHook({ event: 'OPENPIX:CHARGE_EXPIRED', charge: { correlationID: pixRow.txid } })).status, 200);
 console.log('✔ Woovi Pix: POST /charge (centavos, correlationID), expiração mínima, webhook assinado + consulta, endToEndId guardado, charge.paid');
 
@@ -230,7 +230,7 @@ assert.deepEqual(emit.body.customer, { name: 'Ana Souza', taxID: '65822139000166
 assert.equal(bol.fee, 349);
 assert.ok(isValidBrCode(bol.brCode!)); // Pix do boleto
 assert.ok(isValidBarcode(bol.boleto!.barcode)); assert.match(bol.boleto!.digitableLine, /^\d{5}\.\d{5} \d{5}\.\d{6} \d{5}\.\d{6} \d \d{14}$/);
-assert.equal(bol.boleto!.pdfUrl, `${B}/pay/${bol.id}`); // página da Maria Pay com linha digitável e Pix
+assert.equal(bol.boleto!.pdfUrl, `${B}/pay/${bol.id}`); // página da Dona Maria Pay com linha digitável e Pix
 const corrBol = bol.boleto!.providerChargeId;
 assert.equal((await wooviHook(completed(corrBol, { boleto: { status: 'COMPLETED' } }))).status, 200); await app.settlePsp();
 assert.equal((await sp.boletos.get(bol.id)).status, 'PENDING'); // a Woovi ainda diz ACTIVE
@@ -299,7 +299,7 @@ const w1 = await registerWooviWebhook(url, wooviClient({ fetch: wooviFetch('sand
 assert.deepEqual(w1.created, ['OPENPIX:CHARGE_COMPLETED']);
 const w2 = await registerWooviWebhook(url, wooviClient({ fetch: wooviFetch('sandbox') })); // de novo: não duplica
 assert.deepEqual(w2.created, []); assert.equal(hooks.length, 1);
-assert.deepEqual(hooks[0], { id: hooks[0].id, name: 'Maria Pay OPENPIX:CHARGE_COMPLETED', event: 'OPENPIX:CHARGE_COMPLETED', url, isActive: true });
+assert.deepEqual(hooks[0], { id: hooks[0].id, name: 'Dona Maria Pay OPENPIX:CHARGE_COMPLETED', event: 'OPENPIX:CHARGE_COMPLETED', url, isActive: true });
 // AppID errado: erro claro, sem vazar o AppID
 await assert.rejects(wooviClient({ fetch: wooviFetch('sandbox'), appId: 'errado' }).call('GET', '/api/v1/charge/x'), (e: Error) => /401/.test(e.message) && !e.message.includes('errado'));
 console.log('✔ Woovi produção: simulate-payment recusado; cadastro idempotente do webhook\n\n🎯 Testes da Woovi passaram');

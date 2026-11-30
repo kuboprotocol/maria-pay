@@ -11,7 +11,7 @@ import type { BoletoCustomer, BoletoInput, BoletoProvider, BoletoResult, PixProv
  * Docs: https://developers.cora.com.br/docs/client-credentials-int-direta
  *
  * Pix e boleto são "invoices" (POST /v2/invoices). A Cora não assina os webhooks: a notificação chega sem corpo,
- * só com headers, então a Maria Pay usa um token secreto na URL e sempre consulta a fatura de novo antes de marcar como paga.
+ * só com headers, então a Dona Maria Pay usa um token secreto na URL e sempre consulta a fatura de novo antes de marcar como paga.
  */
 
 export const CORA_BASE_URL = {

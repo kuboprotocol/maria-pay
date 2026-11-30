@@ -46,8 +46,8 @@ export function mountMcp(app: Hono<any>, d: McpDeps) {
   };
 
   const handle = async (c: Context, key: string) => {
-    const unauthorized = (msg: string) => rpcError(c, 401, msg, { 'WWW-Authenticate': 'Bearer realm="Maria Pay"' });
-    if (!key) return unauthorized('Envie a chave da Maria Pay em Authorization: Bearer sp_test_... ou sp_live_...');
+    const unauthorized = (msg: string) => rpcError(c, 401, msg, { 'WWW-Authenticate': 'Bearer realm="Dona Maria Pay"' });
+    if (!key) return unauthorized('Envie a chave da Dona Maria Pay em Authorization: Bearer sp_test_... ou sp_live_...');
     const rec = await authorize(key);
     if (!rec) return unauthorized('Invalid or inactive API key');
     const rl = d.limiter(rec.merchantId);

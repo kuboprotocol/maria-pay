@@ -1,4 +1,4 @@
-// Taxas Maria Pay — fixas por transação paga, em centavos
+// Taxas Dona Maria Pay — fixas por transação paga, em centavos
 const envInt = (k: string) => (process.env[k] ? Number(process.env[k]) : undefined);
 
 export const FEES = {

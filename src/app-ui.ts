@@ -21,7 +21,7 @@ export const appJs = () => load().js;
 export const serviceWorker = () => load().sw;
 
 // Ícones do app (assets/app/icons): o retrato da Dona Maria, copiado do app Dona Maria. Ficam separados dos
-// ícones de /docs, /pay e da página inicial, que continuam com a marca Maria Pay de antes.
+// ícones de /docs, /pay e da página inicial, que continuam com a marca Dona Maria Pay de antes.
 const ICONS = ['icon-192.png', 'icon-512.png', 'icon-maskable-512.png', 'apple-touch-icon.png', 'favicon.png'];
 const iconCache = new Map<string, Uint8Array<ArrayBuffer>>();
 export const appIconNames = ICONS;

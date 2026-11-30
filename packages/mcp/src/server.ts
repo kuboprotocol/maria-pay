@@ -1,4 +1,4 @@
-// Monta o servidor MCP da Maria Pay sobre qualquer forma de chamar a API REST
+// Monta o servidor MCP da Dona Maria Pay sobre qualquer forma de chamar a API REST
 // (fetch para a URL pública no pacote npm, ou chamada interna dentro da própria API).
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { z } from 'zod';
@@ -47,7 +47,7 @@ export async function runTool(tool: ToolDef, args: unknown, call: ApiCaller): Pr
   try {
     res = await call(tool.request(parsed.data));
   } catch (e) {
-    return { isError: true, content: [{ type: 'text', text: `Falha ao chamar a API da Maria Pay: ${(e as Error).message}` }] };
+    return { isError: true, content: [{ type: 'text', text: `Falha ao chamar a API da Dona Maria Pay: ${(e as Error).message}` }] };
   }
   const b = res.body as { error?: unknown; success?: boolean } | null;
   const failed = res.status >= 400 || b?.success === false || (b != null && typeof b === 'object' && 'error' in b && b.error != null);
@@ -71,10 +71,10 @@ export interface ServerOptions extends ToolFilter {
 
 export function createMariaPayMcpServer(o: ServerOptions): McpServer {
   const server = new McpServer(
-    { name: MCP_SERVER_NAME, title: 'Maria Pay', version: MCP_SERVER_VERSION, websiteUrl: `${o.baseUrl.replace(/\/$/, '')}/docs` },
+    { name: MCP_SERVER_NAME, title: 'Dona Maria Pay', version: MCP_SERVER_VERSION, websiteUrl: `${o.baseUrl.replace(/\/$/, '')}/docs` },
     {
       instructions:
-        'Maria Pay: cobranças Pix, boleto e carnê no Brasil. Valores sempre em centavos (R$ 19,90 = 1990). ' +
+        'Dona Maria Pay: cobranças Pix, boleto e carnê no Brasil. Valores sempre em centavos (R$ 19,90 = 1990). ' +
         (o.mode === 'test' ? 'Esta chave é de TESTE (sp_test_): nada é cobrado de verdade e simulate_pix_payment está disponível. ' : '') +
         (o.mode === 'live' ? 'Esta chave é de PRODUÇÃO (sp_live_): cobranças e reembolsos são reais. ' : '') +
         'Confirme com o usuário antes de reembolsar, cancelar ou excluir. Para mostrar um Pix ao cliente, use brCode (copia e cola) ou url. ' +
@@ -102,7 +102,7 @@ export function createMariaPayMcpServer(o: ServerOptions): McpServer {
   };
 
   server.registerResource('guia', 'mariapay://docs/guia', {
-    title: 'Guia da API Maria Pay',
+    title: 'Guia da API Dona Maria Pay',
     description: 'Rotas, formatos, webhooks e boas práticas (llms.txt). / API guide for agents.',
     mimeType: 'text/markdown',
   }, readers['mariapay://docs/guia']);
@@ -115,7 +115,7 @@ export function createMariaPayMcpServer(o: ServerOptions): McpServer {
 
   server.registerResource('integracao', 'mariapay://docs/integracao', {
     title: 'Passo a passo de integração',
-    description: 'Como ligar a Maria Pay num app, do Pix ao webhook. / Integration checklist.',
+    description: 'Como ligar a Dona Maria Pay num app, do Pix ao webhook. / Integration checklist.',
     mimeType: 'text/plain',
   }, readers['mariapay://docs/integracao']);
 
@@ -144,7 +144,7 @@ export function createMariaPayMcpServer(o: ServerOptions): McpServer {
       role: 'user',
       content: {
         type: 'text',
-        text: `Crie uma cobrança Pix na Maria Pay de R$ ${valor}${descricao ? ` para "${descricao}"` : ''}${cliente ? `, pagador: ${cliente}` : ''}. ` +
+        text: `Crie uma cobrança Pix na Dona Maria Pay de R$ ${valor}${descricao ? ` para "${descricao}"` : ''}${cliente ? `, pagador: ${cliente}` : ''}. ` +
           'Converta o valor para centavos e use a ferramenta create_pix_charge. Depois me mostre o Pix copia e cola (brCode), o link de pagamento (url), o id e a validade. ' +
           'Se a chave for de teste, pergunte se quero simular o pagamento com simulate_pix_payment.',
       },
@@ -152,7 +152,7 @@ export function createMariaPayMcpServer(o: ServerOptions): McpServer {
   }));
 
   server.registerPrompt('integrar_mariapay', {
-    title: 'Integrar a Maria Pay no meu app',
+    title: 'Integrar a Dona Maria Pay no meu app',
     description: 'Gera o código de integração (cobrança Pix e webhook) para a stack do seu projeto.',
     argsSchema: { stack: z.string().optional().describe('Ex.: Next.js, NestJS, Express, Laravel, Django') },
   }, ({ stack }) => ({
@@ -160,7 +160,7 @@ export function createMariaPayMcpServer(o: ServerOptions): McpServer {
       role: 'user',
       content: {
         type: 'text',
-        text: `Quero receber pagamentos por Pix no meu app${stack ? ` (${stack})` : ''} usando a Maria Pay.\n\n${INTEGRATION_GUIDE}\n\n` +
+        text: `Quero receber pagamentos por Pix no meu app${stack ? ` (${stack})` : ''} usando a Dona Maria Pay.\n\n${INTEGRATION_GUIDE}\n\n` +
           'Leia o recurso mariapay://docs/guia, olhe o meu projeto e escreva a integração: rota no servidor que cria o Pix, tela que mostra o QR e o copia e cola, ' +
           'e a rota de webhook que confere o secret e a assinatura antes de marcar o pedido como pago. Use variáveis de ambiente para a chave. ' +
           'Se puder, teste com create_pix_charge e simulate_pix_payment usando a chave de teste.',
@@ -177,7 +177,7 @@ export function createMariaPayMcpServer(o: ServerOptions): McpServer {
       role: 'user',
       content: {
         type: 'text',
-        text: `Me dê um resumo dos recebimentos da Maria Pay${periodo ? ` (${periodo})` : ''}: use get_balance e list_charges (status PAID e REFUNDED, com startDate/endDate se fizer sentido). ` +
+        text: `Me dê um resumo dos recebimentos da Dona Maria Pay${periodo ? ` (${periodo})` : ''}: use get_balance e list_charges (status PAID e REFUNDED, com startDate/endDate se fizer sentido). ` +
           'Mostre total recebido, taxas, reembolsos e líquido em reais, e as maiores vendas.',
       },
     }],

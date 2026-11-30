@@ -146,7 +146,7 @@ const refundSchema = z.object({ id: z.string().min(1), reason: z.string().max(50
 const webhookSchema = z.object({
   name: z.string().min(1).max(200),
   endpoint: z.string().min(1).max(2048),
-  /** escolhido pelo lojista (32+ caracteres); sem ele, a Maria Pay gera um e devolve só na criação */
+  /** escolhido pelo lojista (32+ caracteres); sem ele, a Dona Maria Pay gera um e devolve só na criação */
   secret: z.string().max(512).optional(),
   events: z.array(z.enum(WEBHOOK_EVENTS)).min(1),
 });

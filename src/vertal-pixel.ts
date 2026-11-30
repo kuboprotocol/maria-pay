@@ -1,9 +1,9 @@
-// Vertal DePIN — pixel do vertal.js na Maria Pay (padrão Meta Pixel / TikTok Pixel + envio do servidor no
+// Vertal DePIN — pixel do vertal.js na Dona Maria Pay (padrão Meta Pixel / TikTok Pixel + envio do servidor no
 // estilo Conversions API). DESLIGADO por padrão. Só liga com as três coisas:
 //   VERTAL_PIXEL_ENABLED=true
 //   VERTAL_JS_SRC=https://<gateway>/sdk/v1/vertal.js
 //   VERTAL_PIXEL_LEGAL_BASIS=<decisão LGPD do dono, ex.: "termos-2026-12-01">
-// Hoje a Maria Pay não tem política de privacidade nem termos publicados: sem a base legal nada carrega
+// Hoje a Dona Maria Pay não tem política de privacidade nem termos publicados: sem a base legal nada carrega
 // e nada é enviado.
 //
 // O que sai: nome do evento, id do evento, horário, id do lojista em sha256 ("maria-pay:<merchant id>"),

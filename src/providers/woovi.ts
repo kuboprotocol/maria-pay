@@ -9,11 +9,11 @@ import type { BoletoCustomer, BoletoInput, BoletoProvider, BoletoResult, PixProv
  * Woovi (antiga OpenPix), instituição de pagamento. Autenticação só com o AppID no header Authorization (sem OAuth,
  * sem certificado). Valores em centavos. Docs: https://developers.woovi.com/ · OpenAPI: https://api.woovi.com/api/openapi.json
  *
- * Pix: POST /api/v1/charge (correlationID = txid da Maria Pay), consulta e exclusão por /api/v1/charge/:correlationID.
+ * Pix: POST /api/v1/charge (correlationID = txid da Dona Maria Pay), consulta e exclusão por /api/v1/charge/:correlationID.
  * Boleto: a mesma rota com type BOLETO; o boleto já sai com Pix. Precisa estar liberado na conta pela Woovi.
  * Reembolso: POST /api/v1/charge/:correlationID/refund (valor total).
  * Webhook: OPENPIX:CHARGE_COMPLETED, assinado em x-webhook-signature (RSA-SHA256, base64, chave pública da Woovi).
- * A Maria Pay confere a assinatura e ainda consulta a cobrança antes de dar baixa.
+ * A Dona Maria Pay confere a assinatura e ainda consulta a cobrança antes de dar baixa.
  */
 
 export const WOOVI_BASE_URL = {
@@ -24,7 +24,7 @@ export const WOOVI_BASE_URL = {
 /**
  * Chaves públicas que assinam os webhooks (x-webhook-signature). Publicadas em
  * https://developers.woovi.com/docs/webhook/seguranca/webhook-public-keys e em GET /api/v1/webhook/public-keys
- * de cada ambiente. Se a Woovi trocar a chave, a Maria Pay busca a lista nova nesse endpoint (cache de 1 h).
+ * de cada ambiente. Se a Woovi trocar a chave, a Dona Maria Pay busca a lista nova nesse endpoint (cache de 1 h).
  */
 export const WOOVI_WEBHOOK_PUBLIC_KEYS = {
   production: [
@@ -184,7 +184,7 @@ export function wooviPixProvider(client: WooviClient = wooviClient()): PixProvid
     async cancel(txid) {
       await client.call('DELETE', `/api/v1/charge/${enc(txid)}`);
     },
-    // valor total; correlationID do reembolso = id do reembolso na Maria Pay (idempotente na Woovi)
+    // valor total; correlationID do reembolso = id do reembolso na Dona Maria Pay (idempotente na Woovi)
     async refund({ txid, endToEndId, refundId, amountCents, reason }) {
       const comment = reason ? { comment: reason.slice(0, 140) } : {};
       let r: any;
@@ -233,7 +233,7 @@ function boletoResult(r: any, correlationID: string, amount: number, dueDate: st
     dueDate,
     barcode,
     digitableLine: isValidBarcode(barcode) ? barcodeToLine(barcode) : digits(b.boletoDigitable),
-    pdfUrl: null, // a Maria Pay mostra linha digitável e Pix na própria página /pay/:id
+    pdfUrl: null, // a Dona Maria Pay mostra linha digitável e Pix na própria página /pay/:id
     brCode: ch.paymentMethods?.pix?.brCode ?? ch.brCode ?? r.brCode ?? null,
   };
 }
@@ -249,7 +249,7 @@ export function wooviBoletoProvider(client: WooviClient = wooviClient()): Boleto
       daysAfterDueDate: Math.max(1, config.boletoGraceDays),
       customer,
     };
-    // basis points: multa em % (uma vez), juros em % ao dia (a Maria Pay recebe % ao mês)
+    // basis points: multa em % (uma vez), juros em % ao dia (a Dona Maria Pay recebe % ao mês)
     if (i.finePercent) body.fines = { value: Math.round(i.finePercent * 100) };
     if (i.interestMonthly) body.interests = { value: Math.max(1, Math.round((i.interestMonthly * 100) / 30)) };
     let r: any;
@@ -287,7 +287,7 @@ export function wooviBoletoProvider(client: WooviClient = wooviClient()): Boleto
 }
 
 /**
- * Cadastra o webhook da Maria Pay na Woovi (POST /api/v1/webhook), um por evento.
+ * Cadastra o webhook da Dona Maria Pay na Woovi (POST /api/v1/webhook), um por evento.
  * Idempotente: lista os webhooks da URL (GET /api/v1/webhook?url=) e só cria o evento que falta.
  */
 export async function registerWooviWebhook(url: string, client: WooviClient = wooviClient(), events: readonly string[] = WOOVI_WEBHOOK_EVENTS) {
@@ -295,7 +295,7 @@ export async function registerWooviWebhook(url: string, client: WooviClient = wo
   const created: string[] = [];
   for (const event of events) {
     if (existing.some(w => w.url === url && w.event === event && w.isActive !== false)) continue;
-    await client.call('POST', '/api/v1/webhook', { webhook: { name: `Maria Pay ${event}`, event, url, isActive: true } });
+    await client.call('POST', '/api/v1/webhook', { webhook: { name: `Dona Maria Pay ${event}`, event, url, isActive: true } });
     created.push(event);
   }
   return { url, created, alreadyRegistered: events.filter(e => !created.includes(e)) };

@@ -1,4 +1,4 @@
-// Maria Pay · service worker do app. Guarda só a casca (página, estilo, script e ícones) para abrir rápido
+// Dona Maria Pay · service worker do app. Guarda só a casca (página, estilo, script e ícones) para abrir rápido
 // e sem rede. Nada de /app/api passa por aqui: dados e sessão sempre vêm da rede.
 const CACHE = 'mariapay-app-{{V}}';
 const SHELL = ['/app', '/app/app.css?v={{V}}', '/app/app.js?v={{V}}', '/app/manifest.webmanifest', '/app/icons/icon-192.png', '/app/icons/favicon.png'];

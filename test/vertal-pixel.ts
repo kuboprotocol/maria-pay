@@ -1,4 +1,4 @@
-// Pixel do Vertal DePIN (vertal.js) na Maria Pay: desligado por padrão; ligado manda só eventos sem dado pessoal.
+// Pixel do Vertal DePIN (vertal.js) na Dona Maria Pay: desligado por padrão; ligado manda só eventos sem dado pessoal.
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { createApp } from '../src/app.js';

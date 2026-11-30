@@ -1,7 +1,7 @@
 {
   "name": "mariapay-mcp",
   "version": "0.1.0",
-  "description": "Servidor MCP da Maria Pay: Pix, boleto, carnê, checkout, reembolso e webhooks para Claude, Codex, Cursor, VS Code, Windsurf, Gemini CLI e outros agentes",
+  "description": "Servidor MCP da Dona Maria Pay: Pix, boleto, carnê, checkout, reembolso e webhooks para Claude, Codex, Cursor, VS Code, Windsurf, Gemini CLI e outros agentes",
   "type": "module",
   "bin": {
     "mariapay-mcp": "dist/cli.js"

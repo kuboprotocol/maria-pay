@@ -3,7 +3,7 @@ export const DEFAULT_BASE_URL = 'https://sniperpay-api-production.up.railway.app
 
 export function llmsTxt(baseUrl = DEFAULT_BASE_URL): string {
   const B = baseUrl.replace(/\/$/, '');
-  return `# Maria Pay
+  return `# Dona Maria Pay
 
 > Gateway brasileiro de pagamentos por Pix, boleto e carnê, com API REST simples. Valores sempre em centavos (R$ 19,90 = 1990). Taxa fixa só quando pago: Pix R$ 0,99, boleto R$ 3,49.
 
@@ -32,7 +32,7 @@ Limite: 100 requisições por segundo por loja (headers RateLimit-*).
 
 ## Webhooks
 - POST /v2/webhooks/create \`{ "name", "endpoint": "https://...", "events": ["transparent.completed","checkout.completed", ...], "secret"? }\`  ·  GET /v2/webhooks/list|get  ·  POST /v2/webhooks/delete
-- Cada entrega traz o secret em \`?webhookSecret=\` e no header \`X-Webhook-Secret\`, e \`X-Webhook-Signature\` = base64(HMAC-SHA256(corpo cru, chave pública da Maria Pay)). Confira os dois antes de dar baixa no pedido. A chave pública está em ${B}/docs#seguranca-webhooks.
+- Cada entrega traz o secret em \`?webhookSecret=\` e no header \`X-Webhook-Secret\`, e \`X-Webhook-Signature\` = base64(HMAC-SHA256(corpo cru, chave pública da Dona Maria Pay)). Confira os dois antes de dar baixa no pedido. A chave pública está em ${B}/docs#seguranca-webhooks.
 - Eventos: transparent.completed, transparent.refunded, checkout.completed, checkout.refunded. API v1: charge.paid, charge.expired, charge.cancelled.
 - Responda 2xx rápido. Falhas são repetidas (5 s, 30 s, 2 min) com o mesmo \`id\`; trate duplicadas.
 
@@ -51,7 +51,7 @@ Limite: 100 requisições por segundo por loja (headers RateLimit-*).
 `;
 }
 
-export const INTEGRATION_GUIDE = `Como integrar a Maria Pay num app:
+export const INTEGRATION_GUIDE = `Como integrar a Dona Maria Pay num app:
 1. Guarde a chave (sp_test_ para desenvolver) numa variável de ambiente do servidor, ex.: MARIAPAY_API_KEY. Nunca no front-end.
 2. No checkout do seu app, o servidor chama POST /v2/transparents/create com method PIX, amount em centavos e externalId = id do pedido.
 3. Mostre ao cliente o brCode (copia e cola) e o QR (brCodeBase64 em <img>), ou redirecione para url.
