@@ -32,6 +32,14 @@ jobs:
       DATABASE_URL: postgres://postgres:postgres@localhost:5432/mariapay
       PORT: "4100"
       PUBLIC_URL: http://localhost:4100
+      # Entrar com Google/GitMoon no CI: Google com client falso (só confere o redirecionamento) e GitMoon
+      # contra um provedor OIDC falso em 127.0.0.1 (scripts/oauth-mock.mjs)
+      OAUTH_CI: "1"
+      GOOGLE_CLIENT_ID: ci-google.apps.googleusercontent.com
+      GOOGLE_CLIENT_SECRET: ci-google-secret
+      GITMOON_CLIENT_ID: ci-gitmoon
+      GITMOON_CLIENT_SECRET: ci-gitmoon-secret
+      GITMOON_ISSUER: http://127.0.0.1:4200/auth/v1
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -40,8 +48,9 @@ jobs:
           cache: npm
       - run: npm ci --no-audit --no-fund
       - run: npm run build
-      - name: Subir a API (migrações no boot)
+      - name: Subir a API (migrações no boot) e o provedor OIDC falso
         run: |
+          nohup node scripts/oauth-mock.mjs 4200 ci-gitmoon ci-gitmoon-secret > oauth-mock.log 2>&1 &
           nohup node dist/src/index.js > server.log 2>&1 &
           for i in $(seq 1 30); do curl -sf http://localhost:4100/health && break; sleep 1; done
           cat server.log
@@ -50,6 +59,7 @@ jobs:
           psql "$DATABASE_URL" -c "select name from sp_migrations order by name"
           psql "$DATABASE_URL" -c "\d sp_merchant_users" -c "\d sp_app_sessions"
           psql "$DATABASE_URL" -c "select column_name from information_schema.columns where table_name='sp_api_keys' and column_name='label'"
+          psql "$DATABASE_URL" -c "\d sp_merchant_identities" -c "\d sp_oauth_handoffs"
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
@@ -59,9 +69,11 @@ jobs:
         run: |
           psql "$DATABASE_URL" -c "select email, left(password_hash, 14) as hash, tax_id from sp_merchant_users"
           psql "$DATABASE_URL" -c "select count(*) as sessoes from sp_app_sessions"
+          psql "$DATABASE_URL" -c "select i.provider, i.subject, u.email, u.password_hash is null as sem_senha, u.tax_id from sp_merchant_identities i join sp_merchant_users u on u.id = i.user_id"
+          test "$(psql "$DATABASE_URL" -tAc "select count(*) from sp_merchant_identities where provider='gitmoon' and subject='ci-user-1'")" = "1"
           psql "$DATABASE_URL" -c "select mode, left(key_prefix, 8) as prefixo, label, revoked_at is not null as revogada from sp_api_keys"
       - if: always()
-        run: cat server.log
+        run: cat server.log; cat oauth-mock.log || true
       - uses: actions/upload-artifact@v4
         if: always()
         with:

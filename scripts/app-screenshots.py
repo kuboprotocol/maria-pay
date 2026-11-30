@@ -17,6 +17,9 @@ async def main():
         pg.on('pageerror', lambda e: errs.append(str(e)))
         shot = lambda n, full=False: pg.screenshot(path=f'{OUT}/{n}.png', full_page=full)
         await pg.goto(B + '/app'); await pg.wait_for_selector('#login-form', state='visible')
+        if os.environ.get('OAUTH_CI') == '1':
+            await pg.wait_for_selector('[data-oauth=google]', state='visible')
+            await pg.wait_for_selector('[data-oauth=gitmoon]', state='visible')
         await shot('01-entrar')
         await pg.click('[data-auth=signup]')
         await pg.fill('#signup-form [name=name]', 'Doces da Ana')
@@ -75,6 +78,37 @@ async def main():
         await pg.click('[data-logout]'); await pg.wait_for_selector('#login-form', state='visible')
         await pg.fill('#login-form [name=email]', 'ana@exemplo.com'); await pg.fill('#login-form [name=password]', 'senha-da-ana-1')
         await pg.click('#login-form button[type=submit]'); await pg.wait_for_selector('#store-name')
+        if os.environ.get('OAUTH_CI') == '1':
+            # Entrar com GitMoon contra o provedor falso (outro site: 127.0.0.1), Postgres real e cookies reais
+            o = await br.new_context(viewport={'width': 390, 'height': 844}, device_scale_factor=2, locale='pt-BR', timezone_id='America/Sao_Paulo')
+            op = await o.new_page()
+            op.on('pageerror', lambda e: errs.append(str(e)))
+            await op.goto(B + '/app'); await op.wait_for_selector('[data-oauth=gitmoon]', state='visible')
+            await op.click('[data-auth=signup]'); await op.wait_for_timeout(200)
+            await op.screenshot(path=f'{OUT}/19-cadastro-com-google-gitmoon.png')
+            await op.click('#signup-form [data-auth=login]')
+            await op.click('[data-oauth=gitmoon]')
+            await op.wait_for_selector('#store-name', timeout=20000)
+            await op.wait_for_function("document.querySelector('#store-name').textContent.length > 0")
+            name = await op.text_content('#store-name')
+            assert name == 'Usuária GitMoon', name
+            await op.screenshot(path=f'{OUT}/20-entrou-com-gitmoon.png')
+            await op.goto(B + '/app#/conta'); await op.wait_for_selector('#tax-form')
+            await op.screenshot(path=f'{OUT}/21-conta-oauth.png', full_page=True)
+            await op.fill('#tax-form [name=taxId]', '65822139000166'); await op.click('#tax-form button[type=submit]')
+            await op.wait_for_selector('#tax-form', state='detached')
+            # sair e entrar de novo pelo GitMoon cai na mesma loja (agora com CPF/CNPJ)
+            await op.click('[data-logout]'); await op.wait_for_selector('[data-oauth=gitmoon]', state='visible')
+            await op.click('[data-oauth=gitmoon]'); await op.wait_for_selector('#store-name', timeout=20000)
+            await op.goto(B + '/app#/conta'); await op.wait_for_selector('#acc-form')
+            assert await op.locator('#tax-form').count() == 0
+            # Google: o botão leva ao Google com o redirect certo (sem completar o login no CI)
+            r = await op.request.get(B + '/app/auth/google/start', max_redirects=0)
+            loc = r.headers.get('location', '')
+            assert r.status == 302 and loc.startswith('https://accounts.google.com/o/oauth2/v2/auth?'), (r.status, loc)
+            assert 'redirect_uri=http%3A%2F%2Flocalhost%3A4100%2Fapp%2Fauth%2Fgoogle%2Fcallback' in loc, loc
+            assert 'code_challenge_method=S256' in loc
+            print('Entrar com GitMoon (mock) ok; Google redireciona ok')
         await br.close()
         errs = [e for e in errs if 'favicon' not in e and 'Failed to load resource' not in e]  # 401 esperado antes de entrar
         print('erros no console:', errs)

@@ -10,15 +10,40 @@ import {
 } from './auth.js';
 import { appCss, appHtml, appIcon, appIconNames, appJs, appManifest, serviceWorker } from './app-ui.js';
 import { generateApiKey, generateWebhookSecret, hashKey, newId, rand, type Mode } from './ids.js';
-import type { AppSession, Store } from './store.js';
+import type { AppSession, MerchantUser, Store } from './store.js';
+import { config } from './config.js';
+import {
+  JwksCache, OAuthError, PROVIDER_IDS, authorizationUrl, exchangeCode, providersFromEnv, randomToken, s256,
+  type OAuthIdentity, type OAuthProvider, type ProviderId,
+} from './oauth.js';
 import { isTaxId } from './validate.js';
 import { WEBHOOK_EVENTS } from './webhooks.js';
 
-interface Deps { store: Store }
+interface Deps {
+  store: Store;
+  /** provedores de login (padrão: do ambiente). Os testes passam provedores falsos. */
+  oauthProviders?: Partial<Record<ProviderId, OAuthProvider>>;
+  /** fetch usado para falar com os provedores (os testes passam um falso) */
+  oauthFetch?: typeof fetch;
+}
 type S = { session: AppSession };
 
 const digits = (s: string) => s.replace(/\D/g, '');
 const MAX_ACTIVE_KEYS = 20;
+const OAUTH_COOKIE = '__Host-mp_oauth';
+const OAUTH_TTL_S = 10 * 60;            // 10 min para concluir a entrada no provedor
+const HANDOFF_TTL_MS = 2 * 60_000;      // 2 min para o app Android trocar o código pela sessão
+/** esquema do app Android (AndroidManifest.xml) */
+export const ANDROID_SCHEME = 'com.vertal.mariapay';
+const OAUTH_ERRORS: Record<string, string> = {
+  indisponivel: 'Esta forma de entrada ainda não está disponível.',
+  cancelado: 'Entrada cancelada.',
+  expirado: 'A tentativa de entrada expirou. Tente de novo.',
+  email_nao_verificado: 'Esse e-mail ainda não foi confirmado no provedor. Confirme o e-mail lá ou entre com e-mail e senha.',
+  email_em_uso: 'Já existe uma conta com este e-mail. Entre com e-mail e senha (ou Google) e conecte o GitMoon em Conta.',
+  ja_ligado: 'Essa conta já está ligada a outra loja da Maria Pay.',
+  falhou: 'Não foi possível concluir a entrada. Tente de novo.',
+};
 
 export function mountWebApp(app: Hono<any>, d: Deps) {
   const { store } = d;
@@ -127,7 +152,12 @@ export function mountWebApp(app: Hono<any>, d: Deps) {
     if (wait) return err(c, 429, `Muitas tentativas. Aguarde ${Math.ceil(wait / 60)} min e tente de novo.`, { 'Retry-After': String(wait) });
     loginByIp.hit(ip);
     const u = await store.findUserByEmail(email);
-    const good = u ? await verifyPassword(b.data.password, u.passwordHash) : (await dummyVerify(b.data.password), false);
+    const good = u?.passwordHash ? await verifyPassword(b.data.password, u.passwordHash) : (await dummyVerify(b.data.password), false);
+    if (u && !u.passwordHash) {
+      loginByEmail.hit(email);
+      const via = (await store.listIdentities(u.id)).map(i => (i.provider === 'gitmoon' ? 'GitMoon' : 'Google'));
+      return err(c, 401, `Esta conta entra com ${[...new Set(via)].join(' ou ') || 'Google ou GitMoon'}. Use o botão acima.`);
+    }
     if (!u || !good) { loginByEmail.hit(email); return err(c, 401, 'E-mail ou senha incorretos.'); }
     loginByEmail.reset(email);
     await store.touchUserLogin(u.id);
@@ -136,10 +166,173 @@ export function mountWebApp(app: Hono<any>, d: Deps) {
     return okj(c, { merchant: { id: u.merchantId, name: m?.name ?? '' }, csrf: s.csrf });
   });
 
+  // ---------- Entrar com Google / GitMoon (OpenID Connect + PKCE) ----------
+  const providers: Partial<Record<ProviderId, OAuthProvider>> = d.oauthProviders ?? providersFromEnv();
+  const oauthFetch = d.oauthFetch ?? fetch;
+  const jwks = new JwksCache();
+  const oauthByIp = attemptLimiter(40, 15 * 60_000);
+  const appBase = (c: Context) => {
+    const fixed = (process.env.MARIAPAY_APP_URL || config.publicUrl || '').trim().replace(/\/+$/, '');
+    if (fixed) return fixed;
+    const u = new URL(c.req.url);
+    const proto = c.req.header('x-forwarded-proto') ?? u.protocol.replace(':', '');
+    return `${proto}://${c.req.header('x-forwarded-host') ?? c.req.header('host') ?? u.host}`;
+  };
+  const redirectUri = (c: Context, p: ProviderId) => `${appBase(c)}/app/auth/${p}/callback`;
+  const isProvider = (v: string): v is ProviderId => (PROVIDER_IDS as string[]).includes(v);
+  type FlowState = { p: ProviderId; s: string; v: string; n: string; pl: 'web' | 'android'; cc?: string; u?: string; t: number };
+  const noStore = { 'Cache-Control': 'no-store', 'Referrer-Policy': 'no-referrer', 'X-Frame-Options': 'DENY' };
+
+  /** página mínima no visual da Dona Maria que leva de volta ao app (web: /app; Android: abre o app) */
+  const bridgePage = (c: Context, opts: { href: string; intent?: string; title: string; text: string }) => {
+    const e = (v: string) => v.replace(/[&<>"']/g, ch => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[ch]!);
+    const go = opts.intent ?? opts.href;
+    return c.html(`<!DOCTYPE html><html lang="pt-BR"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Maria Pay</title><meta name="robots" content="noindex"><meta http-equiv="refresh" content="0;url=${e(opts.href)}">
+<style>body{margin:0;min-height:100vh;display:grid;place-items:center;background:#F7F1E8;color:#2B1D17;font:16px/1.5 system-ui,sans-serif;padding:24px;text-align:center}
+h1{font:600 26px/1.2 Georgia,serif;margin:16px 0 8px}p{color:#6B5A50;margin:0 0 22px}img{border-radius:50%}
+a{display:inline-block;background:#B4532A;color:#fff;text-decoration:none;font-weight:600;border-radius:14px;padding:14px 22px}</style></head>
+<body><main><img src="/app/icons/icon-192.png" alt="" width="80" height="80"><h1>${e(opts.title)}</h1><p>${e(opts.text)}</p><a href="${e(go)}">Voltar para a Maria Pay</a></main>
+<script>setTimeout(function(){location.replace(${JSON.stringify(go)})},50)</script></body></html>`, 200, noStore);
+  };
+
+  const androidUrl = (q: Record<string, string>) => {
+    const qs = new URLSearchParams(q).toString();
+    return {
+      href: `${ANDROID_SCHEME}://auth/callback?${qs}`,
+      intent: `intent://auth/callback?${qs}#Intent;scheme=${ANDROID_SCHEME};package=${ANDROID_SCHEME};end`,
+    };
+  };
+  const failFlow = (c: Context, pl: 'web' | 'android', code: string) => {
+    const msg = OAUTH_ERRORS[code] ?? OAUTH_ERRORS.falhou;
+    if (pl === 'android') return bridgePage(c, { ...androidUrl({ erro: code }), title: 'Não deu certo', text: msg });
+    return bridgePage(c, { href: `/app?erro=${encodeURIComponent(code)}`, title: 'Não deu certo', text: msg });
+  };
+
+  app.get('/app/api/oauth/providers', c =>
+    okj(c, PROVIDER_IDS.filter(p => providers[p]).map(p => ({ id: p, label: providers[p]!.label }))));
+
+  app.get('/app/auth/:provider/start', async c => {
+    const id = c.req.param('provider');
+    const pl = c.req.query('platform') === 'android' ? 'android' : 'web';
+    if (!isProvider(id) || !providers[id]) return failFlow(c, pl, 'indisponivel');
+    const p = providers[id]!;
+    const cc = c.req.query('cc');
+    if (pl === 'android' && !(cc && /^[\w-]{43}$/.test(cc))) return failFlow(c, pl, 'falhou');
+    // "Conectar" a partir da Conta: só com sessão válida (o cookie Strict não vem de outro site)
+    let linkUser: string | undefined;
+    if (c.req.query('link') === '1') {
+      const token = getCookie(c, SESSION_COOKIE);
+      const s = token ? await store.getSession(sessionId(token)) : null;
+      if (!s) return failFlow(c, pl, 'expirado');
+      linkUser = s.userId;
+    }
+    const st: FlowState = { p: id, s: randomToken(), v: randomToken(48), n: randomToken(), pl, ...(pl === 'android' ? { cc } : {}), ...(linkUser ? { u: linkUser } : {}), t: Date.now() };
+    // Lax: o cookie precisa voltar na navegação do provedor para o callback (GET vindo de outro site)
+    setCookie(c, OAUTH_COOKIE, Buffer.from(JSON.stringify(st)).toString('base64url'), { path: '/', httpOnly: true, secure: true, sameSite: 'Lax', maxAge: OAUTH_TTL_S });
+    c.header('Cache-Control', 'no-store'); c.header('Referrer-Policy', 'no-referrer');
+    return c.redirect(authorizationUrl(p, { redirectUri: redirectUri(c, id), state: st.s, nonce: st.n, verifier: st.v }), 302);
+  });
+
+  app.get('/app/auth/:provider/callback', async c => {
+    const id = c.req.param('provider');
+    const raw = getCookie(c, OAUTH_COOKIE);
+    deleteCookie(c, OAUTH_COOKIE, { path: '/', secure: true });
+    let st: FlowState | null = null;
+    try { st = raw ? JSON.parse(Buffer.from(raw, 'base64url').toString()) : null; } catch { st = null; }
+    const pl = st?.pl === 'android' ? 'android' : 'web';
+    const ip = ipOf(c);
+    if (oauthByIp.blocked(ip)) return failFlow(c, pl, 'falhou');
+    oauthByIp.hit(ip);
+    if (!isProvider(id) || !providers[id]) return failFlow(c, pl, 'indisponivel');
+    if (c.req.query('error')) return failFlow(c, pl, c.req.query('error') === 'access_denied' ? 'cancelado' : 'falhou');
+    const state = c.req.query('state') ?? '', code = c.req.query('code') ?? '';
+    if (!st || st.p !== id || Date.now() - st.t > OAUTH_TTL_S * 1000) return failFlow(c, pl, 'expirado');
+    if (!state || !sameToken(state, st.s) || !code) return failFlow(c, pl, 'expirado');
+    const p = providers[id]!;
+    let ident: OAuthIdentity;
+    try {
+      ident = await exchangeCode(p, { code, redirectUri: redirectUri(c, id), verifier: st.v, nonce: st.n }, oauthFetch, jwks);
+    } catch (e) {
+      if (!(e instanceof OAuthError)) console.error('[oauth] erro inesperado', e);
+      return failFlow(c, pl, 'falhou');
+    }
+    const r = await resolveIdentity(c, p, ident, st.u);
+    if ('error' in r) return failFlow(c, pl, r.error);
+    if (pl === 'android') {
+      const handoff = randomToken(32);
+      await store.createHandoff({ id: s256(handoff), userId: r.user.id, merchantId: r.user.merchantId, challenge: st.cc!, expiresAt: new Date(Date.now() + HANDOFF_TTL_MS) });
+      return bridgePage(c, { ...androidUrl({ code: handoff }), title: 'Pronto!', text: 'Voltando para o app Maria Pay…' });
+    }
+    await startSession(c, r.user.id, r.user.merchantId);
+    // página do próprio site (e não um 302): assim a navegação até /app já é "same-site" e leva o cookie Strict
+    return bridgePage(c, { href: st.u ? '/app#/conta' : '/app#/inicio', title: 'Pronto!', text: 'Abrindo a Maria Pay…' });
+  });
+
+  /** Acha (ou cria) o usuário do app para a identidade do provedor. */
+  async function resolveIdentity(c: Context, p: OAuthProvider, ident: OAuthIdentity, linkUserId?: string): Promise<{ user: MerchantUser } | { error: string }> {
+    const known = await store.findIdentity(ident.provider, ident.subject);
+    if (known) {
+      if (linkUserId && known.userId !== linkUserId) return { error: 'ja_ligado' };
+      const u = await store.getUser(known.userId);
+      if (!u) return { error: 'falhou' };
+      await Promise.all([store.touchIdentity(known.id), store.touchUserLogin(u.id)]);
+      return { user: u };
+    }
+    const link = async (u: MerchantUser): Promise<{ user: MerchantUser } | { error: string }> => {
+      try {
+        await store.createIdentity({ id: newId('idn'), userId: u.id, provider: ident.provider, subject: ident.subject, email: ident.email, createdAt: new Date(), lastLoginAt: new Date() });
+      } catch (e) { if ((e as any)?.code === '23505') return { error: 'ja_ligado' }; throw e; }
+      await store.touchUserLogin(u.id);
+      return { user: u };
+    };
+    // Conectar a partir da Conta: liga ao usuário da sessão, qualquer que seja o e-mail do provedor
+    if (linkUserId) {
+      const u = await store.getUser(linkUserId);
+      return u ? link(u) : { error: 'expirado' };
+    }
+    if (!ident.email) return { error: 'email_nao_verificado' };
+    const existing = await store.findUserByEmail(ident.email);
+    if (existing) {
+      // só entra numa conta existente se o provedor confirma a posse do e-mail
+      if (p.trustEmail && ident.emailVerified) return link(existing);
+      return { error: p.trustEmail ? 'email_nao_verificado' : 'email_em_uso' };
+    }
+    if (p.trustEmail && !ident.emailVerified) return { error: 'email_nao_verificado' };
+    // conta nova, no modo de teste; nome da loja = nome da pessoa (dá para trocar em Conta)
+    const ip = ipOf(c);
+    if (signupByIp.blocked(ip)) return { error: 'falhou' };
+    signupByIp.hit(ip);
+    const base = ident.name && ident.name.length >= 2 ? ident.name : ident.email.split('@')[0];
+    const name = (base.length >= 2 ? base : 'Minha loja').slice(0, 120);
+    const merchantId = newId('mer');
+    await store.createMerchant({ id: merchantId, name, webhookUrl: null, webhookSecret: generateWebhookSecret() });
+    const user: MerchantUser = { id: newId('usr'), merchantId, email: ident.email, passwordHash: null, taxId: null, createdAt: new Date(), lastLoginAt: new Date() };
+    try { await store.createUser(user); }
+    catch (e) { if ((e as any)?.code === '23505') return { error: 'email_em_uso' }; throw e; }
+    return link(user);
+  }
+
+  // App Android: troca o código de uso único (vindo do navegador do sistema) pela sessão na WebView
+  app.post('/app/api/oauth/handoff', async c => {
+    if (!sameOrigin(c)) return err(c, 403, 'Origem não permitida.');
+    const ip = ipOf(c);
+    const wait = loginByIp.blocked(ip);
+    if (wait) return err(c, 429, 'Muitas tentativas. Aguarde e tente de novo.', { 'Retry-After': String(wait) });
+    const b = await readBody(c, z.object({ code: z.string().min(20).max(200), verifier: z.string().min(43).max(128) }));
+    if (!b.ok) return err(c, 400, 'Código inválido.');
+    loginByIp.hit(ip);
+    const h = await store.consumeHandoff(s256(b.data.code));
+    if (!h || !sameToken(s256(b.data.verifier), h.challenge)) return err(c, 401, OAUTH_ERRORS.expirado);
+    const s = await startSession(c, h.userId, h.merchantId);
+    const m = await store.getMerchant(h.merchantId);
+    return okj(c, { merchant: { id: h.merchantId, name: m?.name ?? '' }, csrf: s.csrf });
+  });
+
   // ---------- Sessão obrigatória daqui em diante ----------
   app.use('/app/api/*', async (c, next) => {
     const p = c.req.path;
-    if (p === '/app/api/login' || p === '/app/api/signup') return next();
+    if (p === '/app/api/login' || p === '/app/api/signup' || p === '/app/api/oauth/providers' || p === '/app/api/oauth/handoff') return next();
     const token = getCookie(c, SESSION_COOKIE);
     const s = token ? await store.getSession(sessionId(token)) : null;
     if (!s) return err(c, 401, 'Sessão encerrada. Entre de novo.');
@@ -163,18 +356,34 @@ export function mountWebApp(app: Hono<any>, d: Deps) {
     const s = sess(c);
     const [u, m] = await Promise.all([store.getUser(s.userId), store.getMerchant(s.merchantId)]);
     if (!u || !m) return err(c, 401, 'Sessão encerrada. Entre de novo.');
+    const ids = await store.listIdentities(u.id);
     return okj(c, {
       csrf: s.csrf, mode: s.mode,
       merchant: { id: m.id, name: m.name, taxId: u.taxId, liveEnabled: false },
-      user: { id: u.id, email: u.email, createdAt: u.createdAt.toISOString() },
+      user: {
+        id: u.id, email: u.email, createdAt: u.createdAt.toISOString(), hasPassword: !!u.passwordHash,
+        logins: ids.map(i => ({ provider: i.provider, email: i.email, createdAt: i.createdAt.toISOString() })),
+      },
+      oauth: Object.keys(providers),
     });
   });
 
   app.post('/app/api/account', async c => {
-    const b = await readBody(c, z.object({ name: z.string().trim().min(2, 'O nome da loja precisa de pelo menos 2 letras.').max(120, 'Nome da loja muito longo.') }));
+    const b = await readBody(c, z.object({
+      name: z.string().trim().min(2, 'O nome da loja precisa de pelo menos 2 letras.').max(120, 'Nome da loja muito longo.').optional(),
+      taxId: z.string().refine(isTaxId, 'CPF ou CNPJ inválido.').optional(),
+    }).refine(v => v.name !== undefined || v.taxId !== undefined, 'Nada para salvar.'));
     if (!b.ok) return err(c, 400, b.error);
-    await store.updateMerchantName(sess(c).merchantId, b.data.name);
-    return okj(c, { name: b.data.name });
+    const s = sess(c);
+    if (b.data.taxId !== undefined) {
+      // o documento é informado uma vez (contas criadas pelo Google/GitMoon); trocar depois passa pelo suporte
+      const u = await store.getUser(s.userId);
+      if (u?.taxId) return err(c, 409, 'O CPF ou CNPJ já foi informado. Para trocar, fale com o suporte.');
+      await store.updateUserTaxId(s.userId, digits(b.data.taxId));
+    }
+    if (b.data.name !== undefined) await store.updateMerchantName(s.merchantId, b.data.name);
+    const [u, m] = await Promise.all([store.getUser(s.userId), store.getMerchant(s.merchantId)]);
+    return okj(c, { name: m?.name ?? '', taxId: u?.taxId ?? null });
   });
 
   // ---------- Saldo (mesma conta do GET /v1/merchant/balance) ----------
@@ -279,8 +488,12 @@ export function mountWebApp(app: Hono<any>, d: Deps) {
   app.post('/app/api/keys', async c => {
     const b = await readBody(c, z.object({ label: z.string().trim().max(60, 'Nome muito longo.').optional(), mode: z.enum(['test', 'live']).default('test') }));
     if (!b.ok) return err(c, 400, b.error);
-    if (b.data.mode === 'live') return err(c, 403, 'Chaves de produção são liberadas após a aprovação da conta.');
     const s = sess(c);
+    if (b.data.mode === 'live') {
+      const u = await store.getUser(s.userId);
+      if (!u?.taxId) return err(c, 403, 'Informe o CPF ou CNPJ em Conta antes de pedir chaves de produção.');
+      return err(c, 403, 'Chaves de produção são liberadas após a aprovação da conta.');
+    }
     const active = (await store.listApiKeys(s.merchantId)).filter(k => !k.revokedAt).length;
     if (active >= MAX_ACTIVE_KEYS) return err(c, 400, `Limite de ${MAX_ACTIVE_KEYS} chaves ativas. Revogue uma antes de criar outra.`);
     const mode: Mode = 'test';

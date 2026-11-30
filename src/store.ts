@@ -223,7 +223,18 @@ export interface ApiKeyInfo {
   createdAt: Date; lastUsedAt: Date | null; revokedAt: Date | null;
 }
 /** Acesso ao app do lojista (/app) */
-export interface MerchantUser { id: string; merchantId: string; email: string; passwordHash: string; taxId: string; createdAt: Date; lastLoginAt: Date | null }
+export interface MerchantUser {
+  id: string; merchantId: string; email: string;
+  /** null = conta criada por Entrar com Google/GitMoon, sem senha */
+  passwordHash: string | null;
+  /** null = ainda não informado (contas criadas por Google/GitMoon); obrigatório antes das chaves de produção */
+  taxId: string | null;
+  createdAt: Date; lastLoginAt: Date | null;
+}
+/** Login externo (Google, GitMoon) ligado a um usuário do app: provedor + sub do id_token */
+export interface MerchantIdentity { id: string; userId: string; provider: string; subject: string; email: string | null; createdAt: Date; lastLoginAt: Date | null }
+/** Entrega da sessão para o app Android: o login acontece no navegador do sistema e volta ao app com um código de uso único */
+export interface OAuthHandoff { id: string; userId: string; merchantId: string; challenge: string; expiresAt: Date }
 /** Sessão do app. id = sha256 do token que vai no cookie. */
 export interface AppSession { id: string; userId: string; merchantId: string; mode: Mode; csrf: string; userAgent: string | null; expiresAt: Date; createdAt: Date }
 export interface PixKey { id: string; merchantId: string; mode: Mode; key: string; type: string; createdAt: Date }
@@ -252,6 +263,16 @@ export interface Store {
   /** sessão válida (não expirada) */
   getSession(id: string): Promise<AppSession | null>;
   deleteSession(id: string): Promise<void>;
+  updateUserTaxId(userId: string, taxId: string): Promise<void>;
+  // ---- Entrar com Google / GitMoon ----
+  findIdentity(provider: string, subject: string): Promise<MerchantIdentity | null>;
+  listIdentities(userId: string): Promise<MerchantIdentity[]>;
+  /** lança erro com code 23505 se o provedor+sub já estiver ligado a alguém */
+  createIdentity(i: MerchantIdentity): Promise<void>;
+  touchIdentity(id: string): Promise<void>;
+  createHandoff(h: OAuthHandoff): Promise<void>;
+  /** marca como usado e devolve; null se não existe, já foi usado ou venceu */
+  consumeHandoff(id: string): Promise<OAuthHandoff | null>;
   getMerchant(id: string): Promise<Merchant | null>;
   updateMerchantWebhook(id: string, url: string | null, secret: string): Promise<void>;
   updateMerchantName(id: string, name: string): Promise<void>;
@@ -336,6 +357,27 @@ export class MemoryStore implements Store {
   async createSession(s: AppSession) { this.sessions.set(s.id, { ...s }); }
   async getSession(id: string) { const s = this.sessions.get(id); return s && s.expiresAt > new Date() ? { ...s } : null; }
   async deleteSession(id: string) { this.sessions.delete(id); }
+  async updateUserTaxId(userId: string, taxId: string) { const u = this.users.get(userId); if (u) u.taxId = taxId; }
+  identities = new Map<string, MerchantIdentity>();
+  handoffs = new Map<string, OAuthHandoff & { used: boolean }>();
+  async findIdentity(provider: string, subject: string) {
+    for (const i of this.identities.values()) if (i.provider === provider && i.subject === subject) return { ...i };
+    return null;
+  }
+  async listIdentities(userId: string) { return [...this.identities.values()].filter(i => i.userId === userId).map(i => ({ ...i })); }
+  async createIdentity(i: MerchantIdentity) {
+    if (await this.findIdentity(i.provider, i.subject)) throw Object.assign(new Error('duplicate key value'), { code: '23505' });
+    this.identities.set(i.id, { ...i });
+  }
+  async touchIdentity(id: string) { const i = this.identities.get(id); if (i) i.lastLoginAt = new Date(); }
+  async createHandoff(h: OAuthHandoff) { this.handoffs.set(h.id, { ...h, used: false }); }
+  async consumeHandoff(id: string) {
+    const h = this.handoffs.get(id);
+    if (!h || h.used || h.expiresAt <= new Date()) return null;
+    h.used = true;
+    const { used: _u, ...rest } = h;
+    return rest;
+  }
   async redeemCoupon(id: string) {
     const c = this.coupons.rows.get(id);
     if (!c || (c.maxRedeems !== -1 && c.redeemsCount >= c.maxRedeems)) return false;
@@ -507,6 +549,33 @@ export class PgStore implements Store {
     } : null;
   }
   async deleteSession(id: string) { await this.sql`delete from sp_app_sessions where id = ${id}`; }
+  async updateUserTaxId(userId: string, taxId: string) { await this.sql`update sp_merchant_users set tax_id = ${taxId} where id = ${userId}`; }
+  private toIdentity = (r: any): MerchantIdentity => ({
+    id: r.id, userId: r.user_id, provider: r.provider, subject: r.subject, email: r.email ?? null,
+    createdAt: new Date(r.created_at), lastLoginAt: r.last_login_at ? new Date(r.last_login_at) : null,
+  });
+  async findIdentity(provider: string, subject: string) {
+    const [r] = await this.sql`select * from sp_merchant_identities where provider = ${provider} and subject = ${subject}`;
+    return r ? this.toIdentity(r) : null;
+  }
+  async listIdentities(userId: string) {
+    return (await this.sql`select * from sp_merchant_identities where user_id = ${userId} order by created_at`).map(this.toIdentity);
+  }
+  async createIdentity(i: MerchantIdentity) {
+    await this.sql`insert into sp_merchant_identities (id, user_id, provider, subject, email)
+      values (${i.id}, ${i.userId}, ${i.provider}, ${i.subject}, ${i.email})`;
+  }
+  async touchIdentity(id: string) { await this.sql`update sp_merchant_identities set last_login_at = now() where id = ${id}`; }
+  async createHandoff(h: OAuthHandoff) {
+    await this.sql`insert into sp_oauth_handoffs (id, user_id, merchant_id, challenge, expires_at)
+      values (${h.id}, ${h.userId}, ${h.merchantId}, ${h.challenge}, ${h.expiresAt})`;
+    this.sql`delete from sp_oauth_handoffs where expires_at < now() - interval '1 day'`.catch(() => {});
+  }
+  async consumeHandoff(id: string) {
+    const [r] = await this.sql`update sp_oauth_handoffs set used_at = now()
+      where id = ${id} and used_at is null and expires_at > now() returning *`;
+    return r ? { id: r.id, userId: r.user_id, merchantId: r.merchant_id, challenge: r.challenge, expiresAt: new Date(r.expires_at) } : null;
+  }
   async getMerchant(id: string) {
     const [r] = await this.sql`select * from sp_merchants where id = ${id}`;
     return r ? { id: r.id, name: r.name, webhookUrl: r.webhook_url, webhookSecret: r.webhook_secret } : null;

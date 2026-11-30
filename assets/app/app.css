@@ -29,6 +29,17 @@ svg{width:22px;height:22px;fill:none;stroke:currentColor;stroke-width:1.6;stroke
 .auth h1{font-family:var(--display);font-size:32px;font-weight:600;line-height:1.15}
 .auth .muted{margin:10px 0 26px;font-size:17px}
 .switch{margin-top:18px;color:var(--mut);font-size:15px;text-align:center}
+/* Entrar com Google / GitMoon */
+.oauth{display:flex;flex-direction:column;gap:12px;margin-bottom:6px}
+.btn.oauth-btn{background:var(--panel);border:1.5px solid var(--line2);color:var(--txt);font-weight:600;gap:12px}
+.btn.oauth-btn:hover{background:#fff;border-color:var(--acc)}
+.btn.oauth-btn svg{width:22px;height:22px}
+.btn.oauth-btn .moon{fill:var(--acc);stroke:var(--acc-dark);stroke-width:1.2}
+.oauth .form-error{margin:0}
+.or{display:flex;align-items:center;gap:12px;color:var(--mut);font-size:14px;margin:10px 0 14px}
+.or::before,.or::after{content:"";flex:1;height:1px;background:var(--line2)}
+.logins{display:flex;flex-direction:column;gap:10px}
+.login-row{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
 
 /* Formulários */
 label{display:block;font-size:15px;font-weight:600;color:var(--txt);margin-bottom:16px}

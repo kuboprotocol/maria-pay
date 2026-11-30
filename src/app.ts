@@ -26,6 +26,7 @@ import { hasPermission, rateLimiter } from './permissions.js';
 import { createV2 } from './v2.js';
 import { mountMcp } from './mcp.js';
 import { mountWebApp } from './app-web.js';
+import type { OAuthProvider, ProviderId } from './oauth.js';
 import { APP_SESSION, type AppCaller } from './auth.js';
 
 type Vars = { merchantId: string; mode: Mode; permissions: string[] | null };
@@ -43,6 +44,10 @@ export interface AppOptions {
   interClient?: InterClient;
   /** cliente da Woovi já montado (os testes passam um com fetch falso) */
   wooviClient?: WooviClient;
+  /** provedores de Entrar com Google/GitMoon (padrão: do ambiente; os testes passam falsos) */
+  oauthProviders?: Partial<Record<ProviderId, OAuthProvider>>;
+  /** fetch para os provedores de login (os testes passam um falso) */
+  oauthFetch?: typeof fetch;
 }
 
 export function createApp(store: Store, opts: AppOptions = {}) {
@@ -270,7 +275,7 @@ export function createApp(store: Store, opts: AppOptions = {}) {
 
   // ---------- MCP e rotas para agentes de IA ----------
   // ---------- App do lojista (/app) ----------
-  mountWebApp(app, { store });
+  mountWebApp(app, { store, oauthProviders: opts.oauthProviders, oauthFetch: opts.oauthFetch });
 
   mountMcp(app, { store, limiter, liveSimulation, baseUrl: c => baseUrl() || new URL(c.req.url).origin });
 

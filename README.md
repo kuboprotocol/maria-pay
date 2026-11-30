@@ -155,6 +155,32 @@ Como funciona:
 
 ---
 
+## Entrar com Google e com GitMoon (app do lojista)
+
+O app do lojista (`/app`, web e Android) aceita, além de e-mail e senha, **Entrar com Google** e **Entrar com GitMoon**.
+OpenID Connect no servidor: authorization code + PKCE (S256), `state` e `nonce`; o `id_token` é conferido pela
+assinatura (JWKS do provedor), `iss`, `aud`, `exp` e `nonce`.
+
+| Variável | Para quê |
+| --- | --- |
+| `GOOGLE_CLIENT_ID` / `GOOGLE_CLIENT_SECRET` (ou `MARIAPAY_GOOGLE_*`) | cliente OAuth Web do Google; redirect `https://SEU_HOST/app/auth/google/callback` |
+| `GITMOON_CLIENT_ID` / `GITMOON_CLIENT_SECRET` | cliente "Maria Pay" no servidor OAuth 2.1 do Supabase Auth do GitMoon; redirect `https://SEU_HOST/app/auth/gitmoon/callback` |
+| `GITMOON_ISSUER` | opcional; padrão `https://kotfoozekafcjbrbmxvq.supabase.co/auth/v1` |
+| `GITMOON_TRUST_EMAIL` | `true` só se o GitMoon passar a confirmar e-mail no cadastro (padrão: não confia) |
+
+Sem as duas variáveis de um provedor, o botão dele não aparece. O redirect usa `PUBLIC_URL` (ou `MARIAPAY_APP_URL`).
+
+- E-mail **verificado pelo Google** igual ao de uma conta existente entra nessa conta. O GitMoon aceita cadastro sem
+  confirmar e-mail, então um e-mail do GitMoon nunca entra numa conta existente: a pessoa entra com senha/Google e
+  usa **Conta › Formas de entrar › Conectar**.
+- Sem conta: cria uma loja nova no modo de teste, com o nome da pessoa. CPF/CNPJ fica para depois (Conta) e é
+  obrigatório antes das chaves de produção.
+- **Android:** o Google não aceita login dentro de WebView. O botão abre o navegador do sistema (Custom Tabs,
+  `@capacitor/browser`); o servidor volta para `com.vertal.mariapay://auth/callback?code=...` com um código de uso
+  único (2 min) que só vale junto com o verificador PKCE que o app guardou (`POST /app/api/oauth/handoff`).
+  Quem tem o APK antigo precisa instalar o novo para usar os botões (o login por e-mail continua igual).
+- Tabelas: `sp_merchant_identities` (provedor + `sub`) e `sp_oauth_handoffs` (migração `006`, só acrescenta).
+
 ## API
 
 Base: `https://SEU_HOST` · Header: `Authorization: Bearer sp_test_...` · Resposta: `{ "data": ..., "error": null }`

@@ -13,7 +13,10 @@ self.addEventListener('fetch', e => {
   const req = e.request;
   const url = new URL(req.url);
   if (req.method !== 'GET' || url.origin !== location.origin || url.pathname.startsWith('/app/api')) return;
+  // /app/auth/* (Entrar com Google/GitMoon) sempre direto na rede, sem guardar nada
+  if (url.pathname.startsWith('/app/auth/')) return;
   if (req.mode === 'navigate') {
+    if (url.pathname !== '/app') return;
     // rede primeiro (versão nova do app); a casca guardada só entra sem internet
     e.respondWith(fetch(req).then(r => { const copy = r.clone(); caches.open(CACHE).then(c => c.put('/app', copy)); return r; }).catch(() => caches.match('/app')));
     return;
