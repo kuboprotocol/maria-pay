@@ -1,0 +1,14 @@
+{
+  "appId": "com.vertal.mariapay",
+  "appName": "Maria Pay",
+  "webDir": "www",
+  "server": {
+    "url": "https://sniperpay-api-production.up.railway.app/app",
+    "cleartext": false,
+    "allowNavigation": ["sniperpay-api-production.up.railway.app"]
+  },
+  "android": {
+    "backgroundColor": "#030602",
+    "allowMixedContent": false
+  }
+}

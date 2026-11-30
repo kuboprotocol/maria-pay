@@ -1,0 +1,78 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Maria Pay</title>
+<meta name="description" content="Acompanhe vendas, crie cobranças Pix e boleto e gerencie sua integração.">
+<meta name="theme-color" content="#030602">
+<meta name="color-scheme" content="dark">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black">
+<meta name="apple-mobile-web-app-title" content="Maria Pay">
+<link rel="icon" href="/favicon.ico" sizes="any">
+<link rel="apple-touch-icon" href="/apple-touch-icon.png">
+<link rel="manifest" href="/app/manifest.webmanifest">
+<link rel="stylesheet" href="/app/app.css?v={{V}}">
+</head>
+<body>
+<div id="boot" class="boot"><img src="/icon-192.png" alt="" width="72" height="72"></div>
+
+<!-- Entrar / criar conta -->
+<section id="auth" class="auth" hidden>
+  <div class="auth-card">
+    <img class="auth-logo" src="/icon-192.png" alt="Maria Pay" width="64" height="64">
+    <h1 id="auth-title">Entrar na Maria Pay</h1>
+    <p class="muted" id="auth-sub">Acompanhe suas vendas e crie cobranças de onde estiver.</p>
+    <form id="login-form" novalidate>
+      <label>E-mail<input name="email" type="email" autocomplete="email" inputmode="email" required></label>
+      <label>Senha<input name="password" type="password" autocomplete="current-password" required></label>
+      <p class="form-error" role="alert"></p>
+      <button class="btn primary block" type="submit">Entrar</button>
+      <p class="switch">Ainda não tem conta? <a href="#" data-auth="signup">Criar conta</a></p>
+    </form>
+    <form id="signup-form" novalidate hidden>
+      <label>Nome da loja<input name="name" autocomplete="organization" required maxlength="120"></label>
+      <label>CPF ou CNPJ<input name="taxId" inputmode="numeric" autocomplete="off" required maxlength="18" data-mask="taxid"></label>
+      <label>E-mail<input name="email" type="email" autocomplete="email" inputmode="email" required></label>
+      <label>Senha<input name="password" type="password" autocomplete="new-password" minlength="8" required>
+        <small class="hint">Pelo menos 8 caracteres.</small></label>
+      <p class="form-error" role="alert"></p>
+      <button class="btn primary block" type="submit">Criar conta</button>
+      <p class="fine">Sua conta começa no modo de teste: dá para criar cobranças e simular pagamentos sem movimentar dinheiro.</p>
+      <p class="switch">Já tem conta? <a href="#" data-auth="login">Entrar</a></p>
+    </form>
+  </div>
+</section>
+
+<!-- App -->
+<div id="shell" class="shell" hidden>
+  <nav class="side" aria-label="Menu">
+    <div class="brand"><img src="/icon-192.png" alt="" width="28" height="28"><span>Maria Pay</span></div>
+    <a href="#/inicio" data-tab="inicio"><svg viewBox="0 0 24 24"><path d="M4 11.5 12 5l8 6.5V19a1 1 0 0 1-1 1h-4.5v-5h-5v5H5a1 1 0 0 1-1-1z"/></svg><span>Início</span></a>
+    <a href="#/cobrancas" data-tab="cobrancas"><svg viewBox="0 0 24 24"><rect x="3.5" y="5.5" width="17" height="13" rx="2"/><path d="M3.5 10h17M7 15h4"/></svg><span>Cobranças</span></a>
+    <a href="#/links" data-tab="links"><svg viewBox="0 0 24 24"><path d="M10 14a4 4 0 0 0 5.66 0l3-3a4 4 0 0 0-5.66-5.66l-1 1"/><path d="M14 10a4 4 0 0 0-5.66 0l-3 3a4 4 0 0 0 5.66 5.66l1-1"/></svg><span>Links</span></a>
+    <a href="#/integracao" data-tab="integracao"><svg viewBox="0 0 24 24"><path d="m8.5 8-4 4 4 4M15.5 8l4 4-4 4"/></svg><span>Integração</span></a>
+    <a href="#/conta" data-tab="conta"><svg viewBox="0 0 24 24"><circle cx="12" cy="9" r="3.5"/><path d="M5 19.5c1.2-3 3.9-4.5 7-4.5s5.8 1.5 7 4.5"/></svg><span>Conta</span></a>
+  </nav>
+  <div class="main">
+    <header class="top">
+      <div class="top-l"><img class="top-logo" src="/icon-192.png" alt="" width="26" height="26"><strong id="store-name"></strong></div>
+      <span class="pill test" title="Nenhum dinheiro real é movimentado no modo de teste">Modo de teste</span>
+    </header>
+    <main id="view" tabindex="-1"></main>
+  </div>
+</div>
+
+<div id="sheet" class="sheet" hidden>
+  <div class="sheet-bg" data-close></div>
+  <div class="sheet-card" role="dialog" aria-modal="true" aria-labelledby="sheet-title">
+    <div class="sheet-head"><h2 id="sheet-title"></h2><button class="icon-btn" data-close aria-label="Fechar"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"/></svg></button></div>
+    <div id="sheet-body"></div>
+  </div>
+</div>
+<div id="toast" class="toast" role="status" aria-live="polite"></div>
+
+<script src="/app/app.js?v={{V}}" defer></script>
+</body>
+</html>

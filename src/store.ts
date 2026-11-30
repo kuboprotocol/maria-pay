@@ -217,6 +217,15 @@ export class PgRepo<T extends { id: string }> implements Repo<T> {
 export interface Merchant { id: string; name: string; webhookUrl: string | null; webhookSecret: string | null }
 /** permissions: null = todas (chaves antigas) */
 export interface ApiKeyRecord { id: string; merchantId: string; mode: Mode; permissions?: string[] | null }
+/** Chave como aparece no app do lojista (nunca a chave em si: só o prefixo) */
+export interface ApiKeyInfo {
+  id: string; mode: Mode; prefix: string; label: string | null; permissions: string[] | null;
+  createdAt: Date; lastUsedAt: Date | null; revokedAt: Date | null;
+}
+/** Acesso ao app do lojista (/app) */
+export interface MerchantUser { id: string; merchantId: string; email: string; passwordHash: string; taxId: string; createdAt: Date; lastLoginAt: Date | null }
+/** Sessão do app. id = sha256 do token que vai no cookie. */
+export interface AppSession { id: string; userId: string; merchantId: string; mode: Mode; csrf: string; userAgent: string | null; expiresAt: Date; createdAt: Date }
 export interface PixKey { id: string; merchantId: string; mode: Mode; key: string; type: string; createdAt: Date }
 /**
  * Saldo do lojista: gross = tudo que foi pago (inclui o que depois foi reembolsado), fees = taxas cobradas
@@ -230,7 +239,19 @@ export interface ListFilter { kind?: ChargeKind; carnetId?: string; limit: numbe
 export interface Store {
   findApiKey(hash: string): Promise<ApiKeyRecord | null>;
   createMerchant(m: Merchant): Promise<void>;
-  createApiKey(k: ApiKeyRecord & { hash: string; prefix: string }): Promise<void>;
+  createApiKey(k: ApiKeyRecord & { hash: string; prefix: string; label?: string | null }): Promise<void>;
+  // ---- app do lojista ----
+  listApiKeys(merchantId: string): Promise<ApiKeyInfo[]>;
+  /** revoga uma chave do lojista; false se não existe ou já estava revogada */
+  revokeApiKey(merchantId: string, id: string): Promise<boolean>;
+  createUser(u: MerchantUser): Promise<void>;
+  findUserByEmail(email: string): Promise<MerchantUser | null>;
+  getUser(id: string): Promise<MerchantUser | null>;
+  touchUserLogin(id: string): Promise<void>;
+  createSession(s: AppSession): Promise<void>;
+  /** sessão válida (não expirada) */
+  getSession(id: string): Promise<AppSession | null>;
+  deleteSession(id: string): Promise<void>;
   getMerchant(id: string): Promise<Merchant | null>;
   updateMerchantWebhook(id: string, url: string | null, secret: string): Promise<void>;
   updateMerchantName(id: string, name: string): Promise<void>;
@@ -285,7 +306,36 @@ export class MemoryStore implements Store {
 
   async findApiKey(h: string) { return this.keys.get(h) ?? null; }
   async createMerchant(m: Merchant) { this.merchants.set(m.id, { ...m }); }
-  async createApiKey(k: ApiKeyRecord & { hash: string; prefix: string }) { this.keys.set(k.hash, { id: k.id, merchantId: k.merchantId, mode: k.mode, permissions: k.permissions ?? null }); }
+  keyInfo = new Map<string, ApiKeyInfo & { merchantId: string; hash: string }>();
+  users = new Map<string, MerchantUser>();
+  sessions = new Map<string, AppSession>();
+  async createApiKey(k: ApiKeyRecord & { hash: string; prefix: string; label?: string | null }) {
+    this.keys.set(k.hash, { id: k.id, merchantId: k.merchantId, mode: k.mode, permissions: k.permissions ?? null });
+    this.keyInfo.set(k.id, { id: k.id, merchantId: k.merchantId, hash: k.hash, mode: k.mode, prefix: k.prefix, label: k.label ?? null, permissions: k.permissions ?? null, createdAt: new Date(), lastUsedAt: null, revokedAt: null });
+  }
+  async listApiKeys(merchantId: string) {
+    return [...this.keyInfo.values()].filter(k => k.merchantId === merchantId).sort((a, b) => +b.createdAt - +a.createdAt)
+      .map(({ merchantId: _m, hash: _h, ...k }) => ({ ...k }));
+  }
+  async revokeApiKey(merchantId: string, id: string) {
+    const k = this.keyInfo.get(id);
+    if (!k || k.merchantId !== merchantId || k.revokedAt) return false;
+    k.revokedAt = new Date(); this.keys.delete(k.hash);
+    return true;
+  }
+  async createUser(u: MerchantUser) {
+    if (await this.findUserByEmail(u.email)) throw Object.assign(new Error('duplicate key value'), { code: '23505' });
+    this.users.set(u.id, { ...u });
+  }
+  async findUserByEmail(email: string) {
+    for (const u of this.users.values()) if (u.email.toLowerCase() === email.toLowerCase()) return { ...u };
+    return null;
+  }
+  async getUser(id: string) { const u = this.users.get(id); return u ? { ...u } : null; }
+  async touchUserLogin(id: string) { const u = this.users.get(id); if (u) u.lastLoginAt = new Date(); }
+  async createSession(s: AppSession) { this.sessions.set(s.id, { ...s }); }
+  async getSession(id: string) { const s = this.sessions.get(id); return s && s.expiresAt > new Date() ? { ...s } : null; }
+  async deleteSession(id: string) { this.sessions.delete(id); }
   async redeemCoupon(id: string) {
     const c = this.coupons.rows.get(id);
     if (!c || (c.maxRedeems !== -1 && c.redeemsCount >= c.maxRedeems)) return false;
@@ -405,10 +455,58 @@ export class PgStore implements Store {
   async createMerchant(m: Merchant) {
     await this.sql`insert into sp_merchants (id, name, webhook_url, webhook_secret) values (${m.id}, ${m.name}, ${m.webhookUrl}, ${m.webhookSecret})`;
   }
-  async createApiKey(k: ApiKeyRecord & { hash: string; prefix: string }) {
+  async createApiKey(k: ApiKeyRecord & { hash: string; prefix: string; label?: string | null }) {
+    if (k.label) {
+      await this.sql`insert into sp_api_keys (id, merchant_id, mode, key_hash, key_prefix, permissions, label)
+        values (${k.id}, ${k.merchantId}, ${k.mode}, ${k.hash}, ${k.prefix}, ${k.permissions ?? null}, ${k.label})`;
+      return;
+    }
     await this.sql`insert into sp_api_keys (id, merchant_id, mode, key_hash, key_prefix, permissions)
       values (${k.id}, ${k.merchantId}, ${k.mode}, ${k.hash}, ${k.prefix}, ${k.permissions ?? null})`;
   }
+  async listApiKeys(merchantId: string) {
+    const rows = await this.sql`select id, mode, key_prefix, label, permissions, created_at, last_used_at, revoked_at
+      from sp_api_keys where merchant_id = ${merchantId} order by created_at desc limit 200`;
+    return rows.map((r: any) => ({
+      id: r.id, mode: r.mode, prefix: r.key_prefix, label: r.label ?? null, permissions: r.permissions ?? null,
+      createdAt: new Date(r.created_at), lastUsedAt: r.last_used_at ? new Date(r.last_used_at) : null, revokedAt: r.revoked_at ? new Date(r.revoked_at) : null,
+    }));
+  }
+  async revokeApiKey(merchantId: string, id: string) {
+    const r = await this.sql`update sp_api_keys set revoked_at = now() where id = ${id} and merchant_id = ${merchantId} and revoked_at is null returning id`;
+    return r.length > 0;
+  }
+  private toUser = (r: any): MerchantUser => ({
+    id: r.id, merchantId: r.merchant_id, email: r.email, passwordHash: r.password_hash, taxId: r.tax_id,
+    createdAt: new Date(r.created_at), lastLoginAt: r.last_login_at ? new Date(r.last_login_at) : null,
+  });
+  async createUser(u: MerchantUser) {
+    await this.sql`insert into sp_merchant_users (id, merchant_id, email, password_hash, tax_id)
+      values (${u.id}, ${u.merchantId}, ${u.email.toLowerCase()}, ${u.passwordHash}, ${u.taxId})`;
+  }
+  async findUserByEmail(email: string) {
+    const [r] = await this.sql`select * from sp_merchant_users where lower(email) = ${email.toLowerCase()}`;
+    return r ? this.toUser(r) : null;
+  }
+  async getUser(id: string) {
+    const [r] = await this.sql`select * from sp_merchant_users where id = ${id}`;
+    return r ? this.toUser(r) : null;
+  }
+  async touchUserLogin(id: string) { await this.sql`update sp_merchant_users set last_login_at = now() where id = ${id}`; }
+  async createSession(s: AppSession) {
+    await this.sql`insert into sp_app_sessions (id, user_id, merchant_id, mode, csrf, user_agent, expires_at)
+      values (${s.id}, ${s.userId}, ${s.merchantId}, ${s.mode}, ${s.csrf}, ${s.userAgent}, ${s.expiresAt})`;
+    // limpeza oportunista das sessões vencidas
+    this.sql`delete from sp_app_sessions where expires_at < now()`.catch(() => {});
+  }
+  async getSession(id: string) {
+    const [r] = await this.sql`select * from sp_app_sessions where id = ${id} and expires_at > now()`;
+    return r ? {
+      id: r.id, userId: r.user_id, merchantId: r.merchant_id, mode: r.mode, csrf: r.csrf, userAgent: r.user_agent ?? null,
+      expiresAt: new Date(r.expires_at), createdAt: new Date(r.created_at),
+    } : null;
+  }
+  async deleteSession(id: string) { await this.sql`delete from sp_app_sessions where id = ${id}`; }
   async getMerchant(id: string) {
     const [r] = await this.sql`select * from sp_merchants where id = ${id}`;
     return r ? { id: r.id, name: r.name, webhookUrl: r.webhook_url, webhookSecret: r.webhook_secret } : null;
