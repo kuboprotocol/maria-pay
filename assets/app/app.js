@@ -111,8 +111,81 @@
     $('#auth-title').textContent = signup ? 'Criar sua conta' : 'Entrar na Maria Pay';
     $('#auth-sub').textContent = signup ? 'Leva um minuto. Você começa no modo de teste.' : 'Acompanhe suas vendas e crie cobranças de onde estiver.';
     $$('.form-error', $('#auth')).forEach(x => (x.textContent = ''));
+    $$('.oauth-fine').forEach(x => (x.hidden = !signup || $('#oauth-box').hidden));
+    loadProviders();
   }
   $$('[data-auth]').forEach(a => a.addEventListener('click', e => { e.preventDefault(); showAuth(a.dataset.auth); }));
+
+  // ---------- Entrar com Google / GitMoon ----------
+  const OAUTH_MSG = {
+    indisponivel: 'Esta forma de entrada ainda não está disponível.',
+    cancelado: 'Entrada cancelada.',
+    expirado: 'A tentativa de entrada expirou. Tente de novo.',
+    email_nao_verificado: 'Esse e-mail ainda não foi confirmado no provedor. Confirme o e-mail lá ou entre com e-mail e senha.',
+    email_em_uso: 'Já existe uma conta com este e-mail. Entre com e-mail e senha (ou Google) e conecte o GitMoon em Conta.',
+    ja_ligado: 'Essa conta já está ligada a outra loja da Maria Pay.',
+    falhou: 'Não foi possível concluir a entrada. Tente de novo.',
+    atualize: 'Atualize o app Maria Pay para entrar com Google ou GitMoon.',
+  };
+  const oauthMsg = code => OAUTH_MSG[code] || OAUTH_MSG.falhou;
+  // App Android (Capacitor): o Google não aceita login dentro de WebView, então o login abre no navegador do
+  // sistema (Custom Tabs) e volta pelo esquema com.vertal.mariapay:// com um código de uso único.
+  const Cap = window.Capacitor;
+  const native = !!(Cap && typeof Cap.isNativePlatform === 'function' && Cap.isNativePlatform());
+  const plugin = name => { try { return (Cap.Plugins && Cap.Plugins[name]) || (Cap.registerPlugin && Cap.registerPlugin(name)) || null; } catch { return null; } };
+  let providers = null;
+  async function loadProviders() {
+    if (!providers) {
+      try { providers = await api('GET', '/oauth/providers'); } catch { providers = []; }
+    }
+    const ids = providers.map(p => p.id);
+    $$('[data-oauth]').forEach(b => (b.hidden = !ids.includes(b.dataset.oauth)));
+    $('#oauth-box').hidden = !ids.length;
+    $$('.oauth-fine').forEach(x => (x.hidden = $('#signup-form').hidden || !ids.length));
+  }
+  const b64url = buf => btoa(String.fromCharCode(...new Uint8Array(buf))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+  async function startOAuth(provider, link) {
+    const q = link ? '?link=1' : '';
+    if (!native) { location.href = `/app/auth/${encodeURIComponent(provider)}/start${q}`; return; }
+    const Browser = plugin('Browser');
+    if (!Browser || !crypto.subtle) throw new Error(oauthMsg('atualize'));
+    const verifier = b64url(crypto.getRandomValues(new Uint8Array(32)));
+    localStorage.setItem('mp_oauth_verifier', verifier);
+    const challenge = b64url(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(verifier)));
+    const url = `${location.origin}/app/auth/${encodeURIComponent(provider)}/start?platform=android&cc=${challenge}`;
+    try { await Browser.open({ url, presentationStyle: 'popover' }); }
+    catch { throw new Error(oauthMsg('atualize')); }
+  }
+  $$('[data-oauth]').forEach(b => b.addEventListener('click', async () => {
+    const e = $('#oauth-error'); e.textContent = '';
+    b.disabled = true;
+    try { await startOAuth(b.dataset.oauth); } catch (x) { e.textContent = x.message; }
+    finally { setTimeout(() => (b.disabled = false), native ? 300 : 4000); }
+  }));
+  async function finishNative(rawUrl) {
+    let u; try { u = new URL(rawUrl); } catch { return; }
+    if (u.protocol !== 'com.vertal.mariapay:') return;
+    const Browser = plugin('Browser');
+    if (Browser) Browser.close().catch(() => {});
+    const code = u.searchParams.get('code'), erro = u.searchParams.get('erro');
+    const verifier = localStorage.getItem('mp_oauth_verifier');
+    localStorage.removeItem('mp_oauth_verifier');
+    if (erro || !code || !verifier) { showAuth('login'); $('#oauth-error').textContent = oauthMsg(erro || 'expirado'); return; }
+    try {
+      const r = await api('POST', '/oauth/handoff', { code, verifier });
+      csrf = r.csrf; location.hash = '#/inicio'; await start();
+    } catch (x) { showAuth('login'); $('#oauth-error').textContent = x.message; }
+  }
+  if (native) {
+    const App = plugin('App');
+    if (App) {
+      App.addListener('appUrlOpen', ev => finishNative(ev && ev.url));
+      App.getLaunchUrl().then(r => r && r.url && finishNative(r.url)).catch(() => {});
+    }
+  }
+  // erro devolvido pelo callback na web (/app?erro=...)
+  const erroParam = new URLSearchParams(location.search).get('erro');
+  if (erroParam) history.replaceState(null, '', '/app' + location.hash);
   bindForm($('#login-form'), async v => {
     const r = await api('POST', '/login', { email: v.email, password: v.password });
     csrf = r.csrf; $('#login-form').reset(); await start();
@@ -487,10 +560,29 @@
           <button class="btn small" type="submit">Salvar nome</button>
         </form>
       </div>
+      ${m.taxId ? '' : `<h3 class="sec">CPF ou CNPJ</h3>
+      <div class="card">
+        <form id="tax-form" novalidate>
+          <label>CPF ou CNPJ da loja<input name="taxId" inputmode="numeric" data-mask="taxid" maxlength="18" autocomplete="off" required>
+            <small class="hint">Obrigatório antes de liberar as chaves de produção. Dá para usar o modo de teste sem ele.</small></label>
+          <p class="form-error" role="alert"></p>
+          <button class="btn small" type="submit">Salvar CPF ou CNPJ</button>
+        </form>
+      </div>`}
+      <h3 class="sec">Formas de entrar</h3>
+      <div class="card"><div class="logins">
+        ${u.hasPassword ? '<div class="login-row"><span>E-mail e senha</span><span class="pill">Ativo</span></div>' : ''}
+        ${(me.oauth || []).map(p => {
+          const l = (u.logins || []).find(x => x.provider === p);
+          const name = p === 'gitmoon' ? 'GitMoon' : 'Google';
+          return `<div class="login-row"><span>${name}${l && l.email ? ` <span class="muted">· ${esc(l.email)}</span>` : ''}</span>${
+            l ? '<span class="pill">Conectado</span>' : native ? '<span class="muted">Conecte pelo site</span>' : `<button class="btn small" data-link="${esc(p)}">Conectar</button>`}</div>`;
+        }).join('')}
+      </div></div>
       <h3 class="sec">Dados</h3>
       <div class="card"><dl class="kv">
         <dt>E-mail</dt><dd>${esc(u.email)}</dd>
-        <dt>CPF ou CNPJ</dt><dd>${esc(fmtTaxId(m.taxId))}</dd>
+        <dt>CPF ou CNPJ</dt><dd>${m.taxId ? esc(fmtTaxId(m.taxId)) : '<span class="muted">Não informado</span>'}</dd>
         <dt>Modo</dt><dd>Teste</dd>
         <dt>Conta criada em</dt><dd>${new Date(u.createdAt).toLocaleDateString('pt-BR', TZ)}</dd>
         <dt>ID da loja</dt><dd class="mono">${esc(m.id)}</dd>
@@ -500,6 +592,11 @@
         <p class="fine" style="margin-top:12px">Sem mensalidade. A taxa só é cobrada quando o pagamento entra.</p></div>
       <div class="actions"><a class="btn" href="/docs" target="_blank" rel="noopener">Documentação</a><button class="btn danger" data-logout>Sair</button></div>
       <p class="fine" style="text-align:center;margin-top:28px">Maria Pay · VERTAL COMPANY</p>`;
+    if ($('#tax-form')) bindForm($('#tax-form'), async v => {
+      const r = await api('POST', '/account', { taxId: v.taxId });
+      me.merchant.taxId = r.taxId; toast('CPF ou CNPJ salvo'); account();
+    });
+    $$('[data-link]').forEach(b => (b.onclick = () => startOAuth(b.dataset.link, true).catch(x => toast(x.message))));
     bindForm($('#acc-form'), async v => {
       const r = await api('POST', '/account', { name: v.name });
       me.merchant.name = r.name; $('#store-name').textContent = r.name; toast('Nome atualizado');
@@ -512,5 +609,9 @@
   }
 
   if ('serviceWorker' in navigator) window.addEventListener('load', () => navigator.serviceWorker.register('/app/sw.js', { scope: '/app' }).catch(() => {}));
-  start();
+  start().then(() => {
+    if (!erroParam) return;
+    if (me) toast(oauthMsg(erroParam));
+    else { showAuth('login'); $('#oauth-error').textContent = oauthMsg(erroParam); }
+  });
 })();
