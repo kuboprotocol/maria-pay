@@ -35,7 +35,8 @@ jobs:
           distribution: temurin
           java-version: 21
           cache: gradle
-      - uses: android-actions/setup-android@v3
+      # o runner ubuntu-latest já traz o Android SDK (ANDROID_HOME)
+      - run: echo "ANDROID_HOME=$ANDROID_HOME" && ls "$ANDROID_HOME/platforms"
       - run: npm ci --no-audit --no-fund
       - run: npx cap sync android
       - name: Compilar APK (debug)
