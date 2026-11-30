@@ -28,6 +28,7 @@ import { mountMcp } from './mcp.js';
 import { mountWebApp } from './app-web.js';
 import type { OAuthProvider, ProviderId } from './oauth.js';
 import { APP_SESSION, type AppCaller } from './auth.js';
+import { createPixel, type Pixel } from './vertal-pixel.js';
 
 type Vars = { merchantId: string; mode: Mode; permissions: string[] | null };
 type C = Context<{ Variables: Vars }>;
@@ -48,10 +49,25 @@ export interface AppOptions {
   oauthProviders?: Partial<Record<ProviderId, OAuthProvider>>;
   /** fetch para os provedores de login (os testes passam um falso) */
   oauthFetch?: typeof fetch;
+  /** pixel do Vertal DePIN (padrão: do ambiente, desligado; os testes passam um com fetch falso) */
+  pixel?: Pixel;
 }
 
-export function createApp(store: Store, opts: AppOptions = {}) {
+export function createApp(baseStore: Store, opts: AppOptions = {}) {
   const allowInsecureWebhooks = opts.allowInsecureWebhooks ?? config.allowInsecureWebhooks;
+  // Pixel do Vertal DePIN (desligado por padrão): cobrança criada (v1 e v2) vira InitiateCheckout, do lado do servidor.
+  const pixel = opts.pixel ?? createPixel();
+  const store: Store = pixel.on
+    ? new Proxy(baseStore, {
+        get(target, prop, recv) {
+          if (prop !== 'createCharge') return Reflect.get(target, prop, recv);
+          return async (ch: Charge) => {
+            await target.createCharge(ch);
+            pixel.track('InitiateCheckout', { merchantId: ch.merchantId, eventId: `ic_${ch.id}`, valueCents: ch.amount, paymentMethod: ch.kind, status: ch.mode, contentType: 'charge' });
+          };
+        },
+      })
+    : baseStore;
   // ---------- Provedores ----------
   const pix: Record<string, PixProvider> = {
     test: staticProvider(config.pixKey || 'teste@mariapay.dev', true),
@@ -157,6 +173,8 @@ export function createApp(store: Store, opts: AppOptions = {}) {
   async function markPaid(ch: Charge, endToEndId?: string) {
     if (ch.status === 'PAID') return ch;
     const u = await store.updateCharge(ch.id, { status: 'PAID', paidAt: new Date(), endToEndId: endToEndId ?? null });
+    // Pixel (desligado por padrão): pagamento confirmado pelo webhook/consulta do PSP, do lado do servidor.
+    pixel.track('Purchase', { merchantId: u.merchantId, eventId: `pay_${u.id}`, valueCents: u.amount, paymentMethod: u.kind, status: u.mode, contentType: 'charge' });
     if (u.origin && u.origin !== 'v1') await v2.onPaid(u); // cobranças da v2 emitem checkout.* / transparent.*
     else await notify(u, 'charge.paid');
     return u;
@@ -275,7 +293,7 @@ export function createApp(store: Store, opts: AppOptions = {}) {
 
   // ---------- MCP e rotas para agentes de IA ----------
   // ---------- App do lojista (/app) ----------
-  mountWebApp(app, { store, oauthProviders: opts.oauthProviders, oauthFetch: opts.oauthFetch });
+  mountWebApp(app, { store, oauthProviders: opts.oauthProviders, oauthFetch: opts.oauthFetch, pixel });
 
   mountMcp(app, { store, limiter, liveSimulation, baseUrl: c => baseUrl() || new URL(c.req.url).origin });
 

@@ -8,6 +8,7 @@ import { z } from 'zod';
 import {
   APP_SESSION, SESSION_COOKIE, SESSION_TTL_MS, attemptLimiter, dummyVerify, hashPassword, newSessionToken, sameToken, sessionId, verifyPassword,
 } from './auth.js';
+import type { Pixel } from './vertal-pixel.js';
 import { appCss, appHtml, appIcon, appIconNames, appJs, appManifest, serviceWorker } from './app-ui.js';
 import { generateApiKey, generateWebhookSecret, hashKey, newId, rand, type Mode } from './ids.js';
 import type { AppSession, MerchantUser, Store } from './store.js';
@@ -25,6 +26,8 @@ interface Deps {
   oauthProviders?: Partial<Record<ProviderId, OAuthProvider>>;
   /** fetch usado para falar com os provedores (os testes passam um falso) */
   oauthFetch?: typeof fetch;
+  /** pixel do Vertal DePIN (desligado por padrão) */
+  pixel?: Pixel;
 }
 type S = { session: AppSession };
 
@@ -47,6 +50,7 @@ const OAUTH_ERRORS: Record<string, string> = {
 
 export function mountWebApp(app: Hono<any>, d: Deps) {
   const { store } = d;
+  const pixel = d.pixel;
   const loginByEmail = attemptLimiter(5, 15 * 60_000);   // 5 erros por e-mail em 15 min
   const loginByIp = attemptLimiter(30, 15 * 60_000);     // 30 tentativas por IP em 15 min
   const signupByIp = attemptLimiter(10, 60 * 60_000);    // 10 cadastros por IP por hora
@@ -85,20 +89,25 @@ export function mountWebApp(app: Hono<any>, d: Deps) {
   const relay = (c: Context, r: { status: number; data: unknown; error: string | null }) =>
     r.error ? err(c, r.status >= 400 ? r.status : 400, translate(r.error)) : okj(c, r.data, r.status);
 
-  async function startSession(c: Context, userId: string, merchantId: string) {
+  async function startSession(c: Context, userId: string, merchantId: string, kind: 'login' | 'signup' = 'login') {
     const token = newSessionToken();
     const s: AppSession = {
       id: sessionId(token), userId, merchantId, mode: 'test', csrf: rand(32),
       userAgent: (c.req.header('user-agent') ?? '').slice(0, 300) || null, expiresAt: new Date(Date.now() + SESSION_TTL_MS), createdAt: new Date(),
     };
     await store.createSession(s);
+    // Pixel (desligado por padrão): Login (custom) ou CompleteRegistration; id do lojista só em sha256.
+    pixel?.track(kind === 'signup' ? 'CompleteRegistration' : 'Login', { merchantId, eventId: kind === 'signup' ? `signup_${pixel.externalId(merchantId).slice(0, 24)}` : `login_${rand(24)}` });
     setCookie(c, SESSION_COOKIE, token, { path: '/', httpOnly: true, secure: true, sameSite: 'Strict', maxAge: Math.floor(SESSION_TTL_MS / 1000) });
     return s;
   }
 
+  // vertal.js antes de </body> quando o pixel está ligado (senão o HTML sai igual)
+  const withPixel = (html: string) => (pixel?.on ? html.replace('</body>', `${pixel.snippet()}</body>`) : html);
+
   // ---------- Página, manifest e service worker ----------
   const immutable = (c: Context) => (c.req.query('v') ? 'public, max-age=31536000, immutable' : 'no-cache');
-  app.get('/app', c => c.html(appHtml(), 200, { 'Cache-Control': 'no-store', 'X-Frame-Options': 'DENY', 'Referrer-Policy': 'same-origin' }));
+  app.get('/app', c => c.html(withPixel(appHtml()), 200, { 'Cache-Control': 'no-store', 'X-Frame-Options': 'DENY', 'Referrer-Policy': 'same-origin' }));
   app.get('/app/', c => c.redirect('/app'));
   app.get('/app/manifest.webmanifest', c => c.json(appManifest(), 200, { 'Content-Type': 'application/manifest+json' }));
   app.get('/app/app.css', c => c.body(appCss(), 200, { 'Content-Type': 'text/css; charset=utf-8', 'Cache-Control': immutable(c) }));
@@ -135,7 +144,7 @@ export function mountWebApp(app: Hono<any>, d: Deps) {
       if ((e as any)?.code === '23505') return err(c, 409, 'Já existe uma conta com este e-mail. Entre com sua senha.');
       throw e;
     }
-    const s = await startSession(c, userId, merchantId);
+    const s = await startSession(c, userId, merchantId, 'signup');
     return okj(c, { merchant: { id: merchantId, name: b.data.name }, csrf: s.csrf }, 201);
   });
 
@@ -310,6 +319,7 @@ a{display:inline-block;background:#B4532A;color:#fff;text-decoration:none;font-w
     const user: MerchantUser = { id: newId('usr'), merchantId, email: ident.email, passwordHash: null, taxId: null, createdAt: new Date(), lastLoginAt: new Date() };
     try { await store.createUser(user); }
     catch (e) { if ((e as any)?.code === '23505') return { error: 'email_em_uso' }; throw e; }
+    pixel?.track('CompleteRegistration', { merchantId, eventId: `signup_${pixel.externalId(merchantId).slice(0, 24)}`, contentType: 'oauth' });
     return link(user);
   }
 
@@ -365,6 +375,8 @@ a{display:inline-block;background:#B4532A;color:#fff;text-decoration:none;font-w
         logins: ids.map(i => ({ provider: i.provider, email: i.email, createdAt: i.createdAt.toISOString() })),
       },
       oauth: Object.keys(providers),
+      // Pixel do Vertal DePIN ligado: id do lojista só em sha256 (nunca o id puro)
+      ...(pixel?.on ? { vertal: { external_id: pixel.externalId(m.id) } } : {}),
     });
   });
 
