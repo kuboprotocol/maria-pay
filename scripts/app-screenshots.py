@@ -76,7 +76,7 @@ async def main():
         await pg.fill('#login-form [name=email]', 'ana@exemplo.com'); await pg.fill('#login-form [name=password]', 'senha-da-ana-1')
         await pg.click('#login-form button[type=submit]'); await pg.wait_for_selector('#store-name')
         await br.close()
-        errs = [e for e in errs if 'favicon' not in e]
+        errs = [e for e in errs if 'favicon' not in e and 'Failed to load resource' not in e]  # 401 esperado antes de entrar
         print('erros no console:', errs)
         if errs: sys.exit(1)
 
