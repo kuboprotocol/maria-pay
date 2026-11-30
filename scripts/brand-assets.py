@@ -37,11 +37,11 @@ def monogram(size):
 def wordmark(height):
     """'Dona Maria Pay' numa linha, devolve imagem RGBA recortada."""
     f1, f2 = font(SERIF, height), font(SANS, round(height * 0.92))
-    tmp = Image.new('RGBA', (height * 8, height * 2), (0, 0, 0, 0))
+    tmp = Image.new('RGBA', (height * 12, height * 2), (0, 0, 0, 0))
     d = ImageDraw.Draw(tmp)
     x, base = round(height * 0.2), round(height * 1.4)
-    d.text((x, base), 'Maria', font=f1, fill=INK, anchor='ls')
-    x += d.textlength('Maria', font=f1) + height * 0.22
+    d.text((x, base), 'Dona Maria', font=f1, fill=INK, anchor='ls')
+    x += d.textlength('Dona Maria', font=f1) + height * 0.22
     d.text((x, base), 'Pay', font=f2, fill=MUTED, anchor='ls')
     return tmp.crop(tmp.getbbox())
 
@@ -73,9 +73,9 @@ def stacked(w, h, word_h):
 
 os.makedirs(OUT, exist_ok=True)
 lockup(1200, 630, 92, tagline='Pix, boleto e carnê por API', tag_size=34).save(f'{OUT}/og.png', optimize=True)
-lockup(515, 282, 58).save(f'{OUT}/logo-mark.png', optimize=True)
-stacked(582, 594, 92).save(f'{OUT}/logo.png', optimize=True)
-stacked(256, 261, 40).save(f'{OUT}/logo-256.png', optimize=True)
+lockup(515, 282, 40).save(f'{OUT}/logo-mark.png', optimize=True)
+stacked(582, 594, 64).save(f'{OUT}/logo.png', optimize=True)
+stacked(256, 261, 28).save(f'{OUT}/logo-256.png', optimize=True)
 for s, name in [(512, 'icon-512.png'), (192, 'icon-192.png'), (180, 'apple-touch-icon.png')]:
     monogram(s).save(f'{OUT}/{name}', optimize=True)
 monogram(256).save(f'{OUT}/favicon.ico', sizes=[(16, 16), (32, 32), (48, 48), (64, 64)])
