@@ -22,6 +22,15 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
 
+            <!-- Volta do Entrar com Google/GitMoon: o login roda no navegador do sistema (Custom Tabs) e o
+                 servidor devolve com.vertal.mariapay://auth/callback?code=... (código de uso único + PKCE do app) -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="com.vertal.mariapay" android:host="auth" />
+            </intent-filter>
+
         </activity>
 
         <provider
