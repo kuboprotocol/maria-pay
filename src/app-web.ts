@@ -8,7 +8,7 @@ import { z } from 'zod';
 import {
   APP_SESSION, SESSION_COOKIE, SESSION_TTL_MS, attemptLimiter, dummyVerify, hashPassword, newSessionToken, sameToken, sessionId, verifyPassword,
 } from './auth.js';
-import { appCss, appHtml, appJs, appManifest, serviceWorker } from './app-ui.js';
+import { appCss, appHtml, appIcon, appIconNames, appJs, appManifest, serviceWorker } from './app-ui.js';
 import { generateApiKey, generateWebhookSecret, hashKey, newId, rand, type Mode } from './ids.js';
 import type { AppSession, Store } from './store.js';
 import { isTaxId } from './validate.js';
@@ -78,6 +78,9 @@ export function mountWebApp(app: Hono<any>, d: Deps) {
   app.get('/app/manifest.webmanifest', c => c.json(appManifest(), 200, { 'Content-Type': 'application/manifest+json' }));
   app.get('/app/app.css', c => c.body(appCss(), 200, { 'Content-Type': 'text/css; charset=utf-8', 'Cache-Control': immutable(c) }));
   app.get('/app/app.js', c => c.body(appJs(), 200, { 'Content-Type': 'text/javascript; charset=utf-8', 'Cache-Control': immutable(c) }));
+  for (const name of appIconNames) {
+    app.get(`/app/icons/${name}`, c => c.body(appIcon(name)!, 200, { 'Content-Type': 'image/png', 'Cache-Control': 'public, max-age=86400' }));
+  }
   app.get('/app/sw.js', c => c.body(serviceWorker(), 200, { 'Content-Type': 'text/javascript; charset=utf-8', 'Cache-Control': 'no-cache', 'Service-Worker-Allowed': '/app' }));
 
   // ---------- Cadastro, entrada e saída ----------

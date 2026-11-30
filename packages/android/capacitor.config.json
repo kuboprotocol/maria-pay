@@ -8,7 +8,7 @@
     "allowNavigation": ["sniperpay-api-production.up.railway.app"]
   },
   "android": {
-    "backgroundColor": "#030602",
+    "backgroundColor": "#F7F1E8",
     "allowMixedContent": false
   }
 }
