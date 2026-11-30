@@ -92,3 +92,29 @@ assert.ok(!offHtml.includes('vertal.js'));
 assert.equal(quiet.length, 0);
 
 console.log('vertal-pixel: ok');
+
+// ---------- consentimento por cookie (VERTAL_PIXEL_LEGAL_BASIS=consent) ----------
+{
+  const { consentFromHeaders } = await import('../src/vertal-pixel.js');
+  const C = { ...ON, VERTAL_PIXEL_LEGAL_BASIS: 'consent' } as unknown as NodeJS.ProcessEnv;
+  const got: any[] = [];
+  const f = (async (_u: string, init: RequestInit) => { got.push(init.body); return new Response('{}', { status: 200 }); }) as unknown as typeof fetch;
+  const p = createPixel(C, f);
+  assert.equal(p.consentRequired, true);
+  assert.equal(await p.send('Login', { merchantId: 'mer_1', eventId: 'l1' }), false, 'sem escolha não envia');
+  assert.equal(await p.send('Login', { merchantId: 'mer_1', eventId: 'l2', consent: false }), false);
+  assert.equal(await p.send('Login', { merchantId: 'mer_1', eventId: 'l3', consent: true }), true);
+  assert.equal(got.length, 1);
+  assert.equal(consentFromHeaders('a=1; vertal_consent=granted'), true);
+  assert.equal(consentFromHeaders('vertal_consent=denied'), false);
+  assert.equal(consentFromHeaders('vertal_consent=granted', '1'), false, 'GPC');
+  assert.equal(consentFromHeaders(undefined), false);
+  const sn = p.snippet();
+  assert.match(sn, /VertalConsentLib/);
+  assert.ok(sn.indexOf('onConsentGranted') < sn.indexOf('createElement("script")'), 'vertal.js só depois de Aceitar');
+  assert.match(sn, /\/app\/privacidade/);
+  const priv = await app.request('/app/privacidade');
+  assert.equal(priv.status, 200);
+  assert.match(await priv.text(), /vertal_consent/);
+  console.log('ok consentimento');
+}
