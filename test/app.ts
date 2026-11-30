@@ -84,7 +84,7 @@ const ana = new Client('203.0.113.20');
   assert.equal(dup.status, 409);
   // senha nunca em texto
   const u = [...store.users.values()].find(x => x.email === 'ana@exemplo.com')!;
-  assert.ok(u.passwordHash.startsWith('scrypt$') && !u.passwordHash.includes('senha-da-ana-1'));
+  assert.ok(u.passwordHash!.startsWith('scrypt$') && !u.passwordHash!.includes('senha-da-ana-1'));
   assert.equal(u.taxId, '52998224725');
   // sessão guarda só o hash do token
   const token = ana.cookie.split('=')[1];
