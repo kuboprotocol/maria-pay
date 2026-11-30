@@ -3,6 +3,8 @@ import assert from 'node:assert/strict';
 import { createApp } from '../src/app.js';
 import { hashPassword, verifyPassword } from '../src/auth.js';
 import { MemoryStore } from '../src/store.js';
+import { createHash, generateKeyPairSync, sign as signData } from 'node:crypto';
+import type { OAuthProvider, ProviderId } from '../src/oauth.js';
 
 const store = new MemoryStore();
 const app = createApp(store, { rateLimitPerSecond: 1_000_000, allowInsecureWebhooks: true });
@@ -262,6 +264,246 @@ let keyId = '', key = '';
   ana.cookie = '';
   assert.equal((await ana.get('/app/api/me')).status, 401);
   console.log('✔ Revogação de chave, sessão expirada e saída');
+}
+
+// ---------- Entrar com Google / GitMoon (provedores falsos: OIDC + PKCE) ----------
+{
+  // sem client id/secret no ambiente, nenhum botão aparece
+  assert.deepEqual((await new Client().get('/app/api/oauth/providers')).body.data, []);
+
+  const { privateKey, publicKey } = generateKeyPairSync('ec', { namedCurve: 'P-256' });
+  const jwk = { ...(publicKey.export({ format: 'jwk' }) as any), kid: 'k1', use: 'sig', alg: 'ES256' };
+  const { privateKey: wrongKey } = generateKeyPairSync('ec', { namedCurve: 'P-256' });
+  const b64 = (o: unknown) => Buffer.from(JSON.stringify(o)).toString('base64url');
+  const jwt = (claims: Record<string, unknown>, key = privateKey) => {
+    const head = b64({ alg: 'ES256', kid: 'k1', typ: 'JWT' }) + '.' + b64(claims);
+    return head + '.' + signData('sha256', Buffer.from(head), { key, dsaEncoding: 'ieee-p1363' }).toString('base64url');
+  };
+  const mk = (id: ProviderId, trustEmail: boolean, tokenAuth: OAuthProvider['tokenAuth']): OAuthProvider => ({
+    id, label: id === 'google' ? 'Google' : 'GitMoon', clientId: `${id}-client`, clientSecret: `${id}-secret`,
+    issuer: [`https://${id}.test`], authorizationEndpoint: `https://${id}.test/authorize`, tokenEndpoint: `https://${id}.test/token`,
+    jwksUri: `https://${id}.test/jwks`, scope: 'openid email profile', tokenAuth, trustEmail,
+  });
+  const providers = { google: mk('google', true, 'client_secret_post'), gitmoon: mk('gitmoon', false, 'client_secret_basic') };
+  // "servidor de autorização" falso: guarda o pedido de cada code e confere PKCE, redirect_uri e cliente na troca
+  const issued = new Map<string, { p: ProviderId; challenge: string; redirect: string; claims: Record<string, unknown>; key?: any }>();
+  let tokenCalls = 0;
+  const fakeFetch = (async (url: any, init: any = {}) => {
+    const u = String(url);
+    const json = (b: unknown, status = 200) => new Response(JSON.stringify(b), { status, headers: { 'Content-Type': 'application/json' } });
+    if (u.endsWith('/jwks')) return json({ keys: [jwk] });
+    if (u.endsWith('/token')) {
+      tokenCalls++;
+      const f = new URLSearchParams(String(init.body));
+      const it = issued.get(f.get('code') ?? '');
+      if (!it) return json({ error: 'invalid_grant' }, 400);
+      issued.delete(f.get('code')!);
+      const p = providers[it.p];
+      const auth = p.tokenAuth === 'client_secret_basic'
+        ? init.headers.Authorization === 'Basic ' + Buffer.from(`${p.clientId}:${p.clientSecret}`).toString('base64')
+        : f.get('client_id') === p.clientId && f.get('client_secret') === p.clientSecret;
+      if (!auth) return json({ error: 'invalid_client' }, 401);
+      const pkce = createHash('sha256').update(f.get('code_verifier') ?? '').digest('base64url') === it.challenge;
+      if (!pkce || f.get('redirect_uri') !== it.redirect || f.get('grant_type') !== 'authorization_code') return json({ error: 'invalid_grant' }, 400);
+      return json({ access_token: 'at', token_type: 'Bearer', id_token: jwt(it.claims, it.key) });
+    }
+    return json({ error: 'not found' }, 404);
+  }) as typeof fetch;
+  const oapp = createApp(store, { rateLimitPerSecond: 1_000_000, oauthProviders: providers, oauthFetch: fakeFetch });
+
+  let ipN = 100;
+  /** navegador: guarda os cookies __Host-* que o servidor manda */
+  class Browser {
+    jar = new Map<string, string>();
+    ip = `198.51.100.${ipN++}`;
+    async go(path: string, init: { method?: string; body?: unknown } = {}) {
+      const headers: Record<string, string> = { 'X-Forwarded-For': this.ip, 'Content-Type': 'application/json' };
+      const cookies = [...this.jar].filter(([k]) => k !== 'csrf').map(([k, v]) => `${k}=${v}`);
+      if (cookies.length) headers.Cookie = cookies.join('; ');
+      if (this.jar.has('csrf')) headers['X-CSRF-Token'] = this.jar.get('csrf')!;
+      const res = await oapp.request(path, { method: init.method ?? 'GET', headers, body: init.body === undefined ? undefined : JSON.stringify(init.body) });
+      for (const c of res.headers.getSetCookie()) {
+        const m = /^([^=]+)=([^;]*)/.exec(c)!;
+        if (m[2]) this.jar.set(m[1], m[2]); else this.jar.delete(m[1]);
+      }
+      const text = await res.text();
+      let body: any = text; try { body = JSON.parse(text); } catch { /* html */ }
+      if (body?.data?.csrf) this.jar.set('csrf', body.data.csrf);
+      return { status: res.status, body, headers: res.headers };
+    }
+    /** clica no botão, "aprova" no provedor com estas claims e volta ao callback */
+    async login(p: ProviderId, claims: Record<string, unknown>, opts: { query?: string; key?: any; tamper?: (q: URLSearchParams) => void } = {}) {
+      const r = await this.go(`/app/auth/${p}/start${opts.query ?? ''}`);
+      assert.equal(r.status, 302, typeof r.body === 'string' ? r.body.slice(0, 200) : JSON.stringify(r.body));
+      const loc = new URL(r.headers.get('location')!);
+      const q = loc.searchParams;
+      assert.equal(loc.origin + loc.pathname, providers[p].authorizationEndpoint);
+      assert.equal(q.get('client_id'), providers[p].clientId);
+      assert.equal(q.get('code_challenge_method'), 'S256');
+      assert.equal(q.get('response_type'), 'code');
+      assert.equal(q.get('scope'), 'openid email profile');
+      assert.equal(q.get('redirect_uri'), `http://localhost/app/auth/${p}/callback`);
+      const code = 'code_' + Math.random().toString(36).slice(2);
+      issued.set(code, { p, challenge: q.get('code_challenge')!, redirect: q.get('redirect_uri')!, key: opts.key,
+        claims: { iss: `https://${p}.test`, aud: providers[p].clientId, exp: Math.floor(Date.now() / 1000) + 600, iat: Math.floor(Date.now() / 1000), nonce: q.get('nonce'), ...claims } });
+      const back = new URLSearchParams({ code, state: q.get('state')! });
+      opts.tamper?.(back);
+      return this.go(`/app/auth/${p}/callback?${back}`);
+    }
+  }
+  const okPage = (r: { status: number; body: any }) => { assert.equal(r.status, 200); assert.match(r.body, /Pronto!/); };
+  const failPage = (r: { status: number; body: any }, code: string) => { assert.equal(r.status, 200); assert.match(r.body, new RegExp(`erro=${code}`)); };
+
+  // botões e início do fluxo
+  {
+    const b = new Browser();
+    assert.deepEqual((await b.go('/app/api/oauth/providers')).body.data.map((x: any) => x.id), ['google', 'gitmoon']);
+    const r = await b.go('/app/auth/google/start');
+    const set = r.headers.getSetCookie().join('\n');
+    assert.match(set, /__Host-mp_oauth=[^;]+;.*HttpOnly/i);
+    assert.match(set, /SameSite=Lax/i);
+    assert.match(set, /Secure/i);
+    failPage(await b.go('/app/auth/github/start'), 'indisponivel'); // provedor desconhecido: página de erro, sem redirecionar
+    console.log('✔ OAuth: botões, PKCE S256, state, nonce e cookie Lax do fluxo');
+  }
+  // state errado, sem cookie, cancelado
+  {
+    const b = new Browser();
+    failPage(await b.login('google', { sub: 'g-x', email: 'x@exemplo.com', email_verified: true }, { tamper: q => q.set('state', 'outro') }), 'expirado');
+    assert.equal(b.jar.has('__Host-mp_session'), false);
+    const nb = new Browser();
+    failPage(await nb.go('/app/auth/google/callback?code=abc&state=def'), 'expirado');
+    failPage(await nb.go('/app/auth/google/callback?error=access_denied'), 'cancelado');
+    console.log('✔ OAuth: state errado, sem cookie do fluxo e cancelamento são recusados');
+  }
+  // id_token adulterado: assinatura de outra chave, aud, nonce, exp ou iss errados
+  {
+    const calls = tokenCalls;
+    failPage(await new Browser().login('google', { sub: 'g-bad', email: 'bad@exemplo.com', email_verified: true }, { key: wrongKey }), 'falhou');
+    failPage(await new Browser().login('google', { sub: 'g-bad', email: 'bad@exemplo.com', email_verified: true, aud: 'outro-app' }), 'falhou');
+    failPage(await new Browser().login('google', { sub: 'g-bad', email: 'bad@exemplo.com', email_verified: true, nonce: 'outro' }), 'falhou');
+    failPage(await new Browser().login('google', { sub: 'g-bad', email: 'bad@exemplo.com', email_verified: true, exp: 1000 }), 'falhou');
+    failPage(await new Browser().login('google', { sub: 'g-bad', email: 'bad@exemplo.com', email_verified: true, iss: 'https://gitmoon.test' }), 'falhou');
+    assert.equal(tokenCalls - calls, 5);
+    assert.equal(await store.findUserByEmail('bad@exemplo.com'), null);
+    console.log('✔ OAuth: id_token com assinatura, aud, nonce, exp ou iss errados é recusado');
+  }
+  // Google com e-mail verificado igual ao de uma conta existente entra nessa conta
+  {
+    const b = new Browser();
+    okPage(await b.login('google', { sub: 'g-ana', email: 'ANA@exemplo.com', email_verified: true, name: 'Ana Souza' }));
+    assert.ok(b.jar.has('__Host-mp_session'));
+    assert.ok(!b.jar.has('__Host-mp_oauth'));
+    const me = (await b.go('/app/api/me')).body.data;
+    assert.equal(me.merchant.id, merchantId);
+    assert.equal(me.user.hasPassword, true);
+    assert.deepEqual(me.user.logins.map((l: any) => l.provider), ['google']);
+    assert.deepEqual(me.oauth, ['google', 'gitmoon']);
+    // a senha continua valendo
+    assert.equal((await new Browser().go('/app/api/login', { method: 'POST', body: { email: 'ana@exemplo.com', password: 'senha-da-ana-1' } })).status, 200);
+    // segunda vez: acha pela identidade (provedor + sub), mesmo com outro e-mail no Google
+    const b2 = new Browser();
+    okPage(await b2.login('google', { sub: 'g-ana', email: 'ana.nova@exemplo.com', email_verified: true }));
+    assert.equal((await b2.go('/app/api/me')).body.data.merchant.id, merchantId);
+    console.log('✔ OAuth: e-mail verificado entra na conta existente; depois, pela identidade');
+  }
+  // Google sem e-mail verificado não entra nem cria conta
+  {
+    failPage(await new Browser().login('google', { sub: 'g-nv', email: 'ana@exemplo.com', email_verified: false }), 'email_nao_verificado');
+    failPage(await new Browser().login('google', { sub: 'g-nv2', email: 'nova@exemplo.com', email_verified: false }), 'email_nao_verificado');
+    assert.equal(await store.findUserByEmail('nova@exemplo.com'), null);
+    console.log('✔ OAuth: e-mail não verificado é recusado');
+  }
+  // conta nova pelo Google: loja de teste com o nome da pessoa, sem senha e sem CPF/CNPJ
+  {
+    const b = new Browser();
+    okPage(await b.login('google', { sub: 'g-caio', email: 'caio@exemplo.com', email_verified: true, name: 'Caio Lima' }));
+    const me = (await b.go('/app/api/me')).body.data;
+    assert.equal(me.merchant.name, 'Caio Lima');
+    assert.equal(me.merchant.taxId, null);
+    assert.equal(me.user.hasPassword, false);
+    assert.equal(me.mode, 'test');
+    assert.notEqual(me.merchant.id, merchantId);
+    // modo de teste funciona sem CPF/CNPJ
+    assert.equal((await b.go('/app/api/keys', { method: 'POST', body: { label: 'teste' } })).status, 201);
+    let r = await b.go('/app/api/keys', { method: 'POST', body: { mode: 'live' } });
+    assert.equal(r.status, 403); assert.match(r.body.error, /CPF ou CNPJ em Conta/);
+    // senha não serve para conta sem senha
+    r = await new Browser().go('/app/api/login', { method: 'POST', body: { email: 'caio@exemplo.com', password: 'qualquer-coisa' } });
+    assert.equal(r.status, 401); assert.match(r.body.error, /Google/);
+    // cadastro com o mesmo e-mail continua bloqueado
+    assert.equal((await new Browser().go('/app/api/signup', { method: 'POST', body: { name: 'Outro', email: 'caio@exemplo.com', password: 'senha-forte-123', taxId: '529.982.247-25' } })).status, 409);
+    // CPF/CNPJ em Conta, uma vez
+    r = await b.go('/app/api/account', { method: 'POST', body: { taxId: '111.111.111-11' } });
+    assert.equal(r.status, 400);
+    r = await b.go('/app/api/account', { method: 'POST', body: { taxId: '529.982.247-25' } });
+    assert.equal(r.status, 200); assert.equal(r.body.data.taxId, '52998224725');
+    assert.equal((await b.go('/app/api/account', { method: 'POST', body: { taxId: '65.822.139/0001-66' } })).status, 409);
+    r = await b.go('/app/api/keys', { method: 'POST', body: { mode: 'live' } });
+    assert.equal(r.status, 403); assert.match(r.body.error, /aprovação/);
+    assert.equal((await b.go('/app/api/account', { method: 'POST', body: { name: 'Doces do Caio' } })).body.data.name, 'Doces do Caio');
+    console.log('✔ OAuth: conta nova de teste, CPF/CNPJ opcional e exigido antes de produção');
+  }
+  // GitMoon: e-mail não é confiável por padrão (cadastro sem confirmação) — não entra em conta existente
+  {
+    failPage(await new Browser().login('gitmoon', { sub: 'm-1', email: 'ana@exemplo.com', email_verified: true }), 'email_em_uso');
+    const b = new Browser();
+    okPage(await b.login('gitmoon', { sub: 'm-dora', email: 'dora@exemplo.com', email_verified: false, name: 'Dora' }));
+    const me = (await b.go('/app/api/me')).body.data;
+    assert.equal(me.merchant.name, 'Dora');
+    assert.deepEqual(me.user.logins.map((l: any) => l.provider), ['gitmoon']);
+    console.log('✔ GitMoon: Basic auth no token, conta nova, sem tomar conta existente pelo e-mail');
+  }
+  // Conectar o GitMoon a partir da Conta (com sessão) e entrar por ele depois
+  {
+    const b = new Browser();
+    assert.equal((await b.go('/app/api/login', { method: 'POST', body: { email: 'ana@exemplo.com', password: 'senha-da-ana-1' } })).status, 200);
+    failPage(await new Browser().go('/app/auth/gitmoon/start?link=1'), 'expirado'); // sem sessão não conecta
+    okPage(await b.login('gitmoon', { sub: 'm-ana', email: 'ana@gitmoon.dev' }, { query: '?link=1' }));
+    const me = (await b.go('/app/api/me')).body.data;
+    assert.deepEqual(me.user.logins.map((l: any) => l.provider).sort(), ['gitmoon', 'google']);
+    const b2 = new Browser();
+    okPage(await b2.login('gitmoon', { sub: 'm-ana', email: 'ana@gitmoon.dev' }));
+    assert.equal((await b2.go('/app/api/me')).body.data.merchant.id, merchantId);
+    // a mesma conta GitMoon não pode ser ligada a outra loja
+    const caio = new Browser();
+    await caio.login('google', { sub: 'g-caio', email: 'caio@exemplo.com', email_verified: true });
+    failPage(await caio.login('gitmoon', { sub: 'm-ana' }, { query: '?link=1' }), 'ja_ligado');
+    console.log('✔ OAuth: conectar provedor pela Conta e entrar por ele');
+  }
+  // Android: login no navegador do sistema, volta ao app com código de uso único preso ao PKCE do app
+  {
+    const verifier = 'v'.repeat(20) + Math.random().toString(36).slice(2).padEnd(30, 'x');
+    const cc = createHash('sha256').update(verifier).digest('base64url');
+    const tab = new Browser(); // Custom Tab (cookies do Chrome)
+    failPage(await tab.go('/app/auth/google/start?platform=android'), 'falhou'); // sem o desafio do app
+    const r = await tab.login('google', { sub: 'g-caio', email: 'caio@exemplo.com', email_verified: true }, { query: `?platform=android&cc=${cc}` });
+    assert.equal(r.status, 200);
+    assert.ok(!tab.jar.has('__Host-mp_session')); // a sessão não fica no navegador
+    const m = /com\.vertal\.mariapay:\/\/auth\/callback\?code=([\w-]+)/.exec(r.body);
+    assert.ok(m, r.body);
+    assert.match(r.body, /intent:\/\/auth\/callback\?code=[\w-]+#Intent;scheme=com\.vertal\.mariapay;package=com\.vertal\.mariapay;end/);
+    const webview = new Browser();
+    let h = await webview.go('/app/api/oauth/handoff', { method: 'POST', body: { code: m![1], verifier } });
+    assert.equal(h.status, 200, JSON.stringify(h.body));
+    assert.equal((await webview.go('/app/api/me')).body.data.user.email, 'caio@exemplo.com');
+    // uso único
+    h = await new Browser().go('/app/api/oauth/handoff', { method: 'POST', body: { code: m![1], verifier } });
+    assert.equal(h.status, 401);
+    // outro app que interceptar o código não tem o verificador
+    const r2 = await new Browser().login('google', { sub: 'g-caio', email: 'caio@exemplo.com', email_verified: true }, { query: `?platform=android&cc=${cc}` });
+    const code2 = /auth\/callback\?code=([\w-]+)/.exec(r2.body)![1];
+    h = await new Browser().go('/app/api/oauth/handoff', { method: 'POST', body: { code: code2, verifier: 'w'.repeat(50) } });
+    assert.equal(h.status, 401);
+    h = await new Browser().go('/app/api/oauth/handoff', { method: 'POST', body: { code: code2, verifier } });
+    assert.equal(h.status, 401); // já queimado pela tentativa errada
+    // erro no Android volta ao app com o motivo
+    const r3 = await new Browser().login('gitmoon', { sub: 'm-x', email: 'ana@exemplo.com' }, { query: `?platform=android&cc=${cc}` });
+    assert.match(r3.body, /com\.vertal\.mariapay:\/\/auth\/callback\?erro=email_em_uso/);
+    console.log('✔ Android: Custom Tabs + código de uso único com PKCE do app');
+  }
+  // service worker não intercepta /app/auth
+  assert.match((await new Client().get('/app/sw.js')).body, /\/app\/auth\//);
 }
 
 console.log('\n🎯 App do lojista ok');
