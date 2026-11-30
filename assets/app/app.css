@@ -21,7 +21,7 @@ svg{width:22px;height:22px;fill:none;stroke:currentColor;stroke-width:1.6;stroke
 /* Entrar */
 .auth{min-height:100vh;display:flex;align-items:center;justify-content:center;padding:calc(24px + var(--safe-t)) 20px 32px}
 .auth-card{width:100%;max-width:380px}
-.auth-logo{display:block;margin:0 0 20px;border-radius:14px}
+.auth-logo{display:block;margin:0 0 18px;width:64px;height:64px}
 .auth h1{font-size:26px;letter-spacing:-.4px;line-height:1.2}
 .auth .muted{margin:6px 0 26px}
 .switch{margin-top:18px;color:var(--mut);font-size:14px;text-align:center}
