@@ -25,6 +25,8 @@ import { HttpError } from './errors.js';
 import { hasPermission, rateLimiter } from './permissions.js';
 import { createV2 } from './v2.js';
 import { mountMcp } from './mcp.js';
+import { mountWebApp } from './app-web.js';
+import { APP_SESSION, type AppCaller } from './auth.js';
 
 type Vars = { merchantId: string; mode: Mode; permissions: string[] | null };
 type C = Context<{ Variables: Vars }>;
@@ -98,7 +100,9 @@ export function createApp(store: Store, opts: AppOptions = {}) {
   const v2 = createV2({ store, pixFor, boletoFor, merchantKey, liveSimulation, simulateLive: ch => simulateLive(ch), baseUrl: () => baseUrl(), refresh: ch => refresh(ch), markPaid: (ch, e) => markPaid(ch, e), allowInsecureWebhooks });
 
   const app = new Hono<{ Variables: Vars }>();
-  app.use('*', cors());
+  // /app usa cookie de sessão: fica fora do CORS aberto (só a própria origem)
+  const openCors = cors();
+  app.use('*', (c, next) => (c.req.path === '/app' || c.req.path.startsWith('/app/') ? next() : openCors(c, next)));
 
   const ok = (data: unknown) => ({ data, error: null });
   const fail = (error: string) => ({ data: null, error });
@@ -234,6 +238,18 @@ export function createApp(store: Store, opts: AppOptions = {}) {
   const limiter = rateLimiter(opts.rateLimitPerSecond ?? config.rateLimitPerSecond);
   const authenticate = (version: 1 | 2) => async (c: C, next: () => Promise<void>) => {
     const err = (msg: string, status: 401 | 429) => c.json(version === 2 ? { data: null, success: false, error: msg } : fail(msg), status);
+    // chamada interna do app do lojista (/app/api): já autenticada pela sessão. O env só é preenchido por app.request
+    // dentro do processo; requisições de fora chegam com o env do servidor Node, sem esse símbolo.
+    const session = (c.env as Record<symbol, AppCaller> | undefined)?.[APP_SESSION];
+    if (session) {
+      const rl = limiter(session.merchantId);
+      for (const [k, v] of Object.entries(rl.headers)) c.header(k, v);
+      if (!rl.allowed) return err('Too many requests', 429);
+      c.set('merchantId', session.merchantId);
+      c.set('mode', session.mode);
+      c.set('permissions', null);
+      return next();
+    }
     const header = c.req.header('Authorization') ?? '';
     if (version === 2 && !/^Bearer\s+\S+/i.test(header)) return err('Unauthorized', 401);
     const key = header.replace(/^Bearer\s+/i, '');
@@ -253,6 +269,9 @@ export function createApp(store: Store, opts: AppOptions = {}) {
   v2.mount(app);
 
   // ---------- MCP e rotas para agentes de IA ----------
+  // ---------- App do lojista (/app) ----------
+  mountWebApp(app, { store });
+
   mountMcp(app, { store, limiter, liveSimulation, baseUrl: c => baseUrl() || new URL(c.req.url).origin });
 
   app.get('/v1/fees', c => c.json(ok(feeTable())));
