@@ -118,6 +118,16 @@ export function createApp(baseStore: Store, opts: AppOptions = {}) {
     return refresh(ch); // confirma no PSP antes de marcar como pago
   }
   const merchantKey = async (merchantId: string, mode: Mode) => (await store.listPixKeys(merchantId, mode))[0]?.key;
+  /**
+   * Chave Pix do lojista + o nome dele para o BR Code (campo 59). Sem chave própria: undefined nos dois e vale a da
+   * plataforma (PIX_KEY / teste@mariapay.dev) com PIX_MERCHANT_NAME, como antes.
+   */
+  const merchantPix = async (merchantId: string, mode: Mode): Promise<{ key?: string; name?: string }> => {
+    const key = await merchantKey(merchantId, mode);
+    if (!key) return {};
+    const m = await store.getMerchant(merchantId);
+    return { key, name: m?.name };
+  };
   const v2 = createV2({ store, pixFor, boletoFor, merchantKey, liveSimulation, simulateLive: ch => simulateLive(ch), baseUrl: () => baseUrl(), refresh: ch => refresh(ch), markPaid: (ch, e) => markPaid(ch, e), allowInsecureWebhooks });
 
   const app = new Hono<{ Variables: Vars }>();
@@ -329,9 +339,10 @@ export function createApp(baseStore: Store, opts: AppOptions = {}) {
   // ---------- Pix com valor fixo (QR estático, reutilizável) ----------
   app.post('/v1/pix/static', async c => {
     const b = await body(c, z.object({ amount: z.number().int().min(1).max(100_000_000).optional(), description: z.string().max(40).optional() }));
-    const key = (await merchantKey(c.get('merchantId'), c.get('mode'))) ?? (c.get('mode') === 'test' ? config.pixKey || 'teste@mariapay.dev' : config.pixKey);
+    const own = await merchantPix(c.get('merchantId'), c.get('mode'));
+    const key = own.key ?? (c.get('mode') === 'test' ? config.pixKey || 'teste@mariapay.dev' : config.pixKey);
     if (!key) throw new HttpError(400, 'Cadastre uma chave em POST /v1/pix/keys');
-    const brCode = buildStaticBrCode({ pixKey: key, merchantName: config.merchantName, merchantCity: config.merchantCity, amountCents: b.amount, description: b.description });
+    const brCode = buildStaticBrCode({ pixKey: key, merchantName: own.name || config.merchantName, merchantCity: config.merchantCity, amountCents: b.amount, description: b.description });
     return c.json(ok({
       amount: b.amount ?? null, amountFormatted: b.amount ? brl(b.amount) : 'valor livre', pixKey: key, brCode,
       brCodeBase64: await QRCode.toDataURL(brCode, { margin: 1, width: 400 }),
@@ -354,7 +365,7 @@ export function createApp(baseStore: Store, opts: AppOptions = {}) {
     const created = await provider.createCharge({
       txid: ourTxid, amountCents: b.amount, description: b.description, expiresIn: b.expiresIn,
       payer: { name: b.customer?.name, taxId: b.customer?.taxId, email: b.customer?.email },
-      pixKey: await merchantKey(c.get('merchantId'), mode),
+      ...(await merchantPix(c.get('merchantId'), mode).then(p => ({ pixKey: p.key, merchantName: p.name }))),
     });
     const { brCode } = created;
     const txid = created.txid ?? ourTxid;
@@ -394,7 +405,8 @@ export function createApp(baseStore: Store, opts: AppOptions = {}) {
     if (provider) providerName = provider.name;
     let brCode = r.brCode ?? '';
     if (!brCode && mode === 'test') {
-      brCode = buildStaticBrCode({ pixKey: (await merchantKey(c.get('merchantId'), mode)) ?? (config.pixKey || 'teste@mariapay.dev'), merchantName: config.merchantName, merchantCity: config.merchantCity, amountCents: r.amount, txid: id.replace(/[^A-Za-z0-9]/g, '').slice(-25) });
+      const own = await merchantPix(c.get('merchantId'), mode);
+      brCode = buildStaticBrCode({ pixKey: own.key ?? (config.pixKey || 'teste@mariapay.dev'), merchantName: own.name || config.merchantName, merchantCity: config.merchantCity, amountCents: r.amount, txid: id.replace(/[^A-Za-z0-9]/g, '').slice(-25) });
     }
     const expires = new Date(`${r.dueDate}T23:59:59-03:00`);
     expires.setDate(expires.getDate() + config.boletoGraceDays);
