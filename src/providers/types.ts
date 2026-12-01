@@ -6,6 +6,8 @@ export interface CreatePixInput {
   payer?: { name?: string; taxId?: string; email?: string };
   /** chave Pix recebedora (padrão: PIX_KEY) */
   pixKey?: string;
+  /** nome do recebedor no BR Code (campo 59). Só vai junto quando a chave é do próprio lojista (padrão: PIX_MERCHANT_NAME) */
+  merchantName?: string;
 }
 
 export interface PixProvider {
