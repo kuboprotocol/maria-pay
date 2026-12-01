@@ -18,19 +18,12 @@ def font(path, size):
 
 
 def monogram(size):
-    """Quadrado arredondado claro com um M serifado escuro e um ponto dourado."""
+    """Retrato da Dona Maria (mesmo do app e da Dona Maria Pix), em quadrado arredondado."""
+    src = Image.open(os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'assets', 'app', 'icons', 'icon-512.png')).convert('RGB').resize((size, size), Image.LANCZOS)
+    mask = Image.new('L', (size, size), 0)
+    ImageDraw.Draw(mask).rounded_rectangle([0, 0, size - 1, size - 1], radius=round(size * 0.22), fill=255)
     im = Image.new('RGB', (size, size), BG)
-    d = ImageDraw.Draw(im)
-    pad = round(size * 0.06)
-    d.rounded_rectangle([pad, pad, size - pad, size - pad], radius=round(size * 0.22), fill=INK)
-    f = font(SERIF, round(size * 0.56))
-    l, t, r, b = d.textbbox((0, 0), 'M', font=f)
-    x = (size - (r - l)) / 2 - l - size * 0.03
-    y = (size - (b - t)) / 2 - t - size * 0.01
-    d.text((x, y), 'M', font=f, fill=BG)
-    dot = size * 0.05
-    cx, cy = x + r + size * 0.06, y + b - dot
-    d.ellipse([cx - dot, cy - dot, cx + dot, cy + dot], fill=GOLD)
+    im.paste(src, (0, 0), mask)
     return im
 
 
