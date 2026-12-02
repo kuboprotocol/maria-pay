@@ -70,6 +70,25 @@ export const config = {
     /** chave pública extra para conferir x-webhook-signature (PEM ou base64). Opcional: as chaves da Woovi já estão no código. */
     webhookPublicKey: env.WOOVI_WEBHOOK_PUBLIC_KEY?.trim() ?? '',
   },
+  /**
+   * Roteador Pix (InfinitePay + Woovi por lojista). Desligado por padrão: sem PIX_ROUTER_ENABLED=true nada muda.
+   * Ver docs/PIX-ROUTER.md.
+   */
+  pixRouter: {
+    enabled: env.PIX_ROUTER_ENABLED === 'true',
+    /** lojistas liberados, separados por vírgula; "*" = todos; vazio = nenhum (só confirma o que já criou) */
+    merchantIds: (env.PIX_ROUTER_MERCHANT_IDS ?? '').split(',').map(s => s.trim()).filter(Boolean),
+    /** 32 bytes (openssl rand -base64 32). Cifra as credenciais dos lojistas no banco. Obrigatória com o roteador ligado. */
+    credentialsKey: env.PIX_ROUTER_CREDENTIALS_KEY?.trim() ?? '',
+    /** tempo máximo por tentativa antes de ir para o outro provedor */
+    timeoutMs: Number(env.PIX_ROUTER_TIMEOUT_MS ?? 8000),
+    failover: env.PIX_ROUTER_FAILOVER !== 'false',
+    defaultProvider: (env.PIX_ROUTER_DEFAULT_PROVIDER === 'woovi' ? 'woovi' : 'infinitepay') as 'infinitepay' | 'woovi',
+    /** ambiente da Woovi do roteador (padrão: o mesmo de WOOVI_ENV, que é sandbox se vazio) */
+    wooviEnv: (env.PIX_ROUTER_WOOVI_ENV ? (env.PIX_ROUTER_WOOVI_ENV === 'production' ? 'production' : 'sandbox') : env.WOOVI_ENV === 'production' ? 'production' : 'sandbox') as 'sandbox' | 'production',
+    /** AppID da conta Woovi da PLATAFORMA, só para o modo subconta (padrão: WOOVI_APP_ID) */
+    wooviPlatformAppId: env.PIX_ROUTER_WOOVI_APP_ID?.trim() || env.WOOVI_APP_ID?.trim() || '',
+  },
   pspWebhookToken: process.env.PSP_WEBHOOK_TOKEN ?? '',
   publicUrl: process.env.PUBLIC_URL ?? '',
   adminToken: process.env.ADMIN_TOKEN ?? '',

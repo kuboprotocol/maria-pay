@@ -46,6 +46,9 @@ A arquitetura de provedores (`src/providers/`) já está pronta para receber out
 
 ---
 
+### Roteador Pix (InfinitePay + Woovi), desligado por padrão
+Com `PIX_ROUTER_ENABLED=true`, cada loja liberada usa as próprias contas: Pix comum vai para a InfinitePay (Pix R$ 0, link hospedado) e QR dentro do app, split ou Pix Automático vão para a Woovi, com plano B se um provedor falhar. Baixa só depois de confirmar no provedor (InfinitePay pelo `payment_check`, Woovi com webhook assinado + consulta). Regras, variáveis, cadastro das contas e o ponto jurídico em [`docs/PIX-ROUTER.md`](docs/PIX-ROUTER.md).
+
 ## Subir em 5 minutos
 
 ```bash

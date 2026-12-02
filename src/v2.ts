@@ -33,6 +33,18 @@ export interface V2Deps {
   markPaid(ch: Charge, endToEndId?: string): Promise<Charge>;
   /** aceita webhook http:// e localhost (testes / modo memória) */
   allowInsecureWebhooks?: boolean;
+  /**
+   * Roteador Pix (só com PIX_ROUTER_ENABLED=true). Devolve a cobrança já criada e gravada, ou null para seguir o
+   * caminho antigo (loja fora do roteador). Ausente = comportamento antigo.
+   */
+  routePix?(o: {
+    merchantId: string; mode: Mode; amount: number; description?: string; expiresIn: number; origin: Charge['origin'];
+    customer?: { name?: string; email?: string; taxId?: string; cellphone?: string } | null;
+    split?: { subAccountId: string; amount: number }[];
+    charge: Partial<Charge>;
+  }): Promise<Charge | null>;
+  /** a loja pode usar split pelo roteador (conta Woovi)? Ausente = split recusado, como antes */
+  routerSplitsFor?(merchantId: string, mode: Mode): Promise<boolean>;
 }
 
 const bad = (msg: string) => new HttpError(400, msg);
@@ -288,7 +300,19 @@ export function createV2(d: V2Deps) {
   const cleanCustomer = (cu?: NewCharge['customer']) =>
     cu ? Object.fromEntries(Object.entries(cu).filter(([, v]) => v != null && v !== '')) as NonNullable<NewCharge['customer']> : null;
 
-  async function createPix(o: NewCharge & { expiresIn: number }) {
+  async function createPix(o: NewCharge & { expiresIn: number; split?: { subAccountId: string; amount: number }[] }) {
+    if (d.routePix) {
+      const now = new Date();
+      const routed = await d.routePix({
+        merchantId: o.merchantId, mode: o.mode, amount: o.amount, description: o.description?.slice(0, 140), expiresIn: o.expiresIn, origin: o.origin,
+        customer: cleanCustomer(o.customer), split: o.split,
+        charge: {
+          customer: cleanCustomer(o.customer), metadata: o.metadata ?? null, origin: o.origin, checkoutId: o.checkoutId ?? null, externalId: o.externalId ?? null,
+          customerId: o.customerId ?? null, coupon: o.coupon ?? null, discount: o.discount ?? 0, utm: o.utm ?? null, extra: null, refund: null, updatedAt: now,
+        },
+      });
+      if (routed) return routed;
+    }
     const provider = d.pixFor(o.mode);
     const ourTxid = rand(provider.txidLength);
     const description = o.description?.slice(0, 140);
@@ -777,7 +801,8 @@ export function createV2(d: V2Deps) {
       const { method, data: b } = parse(transparentSchema, await json(c));
       const s = scope(c);
       if (method === 'CARD') throw bad('CARD not available yet');
-      if (b.splits?.length) throw bad('Split para subcontas não está habilitado para esta loja');
+      const routerSplits = !!b.splits?.length && method === 'PIX' && !!d.routerSplitsFor && (await d.routerSplitsFor(scope(c).merchantId, scope(c).mode));
+      if (b.splits?.length && !routerSplits) throw bad('Split para subcontas não está habilitado para esta loja');
       if (b.ensureSameTaxId) throw bad(b.customer?.taxId ? 'ensureSameTaxId is not supported by the current PIX provider' : 'ensureSameTaxId requires a customer with taxId');
       if (b.customer && !isTaxId(b.customer.taxId)) throw bad('Invalid taxId');
       if (method === 'PIX' && (b.interest || b.fine || b.dueDate)) throw bad('dueDate, interest and fine require BOLETO');
@@ -808,7 +833,7 @@ export function createV2(d: V2Deps) {
         const expiresIn = b.expiresIn ?? 3600;
         if (expiresIn < 300) throw bad('expiresIn must be at least 300 seconds');
         if (expiresIn > 60 * 60 * 24 * 30) throw bad('expiresIn must be at most 2592000 seconds (30 days)');
-        ch = await createPix({ ...common, expiresIn });
+        ch = await createPix({ ...common, expiresIn, ...(routerSplits ? { split: b.splits } : {}) });
       } else {
         if (!b.customer) throw bad('BOLETO requires customer with name and taxId');
         const dueDate = b.dueDate ?? addBusinessDays(todaySP(), 3);
