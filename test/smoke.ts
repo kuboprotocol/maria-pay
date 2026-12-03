@@ -27,7 +27,7 @@ assert.equal(barcodeToLine('00193373700000001000500940144816060680935031'), '001
 assert.deepEqual(splitInstallments(1000, 3), [334, 333, 333]);
 assert.equal(addMonths('2026-01-31', 1), '2026-02-28');
 assert.ok(isCPF('529.982.247-25') && !isCPF('111.111.111-11') && isCNPJ('65.822.139/0001-66'));
-assert.equal(FEES.pix, 99); assert.equal(FEES.boleto, 349);
+assert.equal(FEES.pix, 50); assert.equal(FEES.boleto, 349);
 // assinatura dos webhooks: chave pública fixa de 256 caracteres, base64(HMAC-SHA256(corpo, chave))
 assert.match(MARIAPAY_WEBHOOK_PUBLIC_KEY, /^[A-Za-z0-9]{256}$/);
 assert.equal(SDK_PUBLIC_KEY, MARIAPAY_WEBHOOK_PUBLIC_KEY);
@@ -104,7 +104,7 @@ console.log('✔ QR Pix com valor fixo');
 
 // cobrança Pix
 const charge = await sp.pix.create({ amount: 1000, description: 'Plano VERTAL', metadata: { pedido: 42 } });
-assert.equal(charge.status, 'PENDING'); assert.equal(charge.fee, 99); assert.equal(charge.netAmount, 901);
+assert.equal(charge.status, 'PENDING'); assert.equal(charge.fee, 50); assert.equal(charge.netAmount, 950);
 assert.ok(isValidBrCode(charge.brCode!) && charge.brCode!.includes('financeiro@vertal.company'));
 await assert.rejects(sp.pix.create({ amount: 50 }), /mínimo/);
 assert.equal((await sp.pix.simulatePayment(charge.id)).status, 'PAID');
@@ -139,8 +139,8 @@ console.log('✔ Carnê 12x criado; parcela 1 paga');
 const bal = await sp.balance();
 assert.equal(bal.paidCount, 2);
 assert.equal(bal.gross, 1000 + 10000);
-assert.equal(bal.fees, 99 + 349);
-assert.equal(bal.net, 11000 - (99 + 349));
+assert.equal(bal.fees, 50 + 349);
+assert.equal(bal.net, 11000 - (50 + 349));
 console.log(`✔ Saldo: bruto R$ ${bal.gross / 100} · taxas R$ ${bal.fees / 100} · líquido R$ ${bal.net / 100}`);
 
 // webhooks
@@ -168,7 +168,7 @@ const home = await fetch('http://localhost:4010/', { headers: { Accept: 'text/ht
 assert.ok(home.includes('og:image') && home.includes('/logo-mark.png'));
 assert.ok(pBol.includes('og:image') && pBol.includes('apple-touch-icon'));
 const docs = await fetch('http://localhost:4010/docs').then(r => r.text());
-assert.ok(docs.includes('R$\u00a00,99') && docs.includes('R$\u00a03,49') && !/desconto|abacate/i.test(docs));
+assert.ok(docs.includes('R$\u00a00,50') && docs.includes('R$\u00a03,49') && !/desconto|abacate/i.test(docs));
 console.log('✔ Checkout Pix e boleto com a logo · /docs com taxas reais');
 
 // cancelamento
@@ -419,7 +419,7 @@ const tx = await sp2.transparents.create({ method: 'PIX', data: {
   amount: 10000, description: 'Pedido 123', externalId: 'tx-1', coupon: 'BEMVINDO10', metadata: { pedidoId: 'tx-1' },
   customer: { name: 'Carlos Dias', taxId: '529.982.247-25', email: 'carlos@x.com' }, utm: { source: 'newsletter', medium: 'email' },
 } });
-assert.ok(tx.id.startsWith('pix_char_')); assert.equal(tx.status, 'PENDING'); assert.equal(tx.amount, 9000); assert.equal(tx.platformFee, 99);
+assert.ok(tx.id.startsWith('pix_char_')); assert.equal(tx.status, 'PENDING'); assert.equal(tx.amount, 9000); assert.equal(tx.platformFee, 50);
 assert.ok(isValidBrCode(tx.brCode!) && tx.brCodeBase64!.startsWith('data:image/png;base64,')); assert.equal(tx.customerId, maria.id);
 assert.equal((await sp2.transparents.create({ method: 'PIX', data: { amount: 10000, externalId: 'tx-1' } })).id, tx.id); // pendente: devolve a mesma
 assert.equal((await sp2.transparents.check(tx.id)).status, 'PENDING');
@@ -507,16 +507,16 @@ const shop = new MariaPay(shopKey, { baseUrl: B }).v2;
 const paidTx = async (amount: number) => { const t = await shop.transparents.create({ method: 'PIX', data: { amount } }); await shop.transparents.simulatePayment(t.id); return t.id; };
 const shopBal = () => new MariaPay(shopKey, { baseUrl: B }).balance();
 const r1 = await paidTx(1000);
-assert.equal((await shopBal()).net, 901);
+assert.equal((await shopBal()).net, 950);
 await errv2(400, /^Saldo insuficiente para realizar o reembolso\.$/, 'POST', '/v2/transparents/refund', { id: r1 }, shopKey);
 assert.equal((await shop.transparents.get(r1)).status, 'PAID');
 await paidTx(5000);
-assert.equal((await shopBal()).net, 901 + 4901);
+assert.equal((await shopBal()).net, 950 + 4950);
 const rr = await shop.transparents.refund(r1);
 assert.deepEqual(Object.keys(rr).sort(), ['amount', 'createdAt', 'id', 'originalId', 'reason', 'status']);
 assert.ok(rr.id.startsWith('tran_')); assert.equal(rr.status, 'COMPLETE'); assert.equal(rr.amount, 1000); assert.equal(rr.reason, null); assert.equal(rr.originalId, r1);
 let sb = await shopBal();
-assert.deepEqual([sb.gross, sb.fees, sb.refunded, sb.refundedCount, sb.net], [6000, 198, 1000, 1, 6000 - 198 - 1000]); // a taxa do Pix reembolsado não volta
+assert.deepEqual([sb.gross, sb.fees, sb.refunded, sb.refundedCount, sb.net], [6000, 100, 1000, 1, 6000 - 100 - 1000]); // a taxa do Pix reembolsado não volta
 await errv2(400, /^Esta cobrança já foi reembolsada\.$/, 'POST', '/v2/transparents/refund', { id: r1 }, shopKey);
 await errv2(400, /^Cobrança não encontrada\.$/, 'POST', '/v2/transparents/refund', { id: 'pix_char_nao' }, shopKey);
 process.env.REFUND_RETURNS_FEE = 'true';
@@ -524,8 +524,8 @@ const r3 = await paidTx(2000);
 await shop.transparents.refund(r3);
 delete process.env.REFUND_RETURNS_FEE;
 sb = await shopBal();
-assert.deepEqual([sb.gross, sb.fees, sb.refunded, sb.net], [8000, 198, 3000, 8000 - 198 - 3000]); // com REFUND_RETURNS_FEE=true a taxa voltou
-assert.equal(sb.net, 4802);
+assert.deepEqual([sb.gross, sb.fees, sb.refunded, sb.net], [8000, 100, 3000, 8000 - 100 - 3000]); // com REFUND_RETURNS_FEE=true a taxa voltou
+assert.equal(sb.net, 4900);
 console.log('✔ Reembolso: valor total, sai do saldo, taxa não volta (REFUND_RETURNS_FEE vira a chave), saldo insuficiente e repetido recusados');
 
 // ---------- webhooks da v2 (CRUD + secret + assinatura) ----------

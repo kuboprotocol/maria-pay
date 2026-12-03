@@ -127,7 +127,7 @@ export const TOOLS: ToolDef[] = [
   // ===== Pix (v2, checkout transparente) =====
   {
     name: 'create_pix_charge', title: 'Criar cobrança Pix', toolset: 'pix', permission: 'TRANSPARENT:CREATE', annotations: CREATE,
-    description: 'Cria uma cobrança Pix (QR Code de uso único, confirmação automática e webhook `transparent.completed`). Devolve `brCode` (copia e cola), `url` (página de pagamento) e `id` (pix_char_...). Taxa de R$ 0,99 só quando pago. / Creates a single-use Pix charge; returns `brCode`, payment `url` and `id`.',
+    description: 'Cria uma cobrança Pix (QR Code de uso único, confirmação automática e webhook `transparent.completed`). Devolve `brCode` (copia e cola), `url` (página de pagamento) e `id` (pix_char_...). Taxa de R$ 0,50 só quando pago. / Creates a single-use Pix charge; returns `brCode`, payment `url` and `id`.',
     input: {
       amount: cents(100, 'Valor'),
       description: z.string().max(500).optional().describe('Descrição que o pagador vê. / Description shown to the payer.'),

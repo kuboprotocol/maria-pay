@@ -17,7 +17,8 @@ const pix = await sp.pix.create({ amount: 1990, description: 'Plano Pro' }); // 
 
 | Método | Taxa | Quando cobra |
 |---|---|---|
-| Pix | **R$ 0,99** | só se pago |
+| Pix | **R$ 0,50** | só se pago |
+| Cartão (link InfinitePay) | **taxa da InfinitePay + 40%** (à vista 5,88%) | só se pago |
 | Boleto (e cada parcela do carnê) | **R$ 3,49** | só se pago |
 
 Taxa fixa por transação paga, sem mensalidade. A taxa já vem em cada cobrança (`fee` e `netAmount`) e no saldo (`GET /v1/merchant/balance`). Dá para ajustar com `FEE_PIX_CENTS` e `FEE_BOLETO_CENTS`.

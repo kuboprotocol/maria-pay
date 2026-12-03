@@ -8,7 +8,7 @@ import { assetPaths, homePage, manifest, readAsset } from './brand.js';
 import { checkoutPage } from './checkout.js';
 import { docsPage } from './docs.js';
 import { config } from './config.js';
-import { FEES, feeFor, feeTable, type ChargeKind } from './fees.js';
+import { FEES, feeFor, feeTable, cardFeeFor, isCardCapture, type ChargeKind } from './fees.js';
 import { generateWebhookSecret, hashKey, modeOfKey, newId, rand, type Mode } from './ids.js';
 import { efiBoletoProvider, efiResolveNotification } from './providers/boleto-efi.js';
 import { testBoletoProvider } from './providers/boleto-test.js';
@@ -150,7 +150,7 @@ export function createApp(baseStore: Store, opts: AppOptions = {}) {
     });
   })();
   const routerDeps: RouterDeps | null = pixRouter && {
-    router: pixRouter, store, baseUrl: () => baseUrl(), pspWebhookToken: config.pspWebhookToken, markPaid: (ch, e) => markPaid(ch, e),
+    router: pixRouter, store, baseUrl: () => baseUrl(), pspWebhookToken: config.pspWebhookToken, markPaid: (ch, e, st) => markPaid(ch, e, st),
     adminToken: config.adminToken,
   };
   /** v2: transparente precisa do QR na resposta (Woovi); checkout/link mostram a página /pay/:id (InfinitePay pode, redireciona). */
@@ -217,9 +217,11 @@ export function createApp(baseStore: Store, opts: AppOptions = {}) {
     if (m) dispatchWebhook(m, event, await view(ch));
   }
 
-  async function markPaid(ch: Charge, endToEndId?: string) {
+  async function markPaid(ch: Charge, endToEndId?: string, st?: { captureMethod?: string; installments?: number; amountCents?: number } | null) {
     if (ch.status === 'PAID') return ch;
-    const u = await store.updateCharge(ch.id, { status: 'PAID', paidAt: new Date(), endToEndId: endToEndId ?? null });
+    // Pago no cartão pelo link da InfinitePay: taxa = taxa InfinitePay das parcelas + 40% (fees.ts), sobre o valor da venda.
+    const fee = isCardCapture(st?.captureMethod) ? cardFeeFor(st?.amountCents ?? ch.amount, st?.installments ?? 1) : undefined;
+    const u = await store.updateCharge(ch.id, { status: 'PAID', paidAt: new Date(), endToEndId: endToEndId ?? null, ...(fee != null ? { fee } : {}) });
     // Pixel (desligado por padrão): pagamento confirmado pelo webhook/consulta do PSP, do lado do servidor.
     pixel.track('Purchase', { merchantId: u.merchantId, eventId: `pay_${u.id}`, valueCents: u.amount, paymentMethod: u.kind, status: u.mode, contentType: 'charge' });
     if (u.origin && u.origin !== 'v1') await v2.onPaid(u); // cobranças da v2 emitem checkout.* / transparent.*
@@ -234,7 +236,7 @@ export function createApp(baseStore: Store, opts: AppOptions = {}) {
         // roteador: undefined = cobrança não é dele (segue igual); null = ainda não dá para confirmar
         const routed = pixRouter ? await pixRouter.statusFor(ch).catch(() => null) : undefined;
         if (routed !== undefined) {
-          if (routed?.paid) return markPaid(ch, routed.endToEndId);
+          if (routed?.paid) return markPaid(ch, routed.endToEndId, routed);
         } else {
           const st = await pixFor('live', ch.provider).getStatus(ch.txid).catch(() => null);
           if (st?.paid) return markPaid(ch, st.endToEndId);

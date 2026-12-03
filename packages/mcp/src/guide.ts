@@ -5,7 +5,7 @@ export function llmsTxt(baseUrl = DEFAULT_BASE_URL): string {
   const B = baseUrl.replace(/\/$/, '');
   return `# Dona Maria Pay
 
-> Gateway brasileiro de pagamentos por Pix, boleto e carnê, com API REST simples. Valores sempre em centavos (R$ 19,90 = 1990). Taxa fixa só quando pago: Pix R$ 0,99, boleto R$ 3,49.
+> Gateway brasileiro de pagamentos por Pix, boleto e carnê, com API REST simples. Valores sempre em centavos (R$ 19,90 = 1990). Taxa fixa só quando pago: Pix R$ 0,50, boleto R$ 3,49.
 
 Base URL: ${B}
 Autenticação: header \`Authorization: Bearer <chave>\`. Chaves \`sp_test_...\` (teste, nada é cobrado de verdade, permite simular pagamento) e \`sp_live_...\` (produção). A chave fica só no servidor, nunca no front-end ou no app.

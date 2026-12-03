@@ -308,7 +308,7 @@
         </fieldset>
         <p class="form-error" role="alert"></p>
         <button class="btn primary block" type="submit">Criar cobrança</button>
-        <p class="fine">Taxa de ${brl(99)} por Pix pago e ${brl(349)} por boleto pago. Sem pagamento, sem taxa.</p>
+        <p class="fine">Taxa de ${brl(50)} por Pix pago e ${brl(349)} por boleto pago. Sem pagamento, sem taxa.</p>
       </form>`, body => {
       const form = $('#charge-form', body);
       $$('[data-m]', form).forEach(b => (b.onclick = () => {
@@ -588,7 +588,7 @@
         <dt>ID da loja</dt><dd class="mono">${esc(m.id)}</dd>
       </dl></div>
       <h3 class="sec">Taxas</h3>
-      <div class="card"><dl class="kv"><dt>Pix</dt><dd>${brl(99)} por pagamento</dd><dt>Boleto</dt><dd>${brl(349)} por boleto pago</dd></dl>
+      <div class="card"><dl class="kv"><dt>Pix</dt><dd>${brl(50)} por pagamento</dd><dt>Boleto</dt><dd>${brl(349)} por boleto pago</dd></dl>
         <p class="fine" style="margin-top:12px">Sem mensalidade. A taxa só é cobrada quando o pagamento entra.</p></div>
       <div class="actions"><a class="btn" href="/docs" target="_blank" rel="noopener">Documentação</a><button class="btn danger" data-logout>Sair</button></div>
       <p class="fine" style="text-align:center;margin-top:28px">Dona Maria Pay · VERTAL COMPANY</p>`;

@@ -103,6 +103,7 @@ export function infinitePayGateway(creds: InfinitePayCredentials, opts: { fetch?
         amountCents: r.amount != null ? Number(r.amount) : undefined,
         paidAmountCents: r.paid_amount != null ? Number(r.paid_amount) : undefined,
         captureMethod: r.capture_method ?? undefined,
+        installments: r.installments != null ? Number(r.installments) : undefined,
       };
     },
     // Sem cancel: a InfinitePay não cancela link pela API. Com API key o link expira em valid_until.

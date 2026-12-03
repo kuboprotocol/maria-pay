@@ -1,0 +1,11 @@
+import assert from 'node:assert/strict';
+const { FEES, cardRate, cardFeeFor, isCardCapture, feeTable } = await import('../src/fees.js');
+assert.equal(FEES.pix, 50); assert.equal(FEES.boleto, 349);
+assert.ok(Math.abs(cardRate(1) - 0.0588) < 1e-9, 'à vista 4,20% + 40% = 5,88%');
+assert.ok(Math.abs(cardRate(12) - 0.23324) < 1e-9, '12x 16,66% + 40% = 23,324%');
+assert.equal(cardFeeFor(10000, 1), 588);
+assert.equal(cardFeeFor(10000, 12), 2333);
+assert.equal(cardFeeFor(10000, 0), 588); assert.equal(cardFeeFor(10000, 20), 2333);
+assert.ok(isCardCapture('credit_card') && !isCardCapture('pix') && !isCardCapture(undefined));
+assert.ok(feeTable().some(f => f.method === 'credit_card' && f.feeFormatted === '5,88%'));
+console.log('✔ taxas cartão (InfinitePay + 40%) e Pix R$ 0,50');

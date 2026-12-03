@@ -6,7 +6,7 @@ import { feeFor } from '../fees.js';
 import { newId, rand, type Mode } from '../ids.js';
 import { isTaxId } from '../validate.js';
 import type { Charge, Store } from '../store.js';
-import { ROUTER_PROVIDERS, ProviderError, type RouteNeeds, type RouterProvider, type SplitItem } from './types.js';
+import { ROUTER_PROVIDERS, ProviderError, type RouteNeeds, type RouterProvider, type SplitItem, type GatewayStatus } from './types.js';
 import { RouteRefused, type PixRouter, type RoutedCharge } from './router.js';
 import { createWooviSubaccount } from './woovi.js';
 import { registerWooviWebhook, wooviClient } from '../providers/woovi.js';
@@ -33,7 +33,7 @@ export interface RouterDeps {
   store: Store;
   baseUrl(): string;
   pspWebhookToken: string;
-  markPaid(ch: Charge, endToEndId?: string): Promise<Charge>;
+  markPaid(ch: Charge, endToEndId?: string, st?: GatewayStatus | null): Promise<Charge>;
   adminToken: string;
 }
 
@@ -175,7 +175,7 @@ export function mountPixRouterRoutes(app: Hono<any>, d: RouterDeps) {
     if (slug && transactionNsu) await d.router.rememberProviderData(ch.id, { invoice_slug: slug, transaction_nsu: transactionNsu });
     const job = (async () => {
       const st = await d.router.statusFor(ch);
-      if (st?.paid) await d.markPaid(ch, st.endToEndId);
+      if (st?.paid) await d.markPaid(ch, st.endToEndId, st);
       return st;
     })();
     pending.add(job); job.finally(() => pending.delete(job)).catch(() => {});
@@ -196,7 +196,7 @@ export function mountPixRouterRoutes(app: Hono<any>, d: RouterDeps) {
     if (ch.provider === 'infinitepay' && ch.status === 'PENDING' && q('order_nsu') === ch.txid && q('slug') && q('transaction_nsu')) {
       await d.router.rememberProviderData(ch.id, { invoice_slug: q('slug'), transaction_nsu: q('transaction_nsu') });
       const st = await d.router.statusFor(ch).catch(e => { console.error('[infinitepay retorno]', (e as Error).message); return null; });
-      if (st?.paid) await d.markPaid(ch, st.endToEndId);
+      if (st?.paid) await d.markPaid(ch, st.endToEndId, st);
     }
     return c.redirect(`/pay/${id}`);
   });

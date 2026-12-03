@@ -94,6 +94,8 @@ export interface GatewayStatus {
   paidAmountCents?: number;
   endToEndId?: string;
   captureMethod?: string;
+  /** parcelas no cartão (InfinitePay) */
+  installments?: number;
 }
 
 export interface PixAutomaticoInput {
