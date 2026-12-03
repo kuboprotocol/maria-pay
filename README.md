@@ -118,7 +118,7 @@ Como funciona:
    INTER_CLIENT_SECRET=...
    INTER_CERT_BASE64=$(base64 -w0 Inter_API_Certificado.crt)
    INTER_KEY_BASE64=$(base64 -w0 Inter_API_Chave.key)
-   INTER_PIX_KEY=65822139000166      # chave Pix da conta Inter
+   INTER_PIX_KEY=00000000000000      # chave Pix da conta Inter
    # INTER_ACCOUNT=12345678          # só se a integração tiver mais de uma conta (header x-conta-corrente)
    PUBLIC_URL=https://sua-api
    PSP_WEBHOOK_TOKEN=um-segredo-longo
