@@ -17,12 +17,12 @@
 <link rel="stylesheet" href="/app/app.css?v={{V}}">
 </head>
 <body>
-<div id="boot" class="boot"><img src="/app/icons/icon-192.png" alt="" width="96" height="96"></div>
+<div id="boot" class="boot"><div class="boot-in"><img src="/app/icons/badge-256.png" alt="" width="96" height="96"><span class="wm" aria-hidden="true"><b>Dona Maria</b> <i>Pay</i></span></div></div>
 
 <!-- Entrar / criar conta -->
 <section id="auth" class="auth" hidden>
   <div class="auth-card">
-    <img class="auth-logo" src="/app/icons/icon-192.png" alt="Dona Maria Pay: desenho da Dona Maria, senhora de cabelo branco sorrindo" width="96" height="96">
+    <div class="auth-brand"><img class="auth-logo" src="/app/icons/badge-256.png" alt="Dona Maria Pay: desenho da Dona Maria, senhora de cabelo branco sorrindo" width="96" height="96"><span class="wm" aria-hidden="true"><b>Dona Maria</b> <i>Pay</i></span></div>
     <h1 id="auth-title">Entrar na Dona Maria Pay</h1>
     <p class="muted" id="auth-sub">Acompanhe suas vendas e crie cobranças de onde estiver.</p>
     <div id="oauth-box" class="oauth" hidden>
@@ -60,7 +60,7 @@
 <!-- App -->
 <div id="shell" class="shell" hidden>
   <nav class="side" aria-label="Menu">
-    <div class="brand"><img src="/app/icons/icon-192.png" alt="" width="40" height="40"><span>Dona Maria Pay</span></div>
+    <div class="brand"><img src="/app/icons/badge-256.png" alt="" width="40" height="40"><span class="wm"><b>Dona Maria</b> <i>Pay</i></span></div>
     <a href="#/inicio" data-tab="inicio"><svg viewBox="0 0 24 24"><path d="M4 11.5 12 5l8 6.5V19a1 1 0 0 1-1 1h-4.5v-5h-5v5H5a1 1 0 0 1-1-1z"/></svg><span>Início</span></a>
     <a href="#/cobrancas" data-tab="cobrancas"><svg viewBox="0 0 24 24"><rect x="3.5" y="5.5" width="17" height="13" rx="2"/><path d="M3.5 10h17M7 15h4"/></svg><span>Cobranças</span></a>
     <a href="#/links" data-tab="links"><svg viewBox="0 0 24 24"><path d="M10 14a4 4 0 0 0 5.66 0l3-3a4 4 0 0 0-5.66-5.66l-1 1"/><path d="M14 10a4 4 0 0 0-5.66 0l-3 3a4 4 0 0 0 5.66 5.66l1-1"/></svg><span>Links</span></a>
@@ -69,7 +69,7 @@
   </nav>
   <div class="main">
     <header class="top">
-      <div class="top-l"><img class="top-logo" src="/app/icons/icon-192.png" alt="" width="36" height="36"><strong id="store-name"></strong></div>
+      <div class="top-l"><img class="top-logo" src="/app/icons/badge-256.png" alt="" width="36" height="36"><strong id="store-name"></strong></div>
       <span class="pill test" title="Nenhum dinheiro real é movimentado no modo de teste">Modo de teste</span>
     </header>
     <main id="view" tabindex="-1"></main>

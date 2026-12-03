@@ -216,7 +216,7 @@ export function mountWebApp(app: Hono<any>, d: Deps) {
 <style>body{margin:0;min-height:100vh;display:grid;place-items:center;background:#F7F1E8;color:#2B1D17;font:16px/1.5 system-ui,sans-serif;padding:24px;text-align:center}
 h1{font:600 26px/1.2 Georgia,serif;margin:16px 0 8px}p{color:#6B5A50;margin:0 0 22px}img{border-radius:50%}
 a{display:inline-block;background:#B4532A;color:#fff;text-decoration:none;font-weight:600;border-radius:14px;padding:14px 22px}</style></head>
-<body><main><img src="/app/icons/icon-192.png" alt="" width="80" height="80"><h1>${e(opts.title)}</h1><p>${e(opts.text)}</p><a href="${e(go)}">Voltar para a Dona Maria Pay</a></main>
+<body><main><img src="/app/icons/badge-256.png" alt="" width="80" height="80"><h1>${e(opts.title)}</h1><p>${e(opts.text)}</p><a href="${e(go)}">Voltar para a Dona Maria Pay</a></main>
 <script>setTimeout(function(){location.replace(${JSON.stringify(go)})},50)</script></body></html>`, 200, noStore);
   };
 

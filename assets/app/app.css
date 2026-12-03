@@ -25,7 +25,13 @@ svg{width:22px;height:22px;fill:none;stroke:currentColor;stroke-width:1.6;stroke
 /* Entrar */
 .auth{min-height:100vh;display:flex;align-items:center;justify-content:center;padding:calc(24px + var(--safe-t)) 20px 32px}
 .auth-card{width:100%;max-width:380px}
-.auth-logo{display:block;margin:0 0 20px;width:96px;height:96px;border-radius:50%}
+.auth-brand{display:flex;flex-direction:column;align-items:flex-start;gap:10px;margin:0 0 22px}
+.auth-logo{display:block;width:96px;height:96px;border-radius:50%}
+/* nome da marca: "Dona Maria" serifado em negrito + "Pay" leve, como no logo da Dona Maria Pay */
+.wm{font-size:26px;line-height:1.1;white-space:nowrap;color:var(--txt)}
+.wm b{font-family:"Century Schoolbook","C059",Georgia,serif;font-weight:700}
+.wm i{font-style:normal;font-weight:400;font-family:"Helvetica Neue",Arial,"Nimbus Sans",sans-serif;color:var(--mut)}
+.boot-in{display:flex;flex-direction:column;align-items:center;gap:14px}
 .auth h1{font-family:var(--display);font-size:32px;font-weight:600;line-height:1.15}
 .auth .muted{margin:10px 0 26px;font-size:17px}
 .switch{margin-top:18px;color:var(--mut);font-size:15px;text-align:center}
@@ -85,7 +91,8 @@ legend{font-size:15px;font-weight:600;color:var(--txt);margin-bottom:8px}
 
 @media (min-width:880px){
   .side{top:0;right:auto;width:232px;flex-direction:column;justify-content:flex-start;gap:2px;border-top:0;border-right:1px solid var(--line);padding:22px 12px;background:var(--bg)}
-  .side .brand{display:flex;align-items:center;gap:12px;font-family:var(--display);font-size:21px;font-weight:600;color:var(--txt);padding:0 10px 24px}
+  .side .brand{display:flex;align-items:center;gap:12px;color:var(--txt);padding:0 10px 24px}
+  .side .brand .wm{font-size:20px}
   .side .brand img{width:40px;height:40px;border-radius:50%}
   .side a{flex:none;flex-direction:row;gap:12px;font-size:16px;padding:11px 14px;color:var(--mut)}
   .side a:hover{background:rgba(43,29,23,.05);color:var(--txt)}
