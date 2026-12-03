@@ -11,7 +11,7 @@
     "start": "node dist/src/index.js",
     "create-key": "tsx scripts/create-key.ts",
     "efi:webhook": "tsx scripts/efi-register-webhook.ts",
-    "test": "tsx test/smoke.ts && tsx test/merchant-pix.ts && tsx test/cora.ts && tsx test/inter.ts && tsx test/woovi.ts && tsx test/mcp.ts && tsx test/app.ts && tsx test/vertal-pixel.ts",
+    "test": "tsx test/smoke.ts && tsx test/merchant-pix.ts && tsx test/cora.ts && tsx test/inter.ts && tsx test/woovi.ts && tsx test/mcp.ts && tsx test/app.ts && tsx test/vertal-pixel.ts && tsx test/white-label.ts",
     "cora:webhook": "tsx scripts/cora-register-webhook.ts",
     "inter:webhook": "tsx scripts/inter-register-webhook.ts",
     "woovi:webhook": "tsx scripts/woovi-register-webhook.ts",
