@@ -60,6 +60,7 @@ jobs:
           psql "$DATABASE_URL" -c "\d sp_merchant_users" -c "\d sp_app_sessions"
           psql "$DATABASE_URL" -c "select column_name from information_schema.columns where table_name='sp_api_keys' and column_name='label'"
           psql "$DATABASE_URL" -c "\d sp_merchant_identities" -c "\d sp_oauth_handoffs"
+          psql "$DATABASE_URL" -c "\d sp_accounts" -c "\d sp_caixinha_transfers"
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
@@ -72,6 +73,10 @@ jobs:
           psql "$DATABASE_URL" -c "select i.provider, i.subject, u.email, u.password_hash is null as sem_senha, u.tax_id from sp_merchant_identities i join sp_merchant_users u on u.id = i.user_id"
           test "$(psql "$DATABASE_URL" -tAc "select count(*) from sp_merchant_identities where provider='gitmoon' and subject='ci-user-1'")" = "1"
           psql "$DATABASE_URL" -c "select mode, left(key_prefix, 8) as prefixo, label, revoked_at is not null as revogada from sp_api_keys"
+          psql "$DATABASE_URL" -c "select m.name, m.account_id, a.name as conta from sp_merchants m left join sp_accounts a on a.id = m.account_id order by m.created_at"
+          test "$(psql "$DATABASE_URL" -tAc "select count(*) from sp_merchants where account_id is null")" = "0"
+          test "$(psql "$DATABASE_URL" -tAc "select count(*) from sp_caixinha_transfers")" = "1"
+          ! psql "$DATABASE_URL" -c "delete from sp_caixinha_transfers"
       - if: always()
         run: cat server.log; cat oauth-mock.log || true
       - uses: actions/upload-artifact@v4

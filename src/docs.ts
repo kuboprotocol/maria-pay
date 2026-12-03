@@ -184,6 +184,9 @@ func VerifySignature(rawBody []byte, signatureFromHeader string) bool {
     ['saldo', 'Saldo', `
       <p><span class="m get">GET</span> <code>/v1/merchant/balance</code>. Valor bruto recebido, taxas, reembolsos, saldo líquido e cobranças pendentes. O saldo é <code>net = gross - fees - refunded</code>: um reembolso sai do saldo pelo valor total, e a taxa da venda reembolsada continua cobrada.</p>
       ${code('json', `{ "data": { "paidCount": 2, "gross": 12000, "fees": ${FEES.pix * 2 + FEES.boleto}, "refundedCount": 1, "refunded": 1000, "net": ${12000 - FEES.pix * 2 - FEES.boleto - 1000}, "pendingCount": 3, "pendingAmount": 25000 }, "error": null }`)}`],
+    ['caixinhas', 'Caixinhas', `
+      <p>Uma conta pode ter até <b>10 caixinhas</b>, uma por negócio (ex.: uma loja e um app). Cada caixinha tem as próprias chaves de API, webhooks, cobranças, saldo e extrato: o dinheiro de uma cobrança entra na caixinha da chave que a criou. Crie, renomeie e mova dinheiro entre caixinhas no app (<code>/app</code>, aba Caixinhas).</p>
+      <p><span class="m get">GET</span> <code>/v1/caixinha</code>: a caixinha desta chave (<code>id</code>, <code>name</code>, <code>accountId</code>, saldo). Toda cobrança da v1 traz <code>caixinhaId</code>, e todo webhook traz <code>data.caixinha</code> com <code>id</code>, <code>name</code> e <code>accountId</code>. No saldo, <code>transfersIn</code> e <code>transfersOut</code> mostram o que foi movido entre caixinhas (<code>net</code> já considera os dois).</p>`],
     ['v2', 'API v2: visão geral', `
       <p class="lead">A v2 reúne catálogo, clientes, cupons, checkout pronto, links de pagamento e checkout transparente. Usa a mesma chave da v1 e responde sempre em <code>{ "data": ..., "success": true, "error": null }</code>.</p>
       ${code('bash', `curl ${B}/v2/products/list -H "Authorization: Bearer sp_test_..."`)}

@@ -62,6 +62,7 @@
   <nav class="side" aria-label="Menu">
     <div class="brand"><img src="/app/icons/icon-192.png" alt="" width="40" height="40"><span>Dona Maria Pay</span></div>
     <a href="#/inicio" data-tab="inicio"><svg viewBox="0 0 24 24"><path d="M4 11.5 12 5l8 6.5V19a1 1 0 0 1-1 1h-4.5v-5h-5v5H5a1 1 0 0 1-1-1z"/></svg><span>Início</span></a>
+    <a href="#/caixinhas" data-tab="caixinhas"><svg viewBox="0 0 24 24"><rect x="3.5" y="8" width="17" height="11.5" rx="2"/><path d="M7 8V6.5A1.5 1.5 0 0 1 8.5 5h7A1.5 1.5 0 0 1 17 6.5V8M10 13h4"/></svg><span>Caixinhas</span></a>
     <a href="#/cobrancas" data-tab="cobrancas"><svg viewBox="0 0 24 24"><rect x="3.5" y="5.5" width="17" height="13" rx="2"/><path d="M3.5 10h17M7 15h4"/></svg><span>Cobranças</span></a>
     <a href="#/links" data-tab="links"><svg viewBox="0 0 24 24"><path d="M10 14a4 4 0 0 0 5.66 0l3-3a4 4 0 0 0-5.66-5.66l-1 1"/><path d="M14 10a4 4 0 0 0-5.66 0l-3 3a4 4 0 0 0 5.66 5.66l1-1"/></svg><span>Links</span></a>
     <a href="#/integracao" data-tab="integracao"><svg viewBox="0 0 24 24"><path d="m8.5 8-4 4 4 4M15.5 8l4 4-4 4"/></svg><span>Integração</span></a>
@@ -69,7 +70,7 @@
   </nav>
   <div class="main">
     <header class="top">
-      <div class="top-l"><img class="top-logo" src="/app/icons/icon-192.png" alt="" width="36" height="36"><strong id="store-name"></strong></div>
+      <div class="top-l"><img class="top-logo" src="/app/icons/icon-192.png" alt="" width="36" height="36"><button type="button" class="cx-switch" id="cx-switch" title="Trocar de caixinha"><span class="cx-label">Caixinha</span><strong id="store-name"></strong><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m7 10 5 5 5-5"/></svg></button></div>
       <span class="pill test" title="Nenhum dinheiro real é movimentado no modo de teste">Modo de teste</span>
     </header>
     <main id="view" tabindex="-1"></main>

@@ -167,3 +167,17 @@ dl.kv dt{color:var(--mut)} dl.kv dd{text-align:right;font-variant-numeric:tabula
 .toast.on{opacity:1;transform:translateX(-50%) translateY(0)}
 @media (min-width:880px){.toast{bottom:32px}}
 .skeleton{height:120px;border-radius:var(--r);background:var(--panel);border:1px solid var(--line);animation:pulse 1.4s ease-in-out infinite}
+
+/* Caixinhas */
+.cx-switch{display:flex;align-items:center;gap:6px;min-width:0;background:none;border:0;padding:4px 6px;margin:-4px -6px;border-radius:12px;color:inherit;cursor:pointer;text-align:left}
+.cx-switch:hover{background:rgba(43,29,23,.05)}
+.cx-switch .cx-label{display:none}
+.cx-switch strong{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-family:var(--display);font-size:20px;font-weight:600}
+.cx-switch svg{flex:none;width:18px;height:18px;fill:none;stroke:currentColor;stroke-width:2;color:var(--mut)}
+.cx-switch.solo svg{display:none}
+.cx-dot{flex:none;width:38px;height:38px;border-radius:12px;display:grid;place-items:center;background:var(--acc-tint);color:var(--acc);font-weight:700;font-size:15px;overflow:hidden}
+.cx-dot img{width:100%;height:100%;object-fit:cover}
+.cx-open{font-size:11px;font-weight:600;color:var(--acc);text-transform:uppercase;letter-spacing:.04em}
+.amt.neg{color:#9b2c2c}
+.amt.pos{color:#2f6b3a}
+@media (min-width:880px){.cx-switch .cx-label{display:inline;color:var(--mut);font-size:14px}}
