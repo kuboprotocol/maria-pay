@@ -2,7 +2,7 @@ import { timingSafeEqual } from 'node:crypto';
 import type { Context, Hono } from 'hono';
 import { z } from 'zod';
 import { HttpError } from '../errors.js';
-import { feeFor } from '../fees.js';
+import { feeFor, feeTierOf } from '../fees.js';
 import { newId, rand, type Mode } from '../ids.js';
 import { isTaxId } from '../validate.js';
 import type { Charge, Store } from '../store.js';
@@ -65,6 +65,7 @@ export async function createRoutedPix(d: RouterDeps, o: RoutedPixInput): Promise
   if (!base || !d.pspWebhookToken) throw new HttpError(500, 'Roteador Pix ligado sem PUBLIC_URL e PSP_WEBHOOK_TOKEN');
   const id = newId('pix_char');
   const reference = rand(32);
+  const fee = feeFor('pix', await feeTierOf(d.store, o.merchantId));
   let routed: RoutedCharge | null;
   try {
     routed = await d.router.createCharge(o.merchantId, o.mode, {
@@ -72,7 +73,7 @@ export async function createRoutedPix(d: RouterDeps, o: RoutedPixInput): Promise
       payer: o.customer ?? undefined, split: o.split,
       returnUrl: `${base}/pay/${id}/retorno`,
       webhookUrl: `${base}/psp/infinitepay/${d.pspWebhookToken}`,
-      platformFeeCents: feeFor('pix'),
+      platformFeeCents: fee,
     }, o.needs, o.allowHostedFallback);
   } catch (e) { routerHttpError(e); }
   if (!routed) return null;
@@ -81,7 +82,7 @@ export async function createRoutedPix(d: RouterDeps, o: RoutedPixInput): Promise
     id, merchantId: o.merchantId, mode: o.mode, kind: 'pix', provider: routed.provider, txid: reference,
     // a taxa da Dona Maria Pay continua registrada, mas na InfinitePay/conta própria Woovi o dinheiro cai direto na loja:
     // a taxa precisa ser cobrada à parte (só a subconta Woovi retém na hora). Ver docs/PIX-ROUTER.md.
-    amount: o.amount, fee: feeFor('pix'), description: o.description ?? null, status: 'PENDING', brCode: routed.brCode ?? '', boleto: null,
+    amount: o.amount, fee, description: o.description ?? null, status: 'PENDING', brCode: routed.brCode ?? '', boleto: null,
     customer: o.customer ?? null, metadata: null, endToEndId: null,
     expiresAt: new Date(now.getTime() + o.expiresIn * 1000), paidAt: null, createdAt: now,
     ...o.charge,

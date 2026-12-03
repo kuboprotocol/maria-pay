@@ -127,7 +127,7 @@ export const TOOLS: ToolDef[] = [
   // ===== Pix (v2, checkout transparente) =====
   {
     name: 'create_pix_charge', title: 'Criar cobrança Pix', toolset: 'pix', permission: 'TRANSPARENT:CREATE', annotations: CREATE,
-    description: 'Cria uma cobrança Pix (QR Code de uso único, confirmação automática e webhook `transparent.completed`). Devolve `brCode` (copia e cola), `url` (página de pagamento) e `id` (pix_char_...). Taxa de R$ 0,50 só quando pago. / Creates a single-use Pix charge; returns `brCode`, payment `url` and `id`.',
+    description: 'Cria uma cobrança Pix (QR Code de uso único, confirmação automática e webhook `transparent.completed`). Devolve `brCode` (copia e cola), `url` (página de pagamento) e `id` (pix_char_...). Taxa de R$ 0,49 só quando pago (R$ 0,25 para desenvolvedores com API key própria). / Creates a single-use Pix charge; returns `brCode`, payment `url` and `id`.',
     input: {
       amount: cents(100, 'Valor'),
       description: z.string().max(500).optional().describe('Descrição que o pagador vê. / Description shown to the payer.'),
@@ -383,7 +383,7 @@ export const TOOLS: ToolDef[] = [
   },
   {
     name: 'get_fee_table', title: 'Tabela de taxas', toolset: 'account', permission: null, annotations: READ,
-    description: 'Taxas da Dona Maria Pay por forma de pagamento (cobradas só quando pago). / Fee table (charged only when paid).',
+    description: 'Taxas da Dona Maria Pay por forma de pagamento (cobradas só quando pago): fee = Donas/plataforma, developerFee = desenvolvedores com API key própria. / Fee table (charged only when paid): fee = platform tier, developerFee = developer tier.',
     input: {},
     request: () => ({ method: 'GET', path: '/fees' }),
   },

@@ -155,7 +155,7 @@ console.log('✔ Woovi: x-webhook-signature (RSA-SHA256, base64) conferida sobre
 
 // ---------- Pix ----------
 const pix = await sp.pix.create({ amount: 1000, description: 'Plano VERTAL', customer, expiresIn: 3600 });
-assert.equal(pix.status, 'PENDING'); assert.equal(pix.fee, 50); assert.equal(pix.netAmount, 950); // taxa da Dona Maria Pay não muda
+assert.equal(pix.status, 'PENDING'); assert.equal(pix.fee, 49); assert.equal(pix.netAmount, 951); // taxa da Dona Maria Pay não muda
 assert.ok(isValidBrCode(pix.brCode!));
 const created = reqs.at(-1)!;
 assert.deepEqual([created.method, created.path], ['POST', '/api/v1/charge?return_existing=true']);

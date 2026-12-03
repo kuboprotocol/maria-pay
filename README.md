@@ -15,13 +15,21 @@ const pix = await sp.pix.create({ amount: 1990, description: 'Plano Pro' }); // 
 
 ## 💰 Taxas
 
-| Método | Taxa | Quando cobra |
-|---|---|---|
-| Pix | **R$ 0,50** | só se pago |
-| Cartão (link InfinitePay) | **taxa da InfinitePay + 40%** (à vista 5,88%) | só se pago |
-| Boleto (e cada parcela do carnê) | **R$ 3,49** | só se pago |
+Duas faixas por lojista (`sp_merchants.fee_tier`): **Donas / plataforma** (lojas da própria plataforma: Donas e Dona Maria Pix, Splittpeças, apps da Vertal) paga a taxa cheia; **desenvolvedores via API key** (cadastro pelo app, com a própria chave) têm 50% de desconto na parte da Vertal.
 
-Taxa fixa por transação paga, sem mensalidade. A taxa já vem em cada cobrança (`fee` e `netAmount`) e no saldo (`GET /v1/merchant/balance`). Dá para ajustar com `FEE_PIX_CENTS` e `FEE_BOLETO_CENTS`.
+| Método | Provedor | Donas / plataforma | Desenvolvedores via API key | Quando cobra |
+|---|---|---|---|---|
+| Pix | InfinitePay | **R$ 0,49** | **R$ 0,25** | só se pago |
+| Boleto (e cada parcela do carnê) | Woovi | **R$ 3,49** | **R$ 3,49** (sem desconto*) | só se pago |
+| Cartão de crédito 1x a 12x (link InfinitePay) | InfinitePay | **taxa InfinitePay + 40%** (à vista 5,88%) | **taxa InfinitePay + 20%** (à vista 5,04%) | só se pago |
+
+Em R$ 100,00: Pix rende R$ 99,51 / R$ 99,75; boleto R$ 96,51 / R$ 96,51; cartão à vista R$ 94,12 / R$ 94,96. Sem débito (o Checkout da InfinitePay não aceita).
+
+Arredondamento: Pix com desconto = metade de R$ 0,49 arredondada para cima no meio centavo (R$ 0,245 → R$ 0,25). Cartão: taxa em centavos arredondada para cima. \*Boleto: o código não conhece o custo do boleto na Woovi, então não há margem para descontar; com `FEE_BOLETO_COST_CENTS` definido, a faixa developer paga custo + metade da margem.
+
+Faixa: cadastro pelo app (`/app/api/signup`, Entrar com Google/GitMoon) = `developer`; `POST /admin/merchants` e `npm run create-key` = `platform` (padrão; aceitam `feeTier` / `--fee-tier`). Lojistas que já existiam antes da migração `sql/008_fee_tier.sql` ficam `platform`. Trocar: `PATCH /admin/merchants/:id { "feeTier": "developer" }`.
+
+Sem mensalidade. A taxa já vem em cada cobrança (`fee` e `netAmount`) e no saldo (`GET /v1/merchant/balance`), na faixa do lojista. Dá para ajustar com `FEE_PIX_CENTS`, `FEE_BOLETO_CENTS` e `FEE_CARD_MARKUP`.
 
 ---
 

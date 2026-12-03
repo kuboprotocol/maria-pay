@@ -136,7 +136,8 @@ export function mountWebApp(app: Hono<any>, d: Deps) {
     if (await store.findUserByEmail(b.data.email)) return err(c, 409, 'Já existe uma conta com este e-mail. Entre com sua senha.');
     const merchantId = newId('mer');
     const passwordHash = await hashPassword(b.data.password);
-    await store.createMerchant({ id: merchantId, name: b.data.name, webhookUrl: null, webhookSecret: generateWebhookSecret() });
+    // cadastro aberto pelo app = desenvolvedor com a própria API key: faixa 'developer' (50% off na parte Vertal, fees.ts)
+    await store.createMerchant({ id: merchantId, name: b.data.name, webhookUrl: null, webhookSecret: generateWebhookSecret(), feeTier: 'developer' });
     const userId = newId('usr');
     try {
       await store.createUser({ id: userId, merchantId, email: b.data.email, passwordHash, taxId: digits(b.data.taxId), createdAt: new Date(), lastLoginAt: null });
@@ -315,7 +316,7 @@ a{display:inline-block;background:#B4532A;color:#fff;text-decoration:none;font-w
     const base = ident.name && ident.name.length >= 2 ? ident.name : ident.email.split('@')[0];
     const name = (base.length >= 2 ? base : 'Minha loja').slice(0, 120);
     const merchantId = newId('mer');
-    await store.createMerchant({ id: merchantId, name, webhookUrl: null, webhookSecret: generateWebhookSecret() });
+    await store.createMerchant({ id: merchantId, name, webhookUrl: null, webhookSecret: generateWebhookSecret(), feeTier: 'developer' });
     const user: MerchantUser = { id: newId('usr'), merchantId, email: ident.email, passwordHash: null, taxId: null, createdAt: new Date(), lastLoginAt: new Date() };
     try { await store.createUser(user); }
     catch (e) { if ((e as any)?.code === '23505') return { error: 'email_em_uso' }; throw e; }
@@ -369,7 +370,7 @@ a{display:inline-block;background:#B4532A;color:#fff;text-decoration:none;font-w
     const ids = await store.listIdentities(u.id);
     return okj(c, {
       csrf: s.csrf, mode: s.mode,
-      merchant: { id: m.id, name: m.name, taxId: u.taxId, liveEnabled: false },
+      merchant: { id: m.id, name: m.name, taxId: u.taxId, liveEnabled: false, feeTier: m.feeTier === 'developer' ? 'developer' : 'platform' },
       user: {
         id: u.id, email: u.email, createdAt: u.createdAt.toISOString(), hasPassword: !!u.passwordHash,
         logins: ids.map(i => ({ provider: i.provider, email: i.email, createdAt: i.createdAt.toISOString() })),

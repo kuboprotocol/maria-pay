@@ -123,7 +123,7 @@ await assert.rejects(sp.pix.create({ amount: 1000 }), /exige nome e CPF\/CNPJ do
 await assert.rejects(sp.pix.create({ amount: 300, customer }), /valor mínimo do Pix é R\$ 5,00/);
 assert.equal(reqs.length, 0); // validado antes de chamar a Cora
 const pix = await sp.pix.create({ amount: 1000, description: 'Plano VERTAL', customer, expiresIn: 3600 });
-assert.equal(pix.status, 'PENDING'); assert.equal(pix.fee, 50); assert.equal(pix.netAmount, 950); // taxa da Dona Maria Pay não muda
+assert.equal(pix.status, 'PENDING'); assert.equal(pix.fee, 49); assert.equal(pix.netAmount, 951); // taxa da Dona Maria Pay não muda
 assert.ok(isValidBrCode(pix.brCode!));
 const created = reqs.at(-1)!;
 assert.equal(created.path, '/v2/invoices');

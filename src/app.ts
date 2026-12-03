@@ -8,7 +8,7 @@ import { assetPaths, homePage, manifest, readAsset } from './brand.js';
 import { checkoutPage } from './checkout.js';
 import { docsPage } from './docs.js';
 import { config } from './config.js';
-import { FEES, feeFor, feeTable, cardFeeFor, isCardCapture, type ChargeKind } from './fees.js';
+import { FEES, feeFor, feeTable, feeTierOf, cardFeeFor, isCardCapture, type ChargeKind } from './fees.js';
 import { generateWebhookSecret, hashKey, modeOfKey, newId, rand, type Mode } from './ids.js';
 import { efiBoletoProvider, efiResolveNotification } from './providers/boleto-efi.js';
 import { testBoletoProvider } from './providers/boleto-test.js';
@@ -219,8 +219,11 @@ export function createApp(baseStore: Store, opts: AppOptions = {}) {
 
   async function markPaid(ch: Charge, endToEndId?: string, st?: { captureMethod?: string; installments?: number; amountCents?: number } | null) {
     if (ch.status === 'PAID') return ch;
-    // Pago no cartão pelo link da InfinitePay: taxa = taxa InfinitePay das parcelas + 40% (fees.ts), sobre o valor da venda.
-    const fee = isCardCapture(st?.captureMethod) ? cardFeeFor(st?.amountCents ?? ch.amount, st?.installments ?? 1) : undefined;
+    // Pago no cartão pelo link da InfinitePay: taxa = taxa InfinitePay das parcelas + margem da faixa do lojista
+    // (40% plataforma, 20% desenvolvedor; fees.ts), sobre o valor da venda.
+    const fee = isCardCapture(st?.captureMethod)
+      ? cardFeeFor(st?.amountCents ?? ch.amount, st?.installments ?? 1, await feeTierOf(store, ch.merchantId))
+      : undefined;
     const u = await store.updateCharge(ch.id, { status: 'PAID', paidAt: new Date(), endToEndId: endToEndId ?? null, ...(fee != null ? { fee } : {}) });
     // Pixel (desligado por padrão): pagamento confirmado pelo webhook/consulta do PSP, do lado do servidor.
     pixel.track('Purchase', { merchantId: u.merchantId, eventId: `pay_${u.id}`, valueCents: u.amount, paymentMethod: u.kind, status: u.mode, contentType: 'charge' });
@@ -438,7 +441,7 @@ export function createApp(baseStore: Store, opts: AppOptions = {}) {
     const now = new Date();
     const ch: Charge = {
       id: newId('pix_char'), merchantId: c.get('merchantId'), mode, kind: 'pix', provider: provider.name, txid,
-      amount: b.amount, fee: feeFor('pix'), description: b.description ?? null, status: 'PENDING', brCode, boleto: null,
+      amount: b.amount, fee: feeFor('pix', await feeTierOf(store, c.get('merchantId'))), description: b.description ?? null, status: 'PENDING', brCode, boleto: null,
       customer: b.customer ?? null, metadata: b.metadata ?? null, endToEndId: null,
       expiresAt: new Date(now.getTime() + b.expiresIn * 1000), paidAt: null, createdAt: now,
     };
@@ -478,7 +481,7 @@ export function createApp(baseStore: Store, opts: AppOptions = {}) {
     expires.setDate(expires.getDate() + config.boletoGraceDays);
     const ch: Charge = {
       id, merchantId: c.get('merchantId'), mode, kind: 'boleto', provider: providerName as string, txid: `b${rand(24)}`,
-      amount: r.amount, fee: feeFor('boleto'), description: b.description, status: 'PENDING', brCode,
+      amount: r.amount, fee: feeFor('boleto', await feeTierOf(store, c.get('merchantId'))), description: b.description, status: 'PENDING', brCode,
       boleto: {
         providerChargeId: r.providerChargeId, barcode: r.barcode, digitableLine: r.digitableLine, dueDate: r.dueDate,
         pdfUrl: r.pdfUrl ?? (provider?.getPdf ? `${baseUrl()}/pay/${id}/boleto.pdf` : `${baseUrl()}/pay/${id}`), installment: extra.installment ?? null, installments: extra.installments ?? null, carnetId: extra.carnetId ?? null,

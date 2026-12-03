@@ -1,5 +1,5 @@
 import postgres from 'postgres';
-import type { ChargeKind } from './fees.js';
+import { tierOrDefault, type ChargeKind, type FeeTier } from './fees.js';
 import type { Mode } from './ids.js';
 
 export type ChargeStatus = 'PENDING' | 'PAID' | 'EXPIRED' | 'CANCELLED' | 'REFUNDED';
@@ -214,7 +214,8 @@ export class PgRepo<T extends { id: string }> implements Repo<T> {
   async remove(id: string) { await this.sql`delete from ${this.sql(this.s.table)} where id = ${id}`; }
 }
 
-export interface Merchant { id: string; name: string; webhookUrl: string | null; webhookSecret: string | null }
+/** feeTier: faixa de taxa (src/fees.ts). Ausente = 'platform' (taxa cheia). */
+export interface Merchant { id: string; name: string; webhookUrl: string | null; webhookSecret: string | null; feeTier?: FeeTier }
 /** permissions: null = todas (chaves antigas) */
 export interface ApiKeyRecord { id: string; merchantId: string; mode: Mode; permissions?: string[] | null }
 /** Chave como aparece no app do lojista (nunca a chave em si: só o prefixo) */
@@ -276,6 +277,7 @@ export interface Store {
   getMerchant(id: string): Promise<Merchant | null>;
   updateMerchantWebhook(id: string, url: string | null, secret: string): Promise<void>;
   updateMerchantName(id: string, name: string): Promise<void>;
+  updateMerchantFeeTier(id: string, tier: FeeTier): Promise<void>;
   createCharge(c: Charge): Promise<void>;
   getCharge(id: string, merchantId: string): Promise<Charge | null>;
   getChargePublic(id: string): Promise<Charge | null>;
@@ -326,7 +328,7 @@ export class MemoryStore implements Store {
   webhooks = new MemoryRepo<WebhookRecord>();
 
   async findApiKey(h: string) { return this.keys.get(h) ?? null; }
-  async createMerchant(m: Merchant) { this.merchants.set(m.id, { ...m }); }
+  async createMerchant(m: Merchant) { this.merchants.set(m.id, { ...m, feeTier: tierOrDefault(m.feeTier) }); }
   keyInfo = new Map<string, ApiKeyInfo & { merchantId: string; hash: string }>();
   users = new Map<string, MerchantUser>();
   sessions = new Map<string, AppSession>();
@@ -389,6 +391,7 @@ export class MemoryStore implements Store {
     const m = this.merchants.get(id); if (m) { m.webhookUrl = url; m.webhookSecret = secret; }
   }
   async updateMerchantName(id: string, name: string) { const m = this.merchants.get(id); if (m) m.name = name; }
+  async updateMerchantFeeTier(id: string, tier: FeeTier) { const m = this.merchants.get(id); if (m) m.feeTier = tier; }
   async createCharge(c: Charge) { this.charges.set(c.id, structuredClone({ origin: 'v1' as const, discount: 0, updatedAt: c.createdAt, ...c })); }
   async getCharge(id: string, merchantId: string) {
     const c = this.charges.get(id); return c && c.merchantId === merchantId ? structuredClone(c) : null;
@@ -495,7 +498,7 @@ export class PgStore implements Store {
     return { id: r.id, merchantId: r.merchant_id, mode: r.mode, permissions: r.permissions ?? null };
   }
   async createMerchant(m: Merchant) {
-    await this.sql`insert into sp_merchants (id, name, webhook_url, webhook_secret) values (${m.id}, ${m.name}, ${m.webhookUrl}, ${m.webhookSecret})`;
+    await this.sql`insert into sp_merchants (id, name, webhook_url, webhook_secret, fee_tier) values (${m.id}, ${m.name}, ${m.webhookUrl}, ${m.webhookSecret}, ${tierOrDefault(m.feeTier)})`;
   }
   async createApiKey(k: ApiKeyRecord & { hash: string; prefix: string; label?: string | null }) {
     if (k.label) {
@@ -578,13 +581,16 @@ export class PgStore implements Store {
   }
   async getMerchant(id: string) {
     const [r] = await this.sql`select * from sp_merchants where id = ${id}`;
-    return r ? { id: r.id, name: r.name, webhookUrl: r.webhook_url, webhookSecret: r.webhook_secret } : null;
+    return r ? { id: r.id, name: r.name, webhookUrl: r.webhook_url, webhookSecret: r.webhook_secret, feeTier: tierOrDefault(r.fee_tier) } : null;
   }
   async updateMerchantWebhook(id: string, url: string | null, secret: string) {
     await this.sql`update sp_merchants set webhook_url = ${url}, webhook_secret = ${secret} where id = ${id}`;
   }
   async updateMerchantName(id: string, name: string) {
     await this.sql`update sp_merchants set name = ${name} where id = ${id}`;
+  }
+  async updateMerchantFeeTier(id: string, tier: FeeTier) {
+    await this.sql`update sp_merchants set fee_tier = ${tier} where id = ${id}`;
   }
   async createCharge(c: Charge) {
     await this.sql`insert into sp_charges (id, merchant_id, mode, kind, provider, txid, amount, fee, description, status, br_code, boleto, customer, metadata, expires_at,

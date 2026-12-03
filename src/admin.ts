@@ -4,6 +4,7 @@ import { z } from 'zod';
 import { generateApiKey, generateWebhookSecret, hashKey, newId, type Mode } from './ids.js';
 import { PERMISSIONS, parsePermissions } from './permissions.js';
 import type { Store } from './store.js';
+import { tierOrDefault } from './fees.js';
 
 /** Rotas internas da plataforma (onboarding de lojistas). Protegidas por ADMIN_TOKEN. */
 export function adminRoutes(store: Store, adminToken: string) {
@@ -25,24 +26,29 @@ export function adminRoutes(store: Store, adminToken: string) {
   // Lista as permissões que uma chave pode receber
   app.get('/permissions', c => c.json({ data: PERMISSIONS, error: null }));
 
-  // Cria lojista + chaves de teste e produção (as chaves só aparecem nesta resposta)
+  // Cria lojista + chaves de teste e produção (as chaves só aparecem nesta resposta).
+  // Lojista criado pelo admin (Donas / Dona Maria Pix, Splittpeças, apps da Vertal) = faixa 'platform' (taxa cheia),
+  // salvo "feeTier": "developer" no corpo.
   app.post('/merchants', async c => {
-    const b = z.object({ name: z.string().min(2).max(120), live: z.boolean().default(true) }).safeParse(await c.req.json().catch(() => ({})));
+    const b = z.object({ name: z.string().min(2).max(120), live: z.boolean().default(true), feeTier: z.enum(['platform', 'developer']).default('platform') })
+      .safeParse(await c.req.json().catch(() => ({})));
     if (!b.success) return c.json({ data: null, error: 'Envie { "name": "..." }' }, 400);
     const merchantId = newId('mer');
-    await store.createMerchant({ id: merchantId, name: b.data.name, webhookUrl: null, webhookSecret: generateWebhookSecret() });
+    await store.createMerchant({ id: merchantId, name: b.data.name, webhookUrl: null, webhookSecret: generateWebhookSecret(), feeTier: b.data.feeTier });
     const keys = { test: await issue(merchantId, 'test'), ...(b.data.live ? { live: await issue(merchantId, 'live') } : {}) };
-    return c.json({ data: { merchantId, name: b.data.name, apiKeys: keys, warning: 'Guarde as chaves agora: elas não serão exibidas de novo.' }, error: null }, 201);
+    return c.json({ data: { merchantId, name: b.data.name, feeTier: b.data.feeTier, apiKeys: keys, warning: 'Guarde as chaves agora: elas não serão exibidas de novo.' }, error: null }, 201);
   });
 
-  // Renomeia lojista
+  // Renomeia lojista e/ou troca a faixa de taxa: { "name"?: "...", "feeTier"?: "platform" | "developer" }
   app.patch('/merchants/:id', async c => {
-    const b = z.object({ name: z.string().min(2).max(120) }).safeParse(await c.req.json().catch(() => ({})));
-    if (!b.success) return c.json({ data: null, error: 'Envie { "name": "..." }' }, 400);
+    const b = z.object({ name: z.string().min(2).max(120).optional(), feeTier: z.enum(['platform', 'developer']).optional() })
+      .refine(v => v.name !== undefined || v.feeTier !== undefined).safeParse(await c.req.json().catch(() => ({})));
+    if (!b.success) return c.json({ data: null, error: 'Envie { "name": "..." } e/ou { "feeTier": "platform" | "developer" }' }, 400);
     const m = await store.getMerchant(c.req.param('id'));
     if (!m) return c.json({ data: null, error: 'Lojista não encontrado' }, 404);
-    await store.updateMerchantName(m.id, b.data.name);
-    return c.json({ data: { merchantId: m.id, name: b.data.name }, error: null });
+    if (b.data.name !== undefined) await store.updateMerchantName(m.id, b.data.name);
+    if (b.data.feeTier !== undefined) await store.updateMerchantFeeTier(m.id, b.data.feeTier);
+    return c.json({ data: { merchantId: m.id, name: b.data.name ?? m.name, feeTier: b.data.feeTier ?? tierOrDefault(m.feeTier) }, error: null });
   });
 
   // Emite uma nova chave para lojista existente.

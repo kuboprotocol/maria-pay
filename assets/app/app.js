@@ -588,8 +588,9 @@
         <dt>ID da loja</dt><dd class="mono">${esc(m.id)}</dd>
       </dl></div>
       <h3 class="sec">Taxas</h3>
-      <div class="card"><dl class="kv" data-fees><dt>Pix</dt><dd>${brl(50)} por pagamento</dd><dt>Boleto</dt><dd>${brl(349)} por boleto pago</dd><dt>Cartão à vista</dt><dd>5,88% por venda</dd></dl>
-        <p class="fine" style="margin-top:12px">Sem mensalidade. A taxa só é cobrada quando o pagamento entra.</p></div>
+      <div class="card"><p class="fine" style="margin-bottom:10px">Sua faixa: <b>${m.feeTier === 'developer' ? 'Desenvolvedor (API key própria, 50% off na parte Vertal)' : 'Plataforma (taxa cheia)'}</b></p>
+        <dl class="kv" data-fees><dt>Pix</dt><dd>${brl(m.feeTier === 'developer' ? 25 : 49)} por pagamento</dd><dt>Boleto</dt><dd>${brl(349)} por boleto pago</dd><dt>Cartão à vista</dt><dd>${m.feeTier === 'developer' ? '5,04%' : '5,88%'} por venda</dd></dl>
+        <p class="fine" style="margin-top:12px">Sem mensalidade. A taxa só é cobrada quando o pagamento entra. Entre parênteses: a outra faixa.</p></div>
       <div class="actions"><a class="btn" href="/docs" target="_blank" rel="noopener">Documentação</a><button class="btn danger" data-logout>Sair</button></div>
       <p class="fine" style="text-align:center;margin-top:28px">Dona Maria Pay · VERTAL COMPANY</p>`;
     // Taxas sempre da API (/fees): Pix, boleto e cartão de 1x a 12x
@@ -598,7 +599,11 @@
       el.innerHTML = j.data.map(f => {
         const label = f.method === 'pix' ? 'Pix' : f.method === 'boleto' ? 'Boleto' : f.installments === 1 ? 'Cartão à vista' : `Cartão ${f.installments}x`;
         const how = f.method === 'pix' ? 'por pagamento' : f.method === 'boleto' ? 'por boleto pago' : 'por venda';
-        return `<dt>${label}</dt><dd>${esc(f.feeFormatted)} ${how}</dd>`;
+        // taxa da faixa do lojista em destaque; a outra faixa entre parênteses
+        const dev = m.feeTier === 'developer';
+        const mine = dev ? (f.developerFeeFormatted || f.feeFormatted) : f.feeFormatted;
+        const other = dev ? `Plataforma ${f.feeFormatted}` : (f.developerFeeFormatted ? `API key própria ${f.developerFeeFormatted}` : '');
+        return `<dt>${label}</dt><dd><b>${esc(mine)}</b> ${how}${other ? ` <span class="muted">(${esc(other)})</span>` : ''}</dd>`;
       }).join('');
     }).catch(() => {});
     if ($('#tax-form')) bindForm($('#tax-form'), async v => {

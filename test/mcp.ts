@@ -116,16 +116,16 @@ assert.match(wh.id, /^webh_dev_/);
 assert.ok(wh.secret);
 assert.ok(JSON.parse(text(await mcp.callTool({ name: 'list_webhooks', arguments: {} }))).data.some((w: any) => w.id === wh.id));
 assert.ok(!(await mcp.callTool({ name: 'delete_webhook', arguments: { id: wh.id } })).isError);
-assert.equal(data(await mcp.callTool({ name: 'get_fee_table', arguments: {} }))[0].fee, 50);
+assert.equal(data(await mcp.callTool({ name: 'get_fee_table', arguments: {} }))[0].fee, 49);
 console.log('✔ Boleto, carnê, cancelamento, produto, checkout, link, cliente, cupom, webhooks e taxas por MCP');
 
 // ---------- recursos e prompts ----------
 const { resources } = await mcp.listResources();
 assert.deepEqual(resources.map(r => r.uri).sort(), ['mariapay://docs/guia', 'mariapay://docs/integracao', 'mariapay://fees', 'sniperpay://docs/guia', 'sniperpay://docs/integracao', 'sniperpay://fees']);
 const oldFees = await mcp.readResource({ uri: 'sniperpay://fees' }) as any; // endereço antigo, mesmo conteúdo
-assert.equal(oldFees.contents[0].uri, 'sniperpay://fees'); assert.equal(JSON.parse(oldFees.contents[0].text)[0].fee, 50);
+assert.equal(oldFees.contents[0].uri, 'sniperpay://fees'); assert.equal(JSON.parse(oldFees.contents[0].text)[0].fee, 49);
 const fees = await mcp.readResource({ uri: 'mariapay://fees' });
-assert.equal(JSON.parse((fees.contents[0] as any).text)[0].fee, 50);
+assert.equal(JSON.parse((fees.contents[0] as any).text)[0].fee, 49);
 assert.match((await mcp.readResource({ uri: 'mariapay://docs/guia' }) as any).contents[0].text, /transparents\/create/);
 const { prompts } = await mcp.listPrompts();
 assert.deepEqual(prompts.map(p => p.name).sort(), ['criar_cobranca_pix', 'integrar_mariapay', 'resumo_recebimentos']);

@@ -170,7 +170,7 @@ let pixId = '';
   r = await ana.post(`/app/api/charges/${pixId}/simulate-payment`);
   assert.equal(r.status, 200); assert.equal(r.body.data.status, 'PAID');
   b = await ana.get('/app/api/balance');
-  assert.equal(b.body.data.gross, 2500); assert.equal(b.body.data.fees, 50); assert.equal(b.body.data.net, 2450);
+  assert.equal(b.body.data.gross, 2500); assert.equal(b.body.data.fees, 25); assert.equal(b.body.data.net, 2475); // cadastro pelo app = faixa developer (Pix R$ 0,25)
   r = await ana.post(`/app/api/charges/${pixId}/refund`); // mesma regra da API: o reembolso sai do saldo líquido
   assert.equal(r.status, 400); assert.match(r.body.error, /Saldo insuficiente/);
   const p2 = await ana.post('/app/api/charges', { method: 'PIX', amount: 5000, description: 'Torta' });

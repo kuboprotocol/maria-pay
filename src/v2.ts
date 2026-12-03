@@ -8,7 +8,7 @@ import { addMonths } from './boleto.js';
 import { buildStaticBrCode } from './brcode.js';
 import { config, refundReturnsFee } from './config.js';
 import { HttpError } from './errors.js';
-import { feeFor } from './fees.js';
+import { feeFor, feeTierOf } from './fees.js';
 import { newId, rand, type Mode } from './ids.js';
 import { hasPermission, rateLimiter, type Permission } from './permissions.js';
 import type { BoletoAddress, BoletoProvider, PixProvider } from './providers/types.js';
@@ -325,7 +325,7 @@ export function createV2(d: V2Deps) {
     const now = new Date();
     const ch: Charge = {
       id: newId('pix_char'), merchantId: o.merchantId, mode: o.mode, kind: 'pix', provider: provider.name, txid, amount: o.amount,
-      fee: feeFor('pix'), description: description ?? null, status: 'PENDING', brCode, boleto: null, customer: cleanCustomer(o.customer),
+      fee: feeFor('pix', await feeTierOf(d.store, o.merchantId)), description: description ?? null, status: 'PENDING', brCode, boleto: null, customer: cleanCustomer(o.customer),
       metadata: o.metadata ?? null, endToEndId: null, expiresAt: new Date(now.getTime() + o.expiresIn * 1000), paidAt: null, createdAt: now,
       origin: o.origin, checkoutId: o.checkoutId ?? null, externalId: o.externalId ?? null, customerId: o.customerId ?? null,
       coupon: o.coupon ?? null, discount: o.discount ?? 0, utm: o.utm ?? null, extra: null, refund: null, updatedAt: now,
@@ -362,7 +362,7 @@ export function createV2(d: V2Deps) {
     const now = new Date();
     const ch: Charge = {
       id, merchantId: o.merchantId, mode: o.mode, kind: 'boleto', provider: provider.name, txid: `b${rand(24)}`, amount: r.amount,
-      fee: feeFor('boleto'), description, status: 'PENDING', brCode,
+      fee: feeFor('boleto', await feeTierOf(d.store, o.merchantId)), description, status: 'PENDING', brCode,
       boleto: {
         providerChargeId: r.providerChargeId, barcode: r.barcode, digitableLine: r.digitableLine, dueDate: r.dueDate,
         pdfUrl: r.pdfUrl ?? (provider.getPdf ? `${payUrl(id)}/boleto.pdf` : payUrl(id)), installment: null, installments: null, carnetId: null,

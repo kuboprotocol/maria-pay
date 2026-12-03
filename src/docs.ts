@@ -1,5 +1,5 @@
 import { brandHead } from './brand.js';
-import { FEES, INFINITEPAY_CARD_RATES, CARD_MARKUP, cardRate, cardFeeFor } from './fees.js';
+import { FEES, INFINITEPAY_CARD_RATES, CARD_MARKUP, cardMarkup, cardRate, cardFeeFor, feeFor, BOLETO_COST_CENTS } from './fees.js';
 import { webhookSignatureKey } from './webhooks.js';
 import { mcpSections } from './docs-mcp.js';
 const pctf = (r: number) => (r * 100).toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + '%';
@@ -25,19 +25,31 @@ pix.brCodeBase64  // QR Code PNG pronto para <img>
 pix.paymentUrl    // página de pagamento pronta para enviar ao cliente`)}
       <div class="note">Valores são sempre em <b>centavos</b>: R$ 19,90 = <code>1990</code>.</div>`],
     ['taxas', 'Taxas', `
-      <p>Taxa fixa por transação <b>paga</b>. Sem mensalidade, sem adesão e sem custo por cobrança criada, cancelada ou expirada.</p>
-      <div class="fees">
-        <div class="fee"><span>Pix</span><b>${brl(FEES.pix)}</b><small>por Pix recebido</small></div>
-        <div class="fee"><span>Boleto</span><b>${brl(FEES.boleto)}</b><small>por boleto pago (cada parcela do carnê)</small></div>
-        <div class="fee"><span>Cartão de crédito</span><b>${pctf(cardRate(1))}</b><small>à vista, pelo link de pagamento</small></div>
-      </div>
-      <h3>Cartão de crédito</h3>
-      <p>No cartão, a taxa é a da InfinitePay mais ${Math.round(CARD_MARKUP * 100)}% em cima dela, calculada sobre o valor da venda e cobrada só quando o pagamento confirma. Débito não é aceito no link de pagamento. Os juros do parcelamento podem ser repassados ao comprador.</p>
-      <table><thead><tr><th>Parcelas</th><th>Taxa InfinitePay</th><th>Taxa Dona Maria Pay</th><th>Em R$ 100,00</th></tr></thead><tbody>
-        ${Object.keys(INFINITEPAY_CARD_RATES).map(Number).map(n => `<tr><td>${n === 1 ? 'À vista' : n + 'x'}</td><td>${pctf(INFINITEPAY_CARD_RATES[n])}</td><td><b>${pctf(cardRate(n))}</b></td><td>${brl(cardFeeFor(10000, n))}</td></tr>`).join('')}
+      <p>Taxa por transação <b>paga</b>. Sem mensalidade, sem adesão e sem custo por cobrança criada, cancelada ou expirada. Há duas faixas:</p>
+      <ul>
+        <li><b>Donas / plataforma</b>: lojas da própria Dona Maria Pay (Donas e Dona Maria Pix, Splittpeças e apps da Vertal). Taxa cheia.</li>
+        <li><b>Desenvolvedores via API key</b>: quem se cadastra e integra com a própria chave. <b>50% de desconto na parte da Vertal.</b></li>
+      </ul>
+      <table><thead><tr><th>Forma</th><th>Provedor</th><th>Donas / plataforma</th><th>Desenvolvedores via API key</th></tr></thead><tbody>
+        <tr><td>Pix</td><td>InfinitePay</td><td><b>${brl(feeFor('pix', 'platform'))}</b> por Pix pago</td><td><b>${brl(feeFor('pix', 'developer'))}</b> por Pix pago</td></tr>
+        <tr><td>Boleto</td><td>Woovi</td><td><b>${brl(feeFor('boleto', 'platform'))}</b> por boleto pago (cada parcela do carnê)</td><td><b>${brl(feeFor('boleto', 'developer'))}</b> por boleto pago${feeFor('boleto', 'developer') === feeFor('boleto', 'platform') ? ' (sem desconto, veja abaixo)' : ''}</td></tr>
+        <tr><td>Cartão de crédito à vista</td><td>InfinitePay</td><td><b>${pctf(cardRate(1, 'platform'))}</b> (InfinitePay + ${Math.round(cardMarkup('platform') * 100)}%)</td><td><b>${pctf(cardRate(1, 'developer'))}</b> (InfinitePay + ${Math.round(cardMarkup('developer') * 100)}%)</td></tr>
       </tbody></table>
-      <p>Tabela completa também em <code>GET /v1/fees</code>. Taxas da InfinitePay conferidas em 03/12/2026 (plano em 1 dia útil, Visa, Mastercard, Elo e Amex).</p>
-      <p>A taxa aparece em cada cobrança (<code>fee</code> e <code>netAmount</code>) e no saldo (<code>GET /v1/merchant/balance</code>). Exemplo: um Pix de R$ 100,00 rende <b>${brl(10000 - FEES.pix)}</b> líquidos.</p>`],
+      <p>Arredondamento: o Pix com desconto é a metade de ${brl(FEES.pix)} arredondada para cima no meio centavo (R$ ${(FEES.pix / 200).toFixed(3).replace('.', ',')} → ${brl(feeFor('pix', 'developer'))}). ${BOLETO_COST_CENTS == null ? 'No boleto não há desconto: os ' + brl(FEES.boleto) + ' valem para as duas faixas.' : 'No boleto, o desconto vale só para a margem acima do custo da Woovi.'} No cartão, a taxa da InfinitePay não tem desconto; o desconto é na margem da Vertal (${Math.round(CARD_MARKUP * 100)}% → ${Math.round(cardMarkup('developer') * 100)}%).</p>
+      <h3>Cartão de crédito</h3>
+      <p>No cartão, a taxa é a da InfinitePay mais a margem da Vertal em cima dela, calculada sobre o valor da venda e cobrada só quando o pagamento confirma. Parcelado de 1x a 12x. Débito não é aceito no link de pagamento. Os juros do parcelamento podem ser repassados ao comprador.</p>
+      <table><thead><tr><th>Parcelas</th><th>Taxa InfinitePay</th><th>Donas / plataforma</th><th>Em R$ 100,00</th><th>Desenvolvedores</th><th>Em R$ 100,00</th></tr></thead><tbody>
+        ${Object.keys(INFINITEPAY_CARD_RATES).map(Number).map(n => `<tr><td>${n === 1 ? 'À vista' : n + 'x'}</td><td>${pctf(INFINITEPAY_CARD_RATES[n])}</td><td><b>${pctf(cardRate(n, 'platform'))}</b></td><td>${brl(cardFeeFor(10000, n, 'platform'))}</td><td><b>${pctf(cardRate(n, 'developer'))}</b></td><td>${brl(cardFeeFor(10000, n, 'developer'))}</td></tr>`).join('')}
+      </tbody></table>
+      <p>Tabela completa também em <code>GET /v1/fees</code> (<code>fee</code> = plataforma, <code>developerFee</code> = desenvolvedores). Taxas da InfinitePay conferidas em 03/12/2026 (plano em 1 dia útil, Visa, Mastercard, Elo e Amex).</p>
+      <h3>Exemplos com R$ 100,00</h3>
+      <table><thead><tr><th>Venda de R$ 100,00</th><th>Donas / plataforma: você recebe</th><th>Desenvolvedores: você recebe</th></tr></thead><tbody>
+        <tr><td>Pix</td><td>${brl(10000 - feeFor('pix', 'platform'))}</td><td>${brl(10000 - feeFor('pix', 'developer'))}</td></tr>
+        <tr><td>Boleto</td><td>${brl(10000 - feeFor('boleto', 'platform'))}</td><td>${brl(10000 - feeFor('boleto', 'developer'))}</td></tr>
+        <tr><td>Cartão à vista</td><td>${brl(10000 - cardFeeFor(10000, 1, 'platform'))}</td><td>${brl(10000 - cardFeeFor(10000, 1, 'developer'))}</td></tr>
+        <tr><td>Cartão 12x</td><td>${brl(10000 - cardFeeFor(10000, 12, 'platform'))}</td><td>${brl(10000 - cardFeeFor(10000, 12, 'developer'))}</td></tr>
+      </tbody></table>
+      <p>A taxa aparece em cada cobrança (<code>fee</code> e <code>netAmount</code>) e no saldo (<code>GET /v1/merchant/balance</code>), já na faixa da sua loja.</p>`],
     ['auth', 'Autenticação e ambientes', `
       <p>Envie a chave no header <code>Authorization</code>. Toda resposta segue o formato <code>{ "data": ..., "error": null }</code>.</p>
       ${code('bash', `curl ${B}/v1/pix/charges -H "Authorization: Bearer sp_test_..."`)}
