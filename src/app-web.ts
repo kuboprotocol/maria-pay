@@ -18,6 +18,7 @@ import {
   type OAuthIdentity, type OAuthProvider, type ProviderId,
 } from './oauth.js';
 import { isTaxId } from './validate.js';
+import { BOLETO_MIN_CENTS, BOLETO_MIN_MESSAGE } from './boleto.js';
 import { WEBHOOK_EVENTS } from './webhooks.js';
 
 interface Deps {
@@ -450,6 +451,7 @@ a{display:inline-block;background:#B4532A;color:#fff;text-decoration:none;font-w
     const { method, amount, description, dueDate, expiresIn } = b.data;
     const cu = b.data.customer;
     const hasCustomer = !!(cu?.name || cu?.taxId || cu?.email);
+    if (method === 'BOLETO' && amount < BOLETO_MIN_CENTS) return err(c, 400, `${BOLETO_MIN_MESSAGE}.`);
     if (method === 'BOLETO' && (!cu?.name || !cu?.taxId)) return err(c, 400, 'Boleto precisa do nome e do CPF ou CNPJ de quem vai pagar.');
     if (hasCustomer && (!cu?.name || !cu?.taxId)) return err(c, 400, 'Para identificar o pagador, informe nome e CPF ou CNPJ. Ou deixe os dois em branco.');
     if (cu?.taxId && !isTaxId(cu.taxId)) return err(c, 400, 'CPF ou CNPJ do pagador inválido.');
@@ -483,6 +485,7 @@ a{display:inline-block;background:#B4532A;color:#fff;text-decoration:none;font-w
       boleto: z.boolean().default(false),
     }));
     if (!b.ok) return err(c, 400, b.error);
+    if (b.data.boleto && b.data.amount < BOLETO_MIN_CENTS) return err(c, 400, `${BOLETO_MIN_MESSAGE}. Para valores menores, crie o link só com Pix.`);
     const s = sess(c);
     const p = await call(s, 'POST', '/v2/products/create', { externalId: `app_${rand(16)}`, name: b.data.name, price: b.data.amount });
     if (p.error) return relay(c, p);
@@ -543,6 +546,7 @@ function translate(msg: string): string {
     [/amount must be at least 100/i, 'O valor mínimo do Pix é R$ 1,00.'],
     [/Invalid taxId/i, 'CPF ou CNPJ inválido.'],
     [/BOLETO is not available/i, 'Boleto ainda não está disponível nesta conta.'],
+    [/Boleto a partir de R\$ 10,00/i, 'Boleto a partir de R$ 10,00.'],
     [/A webhook with this configuration already exists/i, 'Já existe um webhook com este endereço e estes eventos.'],
     [/Webhook secret must be at least/i, 'O segredo precisa de pelo menos 32 caracteres.'],
     [/Webhook not found/i, 'Webhook não encontrado.'],

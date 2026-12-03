@@ -157,6 +157,8 @@ let pixId = '';
   assert.equal((await store.getChargePublic(pixId))!.origin, 'transparent');
   r = await ana.post('/app/api/charges', { method: 'PIX', amount: 50 });
   assert.equal(r.status, 400); assert.match(r.body.error, /mínimo/);
+  r = await ana.post('/app/api/charges', { method: 'BOLETO', amount: 999, description: 'Pouco', customer: { name: 'Maria Silva', taxId: '529.982.247-25' } });
+  assert.equal(r.status, 400); assert.equal(r.body.error, 'Boleto a partir de R$ 10,00.');
   r = await ana.post('/app/api/charges', { method: 'BOLETO', amount: 15000, description: 'Encomenda' });
   assert.equal(r.status, 400); assert.match(r.body.error, /nome e do CPF/);
   r = await ana.post('/app/api/charges', { method: 'BOLETO', amount: 15000, description: 'Encomenda', customer: { name: 'Maria Silva', taxId: '529.982.247-25' } });
@@ -193,6 +195,11 @@ let pixId = '';
   r = await ana.get('/app/api/links');
   assert.equal(r.body.data.length, 1); assert.equal(r.body.data[0].name, 'Bolo inteiro'); assert.equal(r.body.data[0].amount, 8000);
   assert.equal((await ana.post('/app/api/links', { name: 'X', amount: 50 })).status, 400);
+  r = await ana.post('/app/api/links', { name: 'Brigadeiro', amount: 999, boleto: true });
+  assert.equal(r.status, 400); assert.match(r.body.error, /^Boleto a partir de R\$ 10,00/);
+  // formulário do app: mínimo do boleto e taxa lida de /fees, sem valor fixo errado
+  const js = (await ana.get('/app/app.js?v=1')).body as string;
+  assert.ok(js.includes('BOLETO_MIN = 1000') && js.includes("fetch('/fees'") && !js.includes('brl(50)') && !js.includes('R$ 3,00'));
   console.log('✔ Links de pagamento');
 }
 

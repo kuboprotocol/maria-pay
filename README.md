@@ -25,6 +25,8 @@ Duas faixas por lojista (`sp_merchants.fee_tier`): **Donas / plataforma** (lojas
 
 Em R$ 100,00: Pix rende R$ 99,51 / R$ 99,75; boleto R$ 94,75 / R$ 96,85; cartão à vista R$ 94,12 / R$ 94,96. Sem débito (o Checkout da InfinitePay não aceita).
 
+**Boleto a partir de R$ 10,00** (`1000` centavos) em todas as rotas: `/v1/boletos`, carnê (cada parcela), checkout, link de pagamento e checkout transparente (já com o cupom aplicado; no checkout com Pix e boleto, o boleto some da página se o cupom deixar o total abaixo de R$ 10,00). Abaixo disso: HTTP 400 `Boleto a partir de R$ 10,00`.
+
 Arredondamento: Pix com desconto = metade de R$ 0,49 arredondada para cima no meio centavo (R$ 0,245 → R$ 0,25). Cartão: taxa em centavos arredondada para cima. Boleto: valor fixo por faixa (custo Woovi R$ 2,99 por boleto pago).
 
 Faixa: cadastro pelo app (`/app/api/signup`, Entrar com Google/GitMoon) = `developer`; `POST /admin/merchants` e `npm run create-key` = `platform` (padrão; aceitam `feeTier` / `--fee-tier`). Lojistas que já existiam antes da migração `sql/008_fee_tier.sql` ficam `platform`. Trocar: `PATCH /admin/merchants/:id { "feeTier": "developer" }`.
@@ -106,7 +108,7 @@ npm test             # teste ponta a ponta (API + SDK + webhook assinado), Cora,
 
 Como funciona:
 - O token da Cora vale 24 h e fica em memória; é renovado sozinho (e de novo se a Cora responder 401).
-- A Cora exige nome e CPF/CNPJ do pagador também no Pix, e o valor mínimo é R$ 5,00 para Pix e boleto. Sem isso a API responde 400 com a mensagem.
+- A Cora exige nome e CPF/CNPJ do pagador também no Pix, e o valor mínimo do Pix é R$ 5,00. Boleto: a partir de R$ 10,00, como em toda a Dona Maria Pay. Sem isso a API responde 400 com a mensagem.
 - O aviso da Cora chega sem corpo e sem assinatura. Por isso a URL leva o `PSP_WEBHOOK_TOKEN` e a Dona Maria Pay sempre consulta a fatura (`GET /v2/invoices/:id`) antes de dar baixa. Um Pix pago depois de expirado também é baixado, porque o dinheiro entrou.
 - Cancelar uma cobrança cancela a fatura na Cora (a Cora cobra tarifa por cancelamento de boleto).
 - Carnê: uma fatura por parcela, com vencimento mês a mês.
@@ -136,7 +138,7 @@ Como funciona:
 Como funciona:
 - Token de 60 min em memória, com os escopos de Pix, webhook e cobrança; renovado sozinho e de novo se o Inter responder 401.
 - Pix: `PUT /pix/v2/cob/:txid` (txid de 32 caracteres). Nome e CPF/CNPJ do pagador são opcionais. Cancelar muda a cob para `REMOVIDA_PELO_USUARIO_RECEBEDOR`.
-- Boleto: `POST /cobranca/v3/cobrancas` com `BOLETO` e `PIX`. O Inter exige o **endereço do pagador** (CEP, rua, cidade e UF): envie `customer.address` em `/v1/boletos`, no checkout transparente, ou deixe no cadastro do cliente. Mínimo do Inter: R$ 2,50. A emissão é assíncrona: a Dona Maria Pay consulta algumas vezes até a linha digitável aparecer e, se ainda não veio, completa na próxima consulta. O PDF sai em `/pay/:id/boleto.pdf`.
+- Boleto: `POST /cobranca/v3/cobrancas` com `BOLETO` e `PIX`. O Inter exige o **endereço do pagador** (CEP, rua, cidade e UF): envie `customer.address` em `/v1/boletos`, no checkout transparente, ou deixe no cadastro do cliente. O Inter aceita a partir de R$ 2,50, mas a Dona Maria Pay só emite boleto a partir de R$ 10,00. A emissão é assíncrona: a Dona Maria Pay consulta algumas vezes até a linha digitável aparecer e, se ainda não veio, completa na próxima consulta. O PDF sai em `/pay/:id/boleto.pdf`.
 - Webhook sem assinatura: a URL leva o `PSP_WEBHOOK_TOKEN` e a Dona Maria Pay sempre consulta a cobrança no Inter antes de dar baixa. O `endToEndId` do Pix fica guardado na cobrança. Daí saem `charge.paid`, `checkout.completed` e `transparent.completed`.
 - **Reembolso:** devolução Pix (`PUT /pix/v2/pix/:e2eId/devolucao/:id`) do valor total; a taxa da venda não volta (`REFUND_RETURNS_FEE`). Boleto não tem reembolso. Prazo do Pix: 90 dias.
 - Com `INTER_ENV=sandbox`, `simulate-payment` também funciona com chave `sp_live_`: paga no sandbox do Inter (`/pix/v2/cob/pagar/:txid` e `/cobranca/v3/cobrancas/:id/pagar`) e confirma pela consulta.
@@ -159,7 +161,7 @@ Provedor temporário para testes reais enquanto o Inter não aprova a integraç�
 
 Como funciona:
 - Pix: `POST /api/v1/charge` com valor em centavos e `correlationID` = txid da Dona Maria Pay (32 caracteres). A Woovi exige no mínimo 5 minutos de expiração; um `expiresIn` menor vira 300 s no QR. Cliente opcional (nome + CPF/CNPJ ou e-mail). Cancelar exclui a cobrança (`DELETE /api/v1/charge/:id`).
-- Boleto: a mesma rota com `type: BOLETO`; o boleto já sai com QR Code Pix. A Woovi exige **endereço completo** do pagador (CEP, rua, número, bairro, cidade e UF). Multa em % e juros convertidos de % ao mês para % ao dia, em basis points. Carnê = uma cobrança por parcela. O boleto só funciona depois que a Woovi libera o recurso na conta (pedido ao suporte); a confirmação de boleto leva de 1 a 3 dias úteis.
+- Boleto: a mesma rota com `type: BOLETO`; o boleto já sai com QR Code Pix. A Woovi exige **endereço completo** do pagador (CEP, rua, número, bairro, cidade e UF). Multa em % e juros convertidos de % ao mês para % ao dia, em basis points. Carnê = uma cobrança por parcela (cada uma de no mínimo R$ 10,00). O boleto só funciona depois que a Woovi libera o recurso na conta (pedido ao suporte); a confirmação de boleto leva de 1 a 3 dias úteis.
 - Webhook: a Dona Maria Pay confere `x-webhook-signature` (RSA-SHA256 do corpo cru com a chave pública da Woovi, que já está no código; se a Woovi trocar a chave, a nova é buscada em `/api/v1/webhook/public-keys`). Sem assinatura válida responde 401 e não muda nada. Mesmo assinado, consulta a cobrança na Woovi antes de dar baixa. Daí saem `charge.paid`, `checkout.completed` e `transparent.completed`. Pix pago depois de expirado também é baixado.
 - **Reembolso:** `POST /api/v1/charge/:id/refund` do valor total; a taxa da venda não volta (`REFUND_RETURNS_FEE`). Boleto não tem reembolso. Os eventos `checkout.refunded` e `transparent.refunded` saem na hora do pedido, com status `PROCESSING` quando a Woovi ainda processa a devolução.
 - Com `WOOVI_ENV=sandbox`, `simulate-payment` também funciona com chave `sp_live_`: paga pelo endpoint de teste da Woovi (`/openpix/testing`) e confirma pela consulta.
@@ -234,7 +236,7 @@ curl -X POST https://SEU_HOST/v1/pix/charges \
 ### Boleto e carnê
 ```ts
 const boleto = await sp.boletos.create({
-  amount: 15000, dueDate: '2026-12-20', description: 'Mensalidade',
+  amount: 15000, dueDate: '2026-12-20', description: 'Mensalidade', // mínimo R$ 10,00
   customer: { name: 'Maria Silva', taxId: '529.982.247-25', email: 'maria@x.com' },
   finePercent: 2, interestMonthly: 1,
 });
@@ -244,7 +246,7 @@ const carne = await sp.boletos.createCarne({
   totalAmount: 120000, installments: 12, firstDueDate: '2026-12-20',
   description: 'Curso anual', customer: { name: 'Maria Silva', taxId: '52998224725' },
 });
-// carne.parcels[0..11] — cada parcela é uma cobrança, com webhook próprio
+// carne.parcels[0..11] — cada parcela é uma cobrança (mínimo R$ 10,00), com webhook próprio
 ```
 
 ### Chave Pix e Pix de valor fixo

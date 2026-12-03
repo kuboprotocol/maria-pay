@@ -2,6 +2,7 @@ import { Hono, type Context } from 'hono';
 import { cors } from 'hono/cors';
 import QRCode from 'qrcode';
 import { z } from 'zod';
+import { BOLETO_MIN_CENTS, BOLETO_MIN_MESSAGE, minInstallment } from './boleto.js';
 import { buildStaticBrCode } from './brcode.js';
 import { adminRoutes } from './admin.js';
 import { assetPaths, homePage, manifest, readAsset } from './brand.js';
@@ -493,7 +494,7 @@ export function createApp(baseStore: Store, opts: AppOptions = {}) {
   }
 
   app.post('/v1/boletos', async c => {
-    const b = await body(c, z.object({ ...boletoBase, amount: z.number().int().min(500, 'mínimo R$ 5,00').max(100_000_000), dueDate: dueDateSchema }));
+    const b = await body(c, z.object({ ...boletoBase, amount: z.number().int().min(BOLETO_MIN_CENTS, BOLETO_MIN_MESSAGE).max(100_000_000), dueDate: dueDateSchema }));
     const provider = boletoFor(c.get('mode'));
     const id = newId('bol');
     const r = await provider.createBoleto({ customId: id, amountCents: b.amount, dueDate: b.dueDate, description: b.description, customer: b.customer as any, finePercent: b.finePercent, interestMonthly: b.interestMonthly });
@@ -507,7 +508,7 @@ export function createApp(baseStore: Store, opts: AppOptions = {}) {
       totalAmount: z.number().int().max(1_000_000_000),
       installments: z.number().int().min(2).max(24),
       firstDueDate: dueDateSchema,
-    }).refine(v => v.totalAmount / v.installments >= 500, 'cada parcela precisa ser de no mínimo R$ 5,00'));
+    }).refine(v => minInstallment(v.totalAmount, v.installments) >= BOLETO_MIN_CENTS, `${BOLETO_MIN_MESSAGE}: cada parcela do carnê precisa ser de no mínimo R$ 10,00`));
     const provider = boletoFor(c.get('mode'));
     const carnetCustomId = newId('car');
     const r = await provider.createCarnet({ customId: carnetCustomId, totalCents: b.totalAmount, installments: b.installments, firstDueDate: b.firstDueDate, description: b.description, customer: b.customer as any, finePercent: b.finePercent, interestMonthly: b.interestMonthly });

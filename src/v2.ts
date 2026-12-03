@@ -4,7 +4,7 @@
 import type { Context, Hono } from 'hono';
 import QRCode from 'qrcode';
 import { z } from 'zod';
-import { addMonths } from './boleto.js';
+import { addMonths, BOLETO_MIN_CENTS, BOLETO_MIN_MESSAGE } from './boleto.js';
 import { buildStaticBrCode } from './brcode.js';
 import { config, refundReturnsFee } from './config.js';
 import { HttpError } from './errors.js';
@@ -525,21 +525,25 @@ export function createV2(d: V2Deps) {
       : null;
     return {
       id: ck.id, merchantName: m?.name ?? 'Loja', items: ck.items, amount: ck.amount,
-      methods: ck.methods.filter(x => x === 'PIX' || x === 'BOLETO') as ('PIX' | 'BOLETO')[],
+      methods: ck.methods.filter(x => x === 'PIX' || x === 'BOLETO') as ('PIX' | 'BOLETO')[], boletoMin: BOLETO_MIN_CENTS,
       acceptsCoupons: ck.coupons.length > 0, devMode: ck.mode === 'test', final, completionUrl: ck.completionUrl, returnUrl: ck.returnUrl,
       customer: cust && !cust.deletedAt ? { name: cust.name ?? '', email: cust.email ?? '', taxId: cust.taxId ?? '', cellphone: cust.cellphone ?? '' } : null,
       skipCustomer: !!flags.skipCustomer,
     };
   }
 
+  /** Boleto oferecido para este total? (R$ 10,00 ou mais; total zero não gera cobrança) */
+  const boletoOk = (ck: Checkout, total: number) => ck.methods.includes('BOLETO') && (total === 0 || total >= BOLETO_MIN_CENTS);
+
   async function quote(ck: Checkout, code?: string) {
-    if (!code) return { subtotal: ck.amount, discount: 0, total: ck.amount, coupon: null as string | null };
+    if (!code) return { subtotal: ck.amount, discount: 0, total: ck.amount, coupon: null as string | null, boletoAvailable: boletoOk(ck, ck.amount) };
     const upper = code.trim().toUpperCase();
     if (!ck.coupons.includes(upper)) throw new CouponError('Coupon not accepted in this checkout', 'Cupom não encontrado.');
     const cp = await usableCoupon(ck.merchantId, ck.mode, upper);
     const { discount, total } = applyCoupon(ck.amount, cp, true);
-    if (total > 0 && ck.methods.length === 1 && ck.methods[0] === 'BOLETO' && total < 300) throw new CouponError('O valor mínimo para boleto é R$ 3,00 (300 centavos)', 'Com este cupom o valor fica abaixo do mínimo do boleto.');
-    return { subtotal: ck.amount, discount, total, coupon: upper };
+    if (total > 0 && ck.methods.length === 1 && ck.methods[0] === 'BOLETO' && total < BOLETO_MIN_CENTS) throw new CouponError(`${BOLETO_MIN_MESSAGE} (${BOLETO_MIN_CENTS} centavos)`, `${BOLETO_MIN_MESSAGE}. Com este cupom o valor fica abaixo disso.`);
+    // com Pix e boleto o cupom vale, mas o boleto some da página se o total ficar abaixo do mínimo
+    return { subtotal: ck.amount, discount, total, coupon: upper, boletoAvailable: boletoOk(ck, total) };
   }
 
   // ---------- Rotas ----------
@@ -727,7 +731,7 @@ export function createV2(d: V2Deps) {
         }
         const amount = items.reduce((t, i) => t + i.price * i.quantity, 0);
         if (amount < 100) throw bad('Total price must be at least 100 cents');
-        if (boleto && amount < 300) throw bad('O valor mínimo para boleto é R$ 3,00 (300 centavos)');
+        if (boleto && amount < BOLETO_MIN_CENTS) throw bad(`${BOLETO_MIN_MESSAGE} (${BOLETO_MIN_CENTS} centavos)`);
         const coupons = [...new Set((b.coupons ?? []).map(x => x.trim().toUpperCase()))];
         const missing: string[] = [];
         for (const code of coupons) if (!(await findCoupon(s.merchantId, s.mode, code))) missing.push(code);
@@ -816,12 +820,12 @@ export function createV2(d: V2Deps) {
       }
       let amount = b.amount, discount = 0, coupon: string | null = null;
       if (method === 'PIX' && amount < 100) throw bad('amount must be at least 100');
-      if (method === 'BOLETO' && amount < 300) throw bad('O valor mínimo para boleto é R$ 3,00 (300 centavos)');
+      if (method === 'BOLETO' && amount < BOLETO_MIN_CENTS) throw bad(`${BOLETO_MIN_MESSAGE} (${BOLETO_MIN_CENTS} centavos)`);
       if (b.coupon) {
         const cp = await usableCoupon(s.merchantId, s.mode, b.coupon);
         ({ discount, total: amount } = applyCoupon(amount, cp, false));
         coupon = cp.code;
-        if (method === 'BOLETO' && amount < 300) throw bad('O valor mínimo para boleto é R$ 3,00 (300 centavos)');
+        if (method === 'BOLETO' && amount < BOLETO_MIN_CENTS) throw bad(`${BOLETO_MIN_MESSAGE} (${BOLETO_MIN_CENTS} centavos)`);
       }
       const customer = b.customer ? await upsertCustomer(s.merchantId, s.mode, b.customer) : null;
       const common = {
@@ -955,7 +959,7 @@ export function createV2(d: V2Deps) {
         if (e instanceof CouponError) return fail(c, e.pt);
         throw e;
       }
-      if (b.method === 'BOLETO' && q2.total > 0 && q2.total < 300) return fail(c, 'O valor mínimo para boleto é R$ 3,00.');
+      if (b.method === 'BOLETO' && q2.total > 0 && q2.total < BOLETO_MIN_CENTS) return fail(c, `${BOLETO_MIN_MESSAGE}.`);
 
       // dados do cliente: cadastro do checkout, ou o formulário
       const known = ck.customerId ? await store.customers.get(ck.customerId) : null;

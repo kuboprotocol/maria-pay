@@ -75,7 +75,7 @@ const checkoutCreate = {
     id: z.string().min(1).describe('Id do produto (prod_...) / product id'),
     quantity: z.number().int().min(1).max(100_000).default(1),
   })).min(1).max(100).describe('Produtos já cadastrados (create_product). / Products created with create_product.'),
-  methods: z.array(z.enum(['PIX', 'BOLETO'])).optional().describe('Formas de pagamento aceitas (padrão: PIX). / Accepted methods.'),
+  methods: z.array(z.enum(['PIX', 'BOLETO'])).optional().describe('Formas de pagamento aceitas (padrão: PIX). BOLETO só com total de R$ 10,00 ou mais. / Accepted methods; BOLETO needs a total of at least BRL 10.00.'),
   returnUrl: z.string().url().optional().describe('Link do botão "voltar". / Back button URL.'),
   completionUrl: z.string().url().optional().describe('Para onde o cliente vai depois de pagar. / Redirect after payment.'),
   coupons: z.array(z.string().min(1).max(100)).max(50).optional().describe('Códigos de cupom aceitos. / Allowed coupon codes.'),
@@ -199,9 +199,9 @@ export const TOOLS: ToolDef[] = [
   // ===== Boleto e carnê =====
   {
     name: 'create_boleto', title: 'Criar boleto', toolset: 'boleto', permission: 'TRANSPARENT:CREATE', annotations: CREATE,
-    description: 'Cria um boleto (com QR Pix quando o provedor suporta). Exige pagador com nome e CPF/CNPJ. Taxa de R$ 5,25 (R$ 3,15 para desenvolvedores com API key própria) só quando pago. Devolve linha digitável (`identificationNumber`), `barCode` e `url`. / Creates a boleto; requires payer name and tax id.',
+    description: 'Cria um boleto (com QR Pix quando o provedor suporta). Exige pagador com nome e CPF/CNPJ. Valor a partir de R$ 10,00 (1000 centavos), já com cupom. Taxa de R$ 5,25 (R$ 3,15 para desenvolvedores com API key própria) só quando pago. Devolve linha digitável (`identificationNumber`), `barCode` e `url`. / Creates a boleto; requires payer name and tax id.',
     input: {
-      amount: cents(300, 'Valor'),
+      amount: cents(1000, 'Valor'),
       customer: payer.describe('Pagador (obrigatório). / Payer (required).'),
       dueDate: date('Vencimento YYYY-MM-DD (padrão: 3 dias úteis). / Due date.').optional(),
       description: z.string().max(500).optional(),
@@ -215,11 +215,11 @@ export const TOOLS: ToolDef[] = [
   },
   {
     name: 'create_carne', title: 'Criar carnê', toolset: 'boleto', permission: 'V1:ALL', annotations: CREATE,
-    description: 'Cria um carnê: o valor total dividido em 2 a 24 boletos mensais (cada parcela de no mínimo R$ 5,00). / Creates an installment plan of 2-24 monthly boletos.',
+    description: 'Cria um carnê: o valor total dividido em 2 a 24 boletos mensais (cada parcela de no mínimo R$ 10,00). / Creates an installment plan of 2-24 monthly boletos (each at least BRL 10.00).',
     input: {
       description: z.string().min(1).max(255),
       customer: payer.describe('Pagador (obrigatório). / Payer (required).'),
-      totalAmount: z.number().int().min(1000).max(1_000_000_000).describe('Valor total em centavos. / Total in cents.'),
+      totalAmount: z.number().int().min(2000).max(1_000_000_000).describe('Valor total em centavos; cada parcela precisa ser de pelo menos 1000 (R$ 10,00). / Total in cents; each installment at least 1000.'),
       installments: z.number().int().min(2).max(24).describe('Número de parcelas. / Number of installments.'),
       firstDueDate: date('Vencimento da 1ª parcela (YYYY-MM-DD). / First due date.'),
       finePercent: z.number().min(0).max(2).optional().describe('Multa em % (máx. 2). / Fine %.'),
@@ -421,9 +421,9 @@ export const TOOLS: ToolDef[] = [
   },
   {
     name: 'v1_create_boleto', title: 'Criar boleto (v1)', toolset: 'v1', permission: 'V1:ALL', annotations: CREATE,
-    description: 'Cria um boleto pela API v1 (mínimo R$ 5,00, multa e juros em %). / Creates a boleto via API v1.',
+    description: 'Cria um boleto pela API v1 (a partir de R$ 10,00, multa e juros em %). / Creates a boleto via API v1 (min BRL 10.00).',
     input: {
-      amount: cents(500, 'Valor'),
+      amount: cents(1000, 'Valor'),
       dueDate: date('Vencimento YYYY-MM-DD.'),
       description: z.string().min(1).max(255),
       customer: payer.describe('Pagador (obrigatório). / Payer (required).'),

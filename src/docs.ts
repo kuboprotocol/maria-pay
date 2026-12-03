@@ -81,7 +81,7 @@ await sp.pix.keys.list();`)}`],
     ['boleto', 'Boleto', `
       <p><span class="m post">POST</span> <code>/v1/boletos</code>. Boleto com linha digitável, PDF e <b>Pix embutido</b>: o cliente escolhe como pagar.</p>
       ${code('ts', `const boleto = await sp.boletos.create({
-  amount: 15000,                 // mínimo R$ 5,00
+  amount: 15000,                 // mínimo R$ 10,00
   dueDate: '2026-12-20',
   description: 'Mensalidade dezembro',
   customer: { name: 'Maria Silva', taxId: '529.982.247-25', email: 'maria@x.com' },
@@ -89,9 +89,9 @@ await sp.pix.keys.list();`)}`],
   interestMonthly: 1,            // juros ao mês
 });
 boleto.boleto.digitableLine; boleto.brCode; boleto.paymentUrl;`)}
-      <div class="note">CPF/CNPJ do pagador é obrigatório e validado.</div>`],
+      <div class="note">CPF/CNPJ do pagador é obrigatório e validado. Boleto a partir de R$ 10,00 (<code>1000</code> centavos); abaixo disso a API responde 400 com <code>Boleto a partir de R$ 10,00</code>.</div>`],
     ['carne', 'Boleto parcelado (carnê)', `
-      <p><span class="m post">POST</span> <code>/v1/boletos/carne</code>. De 2 a 24 parcelas mensais. Cada parcela é uma cobrança própria, com página de pagamento e webhook.</p>
+      <p><span class="m post">POST</span> <code>/v1/boletos/carne</code>. De 2 a 24 parcelas mensais, cada uma de no mínimo R$ 10,00. Cada parcela é uma cobrança própria, com página de pagamento e webhook.</p>
       ${code('ts', `const carne = await sp.boletos.createCarne({
   totalAmount: 120000, installments: 12, firstDueDate: '2026-12-20',
   description: 'Curso anual', customer: { name: 'Maria Silva', taxId: '52998224725' },
@@ -252,6 +252,7 @@ func VerifySignature(rawBody []byte, signatureFromHeader string) bool {
 checkout.url; // envie ao cliente`)}
       <table><tr><th>Campo</th><th></th></tr>
       <tr><td><code>customerId</code></td><td>Cliente cadastrado com nome, e-mail e CPF/CNPJ: a página não pede os dados de novo</td></tr>
+      <tr><td><code>methods</code></td><td><code>PIX</code> e/ou <code>BOLETO</code>. Com <code>BOLETO</code>, o total precisa ser de pelo menos R$ 10,00 (<code>1000</code>). Se um cupom deixar o total abaixo disso, a página esconde o boleto e o cliente paga com Pix; num checkout só com boleto, o cupom é recusado com <code>Boleto a partir de R$ 10,00</code>.</td></tr>
       <tr><td><code>dueDate</code>, <code>interest</code>, <code>fine</code></td><td>Só com <code>BOLETO</code>. <code>interest.value</code> em centésimos de % ao mês (<code>100</code> = 1%); <code>fine</code> com <code>type</code> <code>PERCENTAGE</code> (centésimos de %, até 2%) ou <code>FIXED</code> (centavos). Sem <code>dueDate</code>, o boleto vence em 3 dias úteis.</td></tr>
       <tr><td><code>returnUrl</code>, <code>completionUrl</code></td><td>Link "Voltar" e link depois do pagamento</td></tr></table>
       <p>Status: <code>PENDING</code>, <code>PAID</code>, <code>REFUNDED</code> ou <code>REDEEMED</code>. Também: <span class="m get">GET</span> <code>/v2/checkouts/list</code> (filtros <code>status</code>, <code>externalId</code>, <code>customerId</code>), <span class="m get">GET</span> <code>/v2/checkouts/get</code> (por <code>id</code>, <code>externalId</code> ou <code>customerId</code>) e <span class="m post">POST</span> <code>/v2/checkouts/refund</code>.</p>
@@ -265,7 +266,7 @@ checkout.url; // envie ao cliente`)}
   "data": { "amount": 10000, "description": "Pedido 123", "expiresIn": 3600, "externalId": "pedido-123",
             "customer": { "name": "Maria", "taxId": "529.982.247-25", "email": "maria@x.com" },
             "coupon": "BEMVINDO10", "metadata": { "pedido": 123 }, "utm": { "source": "newsletter" } } }`)}
-      <p>Pix devolve <code>brCode</code> (copia e cola) e <code>brCodeBase64</code> (QR Code). Boleto (<code>"method": "BOLETO"</code>, mínimo R$ 3,00, <code>customer</code> com nome e CPF/CNPJ obrigatório) devolve também <code>barCode</code>, <code>identificationNumber</code> (linha digitável) e <code>url</code>. Repetir o <code>externalId</code> de um Pix ainda pendente devolve o mesmo Pix.</p>
+      <p>Pix devolve <code>brCode</code> (copia e cola) e <code>brCodeBase64</code> (QR Code). Boleto (<code>"method": "BOLETO"</code>, a partir de R$ 10,00 já com o cupom aplicado, <code>customer</code> com nome e CPF/CNPJ obrigatório) devolve também <code>barCode</code>, <code>identificationNumber</code> (linha digitável) e <code>url</code>. Repetir o <code>externalId</code> de um Pix ainda pendente devolve o mesmo Pix.</p>
       <p>Também: <span class="m get">GET</span> <code>/v2/transparents/list</code>, <span class="m get">GET</span> <code>/v2/transparents/get?id=</code>, <span class="m get">GET</span> <code>/v2/transparents/check?id=</code> (status do Pix), <span class="m post">POST</span> <code>/v2/transparents/simulate-payment?id=</code> (só com <code>sp_test_</code>) e <span class="m post">POST</span> <code>/v2/transparents/refund</code>.</p>`],
     ['v2-reembolso', 'Reembolso', `
       <p>Devolve ao cliente um pagamento por Pix. Regras:</p>

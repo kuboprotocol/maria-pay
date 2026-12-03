@@ -1,5 +1,11 @@
 // Utilitários de boleto (padrão FEBRABAN): código de barras de 44 dígitos e linha digitável de 47
 
+/** Valor mínimo de um boleto (e de cada parcela do carnê) na Dona Maria Pay: R$ 10,00. Decisão do dono, 03/12/2026. */
+export const BOLETO_MIN_CENTS = 1000;
+export const BOLETO_MIN_MESSAGE = 'Boleto a partir de R$ 10,00';
+/** Menor parcela de um carnê dividido por splitInstallments (o resto vai para a primeira). */
+export const minInstallment = (totalCents: number, n: number) => Math.floor(totalCents / n);
+
 export function mod10(num: string): number {
   let sum = 0, w = 2;
   for (let i = num.length - 1; i >= 0; i--) {

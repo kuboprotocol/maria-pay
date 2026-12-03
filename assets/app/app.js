@@ -286,6 +286,21 @@
     render();
   }
 
+  // Boleto a partir de R$ 10,00 (mesmo mínimo da API)
+  const BOLETO_MIN = 1000;
+  const isDev = () => me?.merchant?.feeTier === 'developer';
+  // taxas da faixa da loja; fallback igual ao padrão do servidor (src/fees.ts) enquanto /fees não responde
+  const feeFallback = () => (isDev() ? { pix: 25, boleto: 315 } : { pix: 49, boleto: 525 });
+  let feesCache = null;
+  const loadFees = () => fetch('/fees', { headers: { Accept: 'application/json' } }).then(r => r.json()).then(j => {
+    const row = m => (j?.data || []).find(f => f.method === m);
+    const pick = f => (f ? (isDev() ? f.developerFee ?? f.fee : f.fee) : undefined);
+    const pix = pick(row('pix')), boleto = pick(row('boleto'));
+    if (typeof pix !== 'number' || typeof boleto !== 'number') return null;
+    return (feesCache = { pix, boleto });
+  }).catch(() => null);
+  const feeLine = f => `Taxa de ${brl((feesCache || f).pix)} por Pix pago e ${brl((feesCache || f).boleto)} por boleto pago. Sem pagamento, sem taxa.`;
+
   function newCharge() {
     const due = new Date(Date.now() + 3 * 864e5).toLocaleDateString('sv-SE', TZ);
     openSheet('Nova cobrança', `
@@ -308,19 +323,23 @@
         </fieldset>
         <p class="form-error" role="alert"></p>
         <button class="btn primary block" type="submit">Criar cobrança</button>
-        <p class="fine">Taxa de ${brl(50)} por Pix pago e ${brl(525)} por boleto pago. Sem pagamento, sem taxa.</p>
+        <p class="fine" data-only="BOLETO" hidden>Boleto a partir de ${brl(BOLETO_MIN)}.</p>
+        <p class="fine" data-fee-line>${feeLine(feeFallback())}</p>
       </form>`, body => {
       const form = $('#charge-form', body);
       $$('[data-m]', form).forEach(b => (b.onclick = () => {
         $$('[data-m]', form).forEach(x => x.classList.toggle('on', x === b));
         form.elements.method.value = b.dataset.m;
         const bol = b.dataset.m === 'BOLETO';
-        $('[data-only=BOLETO]', form).hidden = !bol;
+        $$('[data-only=BOLETO]', form).forEach(x => (x.hidden = !bol));
         $('[data-payer-legend]', form).textContent = bol ? 'Quem vai pagar' : 'Quem vai pagar (opcional)';
       }));
+      // taxa da faixa desta loja, lida de /fees (plataforma R$ 0,49 · desenvolvedor R$ 0,25 por Pix)
+      loadFees().then(f => { const el = $('[data-fee-line]', form); if (el && f) el.textContent = feeLine(f); });
       bindForm(form, async v => {
         const amount = cents(v.amount);
         if (!amount) throw new Error('Informe o valor.');
+        if (v.method === 'BOLETO' && amount < BOLETO_MIN) throw new Error(`Boleto a partir de ${brl(BOLETO_MIN)}.`);
         const payload = {
           method: v.method, amount, description: v.description || undefined,
           customer: (v.name || v.taxId || v.email) ? { name: v.name || undefined, taxId: digits(v.taxId) || undefined, email: v.email || undefined } : undefined,
@@ -427,12 +446,13 @@
       <form id="link-form" novalidate>
         <label>Nome do produto ou serviço<input name="name" maxlength="200" required placeholder="Ex.: Bolo de cenoura inteiro"></label>
         <label>Valor<input name="amount" inputmode="numeric" data-mask="money" placeholder="R$ 0,00" required autocomplete="off"></label>
-        <label class="check"><input type="checkbox" name="boleto"><span>Aceitar boleto também<small>O cliente escolhe entre Pix e boleto. Boleto a partir de R$ 3,00.</small></span></label>
+        <label class="check"><input type="checkbox" name="boleto"><span>Aceitar boleto também<small>O cliente escolhe entre Pix e boleto. Boleto a partir de R$ 10,00.</small></span></label>
         <p class="form-error" role="alert"></p>
         <button class="btn primary block" type="submit">Criar link</button>
       </form>`, body => bindForm($('#link-form', body), async v => {
       const amount = cents(v.amount);
       if (!amount) throw new Error('Informe o valor.');
+      if (v.boleto && amount < BOLETO_MIN) throw new Error(`Boleto a partir de ${brl(BOLETO_MIN)}. Para valores menores, desmarque o boleto.`);
       const l = await api('POST', '/links', { name: v.name, amount, boleto: !!v.boleto });
       openSheet('Link criado', `
         <p class="muted">Envie este endereço para seus clientes. Cada pagamento aparece em Cobranças.</p>

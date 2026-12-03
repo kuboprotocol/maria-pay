@@ -20,6 +20,7 @@ Limite: 100 requisições por segundo por loja (headers RateLimit-*).
 - POST /v1/pix/charges/:id/cancel (cancela pendente)
 
 ## Boleto e carnê
+- Boleto a partir de R$ 10,00 (1000 centavos), já com cupom; no carnê, cada parcela. Abaixo disso: 400 "Boleto a partir de R$ 10,00".
 - POST /v2/transparents/create \`{ "method": "BOLETO", "data": { "amount": 5000, "dueDate": "YYYY-MM-DD", "customer": { "name", "taxId", "address"? }, "interest"?: { "value" }, "fine"?: { "value", "type": "PERCENTAGE|FIXED" } } }\`
 - POST /v1/boletos/carne \`{ "description", "customer", "totalAmount", "installments": 2..24, "firstDueDate" }\`  ·  GET /v1/boletos/carne/:carnetId
 

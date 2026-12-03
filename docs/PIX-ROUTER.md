@@ -57,7 +57,7 @@ Receber pela conta da plataforma (Vertal Company) o dinheiro de vendas de tercei
 
 ### Taxa da Dona Maria Pay
 
-A cobrança continua registrando a taxa (`fee`, na faixa do lojista: Pix R$ 0,49 para Donas/plataforma e R$ 0,25 para desenvolvedores com API key própria; no cartão, taxa da InfinitePay + 40% ou + 20%; boleto Woovi R$ 5,25 para Donas/plataforma e R$ 3,15 para desenvolvedores; ver README e `src/fees.ts`), mas na InfinitePay e na Woovi conta própria o dinheiro cai inteiro na loja: a taxa precisa ser cobrada à parte (fatura mensal, por exemplo). Só a subconta Woovi retém a taxa na hora (o split manda à loja o valor menos a taxa). Alternativa futura: Vertal como parceira Woovi com `SPLIT_PARTNER`.
+A cobrança continua registrando a taxa (`fee`, na faixa do lojista: Pix R$ 0,49 para Donas/plataforma e R$ 0,25 para desenvolvedores com API key própria; no cartão, taxa da InfinitePay + 40% ou + 20%; boleto Woovi R$ 5,25 para Donas/plataforma e R$ 3,15 para desenvolvedores, boleto a partir de R$ 10,00; ver README e `src/fees.ts`), mas na InfinitePay e na Woovi conta própria o dinheiro cai inteiro na loja: a taxa precisa ser cobrada à parte (fatura mensal, por exemplo). Só a subconta Woovi retém a taxa na hora (o split manda à loja o valor menos a taxa). Alternativa futura: Vertal como parceira Woovi com `SPLIT_PARTNER`.
 
 ## Variáveis de ambiente
 

@@ -1,5 +1,5 @@
 import { createPublicKey, createVerify } from 'node:crypto';
-import { addMonths, barcodeToLine, isValidBarcode, splitInstallments } from '../boleto.js';
+import { addMonths, barcodeToLine, BOLETO_MIN_CENTS, BOLETO_MIN_MESSAGE, isValidBarcode, minInstallment, splitInstallments } from '../boleto.js';
 import { config } from '../config.js';
 import { HttpError } from '../errors.js';
 import { decodePem } from './cora.js';
@@ -241,6 +241,7 @@ function boletoResult(r: any, correlationID: string, amount: number, dueDate: st
 /** Boleto com Pix pela Woovi: POST /api/v1/charge com type BOLETO. */
 export function wooviBoletoProvider(client: WooviClient = wooviClient()): BoletoProvider {
   async function issue(i: Pick<BoletoInput, 'customId' | 'amountCents' | 'dueDate' | 'description' | 'finePercent' | 'interestMonthly'> & { customer: BoletoCustomer }) {
+    if (i.amountCents < BOLETO_MIN_CENTS) throw new HttpError(400, `${BOLETO_MIN_MESSAGE}.`);
     const customer = boletoCustomer(i.customer);
     const correlationID = i.customId;
     const body: any = {
@@ -263,6 +264,7 @@ export function wooviBoletoProvider(client: WooviClient = wooviClient()): Boleto
     name: 'woovi',
     createBoleto: i => issue(i),
     async createCarnet(i) {
+      if (minInstallment(i.totalCents, i.installments) < BOLETO_MIN_CENTS) throw new HttpError(400, `${BOLETO_MIN_MESSAGE}: cada parcela do carnê precisa ser de no mínimo R$ 10,00.`);
       const parts = splitInstallments(i.totalCents, i.installments);
       const parcels: BoletoResult[] = [];
       for (const [n, amount] of parts.entries()) {

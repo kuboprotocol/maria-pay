@@ -236,7 +236,7 @@ assert.ok(isValidBarcode(bol.boleto!.barcode)); assert.match(bol.boleto!.digitab
 assert.equal(bol.boleto!.pdfUrl, `${B}/pay/${bol.id}/boleto.pdf`);
 const pdf = await fetch(bol.boleto!.pdfUrl!);
 assert.equal(pdf.status, 200); assert.equal(pdf.headers.get('content-type'), 'application/pdf'); assert.equal(await pdf.text(), '%PDF-1.4 boleto inter');
-await assert.rejects(sp.boletos.create({ amount: 200, dueDate: due, description: 'x', customer: { ...customer, address } }), /mínimo|R\$ 5,00/);
+await assert.rejects(sp.boletos.create({ amount: 999, dueDate: due, description: 'x', customer: { ...customer, address } }), /Boleto a partir de R\$ 10,00/);
 // webhook de cobrança (array) confirma pela consulta
 assert.equal((await post('/psp/inter/tok-inter/cobranca', [{ codigoSolicitacao: bol.boleto!.providerChargeId, situacao: 'RECEBIDO' }])).status, 200); await app.settlePsp();
 assert.equal((await sp.boletos.get(bol.id)).status, 'PENDING'); // o Inter ainda diz A_RECEBER

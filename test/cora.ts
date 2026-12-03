@@ -191,7 +191,7 @@ assert.ok(isValidBrCode(bol.brCode!)); // o Pix do boleto
 assert.ok(isValidBarcode(bol.boleto!.barcode)); assert.match(bol.boleto!.digitableLine, /^\d{5}\.\d{5} \d{5}\.\d{6} \d{5}\.\d{6} \d \d{14}$/);
 assert.match(bol.boleto!.pdfUrl!, /^https:\/\/storage\.example\/inv_.+\.pdf$/);
 assert.match(bol.boleto!.providerChargeId, /^inv_/);
-await assert.rejects(sp.boletos.create({ amount: 400, dueDate: due, description: 'x', customer }), /mínimo R\$ 5,00/);
+await assert.rejects(sp.boletos.create({ amount: 999, dueDate: due, description: 'x', customer }), /Boleto a partir de R\$ 10,00/);
 payInvoice(bol.boleto!.providerChargeId);
 await coraHook(bol.boleto!.providerChargeId); await app.settlePsp();
 assert.equal((await sp.boletos.get(bol.id)).status, 'PAID');
@@ -216,8 +216,8 @@ const ref = await fetch(`${B}/v2/transparents/refund`, { method: 'POST', headers
 assert.equal(ref.success, false); assert.equal(ref.error, 'Reembolso indisponível para este provedor no momento.');
 assert.equal((await sp2.transparents.get(tx.id)).status, 'PAID');
 
-const txBol = await fetch(`${B}/v2/transparents/create`, { method: 'POST', headers: { Authorization: `Bearer ${liveKey}`, 'Content-Type': 'application/json' }, body: JSON.stringify({ method: 'BOLETO', data: { amount: 400, customer } }) }).then(r => r.json());
-assert.equal(txBol.error, 'Com a Cora o valor mínimo do boleto é R$ 5,00.');
+const txBol = await fetch(`${B}/v2/transparents/create`, { method: 'POST', headers: { Authorization: `Bearer ${liveKey}`, 'Content-Type': 'application/json' }, body: JSON.stringify({ method: 'BOLETO', data: { amount: 999, customer } }) }).then(r => r.json());
+assert.equal(txBol.error, 'Boleto a partir de R$ 10,00 (1000 centavos)');
 const txNoCustomer = await fetch(`${B}/v2/transparents/create`, { method: 'POST', headers: { Authorization: `Bearer ${liveKey}`, 'Content-Type': 'application/json' }, body: JSON.stringify({ method: 'PIX', data: { amount: 1000 } }) }).then(r => r.json());
 assert.match(txNoCustomer.error, /exige nome e CPF\/CNPJ/);
 const prod = await sp2.products.create({ externalId: 'curso', name: 'Curso', price: 4990 });
