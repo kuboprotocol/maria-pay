@@ -386,7 +386,7 @@
       <div class="card balance">
         <div class="label">Saldo da caixinha ${esc(d.caixinha.name)}</div>
         <div class="big">${brl(b.net)}</div>
-        <div class="muted" style="font-size:13px">Entrou ${brl(b.gross)} · taxas ${brl(b.fees)}${b.refunded ? ' · devolvido ' + brl(b.refunded) : ''}${b.transfersIn || b.transfersOut ? ' · movido ' + brl(b.transfersIn - b.transfersOut) : ''}</div>
+        <div class="muted" style="font-size:13px">Entrou ${brl(b.gross)} · taxas ${brl(b.fees)}${b.refunded ? ' · devolvido ' + brl(b.refunded) : ''}${b.transfersIn ? ' · veio de outras caixinhas ' + brl(b.transfersIn) : ''}${b.transfersOut ? ' · foi para outras caixinhas ' + brl(b.transfersOut) : ''}</div>
       </div>
       ${d.caixinha.open ? '' : `<div class="actions"><button class="btn" data-open>Abrir esta caixinha</button></div>`}
       <h3 class="sec">Extrato</h3>
