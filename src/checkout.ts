@@ -1,11 +1,14 @@
 import { brandHead } from './brand.js';
 import type { Charge } from './store.js';
+import { whiteLabelFoot, whiteLabelHead, whiteLabelLogo, type PayBrand } from './white-label.js';
 
 const esc = (s: string) => s.replace(/[&<>"']/g, ch => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[ch]!);
 const brl = (cents: number) => (cents / 100).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
 const dateBR = (iso: string) => iso.split('-').reverse().join('/');
 
-export function checkoutPage(ch: Charge, qrDataUrl: string | null, baseUrl = '', opts: { completionUrl?: string | null } = {}): string {
+export function checkoutPage(ch: Charge, qrDataUrl: string | null, baseUrl = '', opts: { completionUrl?: string | null; brand?: PayBrand | null } = {}): string {
+  const wl = opts.brand ?? null;
+  const title = `Pagar ${brl(ch.amount)} · ${wl ? wl.name : 'Dona Maria Pay'}`;
   const pending = ch.status === 'PENDING';
   const isBoleto = ch.kind === 'boleto' && ch.boleto;
   const label = { PENDING: 'Aguardando pagamento', PAID: 'Pagamento confirmado', EXPIRED: 'Cobrança expirada', CANCELLED: 'Cobrança cancelada', REFUNDED: 'Pagamento reembolsado' }[ch.status];
@@ -27,8 +30,8 @@ export function checkoutPage(ch: Charge, qrDataUrl: string | null, baseUrl = '',
   return `<!DOCTYPE html>
 <html lang="pt-BR"><head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Pagar ${brl(ch.amount)} · Dona Maria Pay</title>
-${brandHead({ title: `Pagar ${brl(ch.amount)} · Dona Maria Pay`, description: ch.description ? `${ch.description}: pague com Pix ou boleto.` : 'Pague com Pix ou boleto de forma segura.', baseUrl, path: `/pay/${ch.id}` })}
+<title>${esc(title)}</title>
+${wl ? whiteLabelHead(title) : brandHead({ title, description: ch.description ? `${ch.description}: pague com Pix ou boleto.` : 'Pague com Pix ou boleto de forma segura.', baseUrl, path: `/pay/${ch.id}` })}
 <style>
   :root{--bg:#111110;--card:#030602;--line:#232320;--txt:#f5f5f4;--mut:#a3a39c;--ok:#4ade80;--warn:#e5c07b}
   *{box-sizing:border-box;margin:0}
@@ -57,7 +60,7 @@ ${brandHead({ title: `Pagar ${brl(ch.amount)} · Dona Maria Pay`, description: c
   .foot{margin-top:22px;font-size:12px;color:#5c5c56}
 </style></head><body>
 <main class="card">
-  <img class="logo" src="/logo.png" alt="Dona Maria Pay">
+  ${wl ? whiteLabelLogo(wl) : '<img class="logo" src="/logo.png" alt="Dona Maria Pay">'}
   <div class="amount">${brl(ch.amount)}</div>
   <div class="desc">${esc(ch.description ?? '')}</div>
   ${parcel ? `<div class="tag">${parcel}</div>` : ''}
@@ -69,7 +72,7 @@ ${brandHead({ title: `Pagar ${brl(ch.amount)} · Dona Maria Pay`, description: c
   <div class="done">${ch.status === 'PAID' ? '🎯' : '⌛'}</div>
   <div class="status ${ch.status}"><span class="dot"></span>${label}</div>
   ${ch.status === 'PAID' && opts.completionUrl ? `<a class="ghost" href="${esc(opts.completionUrl)}">VOLTAR PARA A LOJA</a>` : ''}`}
-  <div class="foot">Pagamento seguro · Dona Maria Pay</div>
+  <div class="foot">${wl ? whiteLabelFoot(wl) : 'Pagamento seguro · Dona Maria Pay'}</div>
 </main>
 ${pending ? `<script>
   document.querySelectorAll('button[data-copy]').forEach(b=>b.onclick=async()=>{const v=b.dataset.copy;try{await navigator.clipboard.writeText(v)}catch{const t=document.createElement('textarea');t.value=v;document.body.append(t);t.select();document.execCommand('copy');t.remove()}b.textContent='COPIADO ✓';setTimeout(()=>b.textContent=b.dataset.label,2500)});

@@ -29,6 +29,7 @@ import { mountWebApp } from './app-web.js';
 import type { OAuthProvider, ProviderId } from './oauth.js';
 import { APP_SESSION, type AppCaller } from './auth.js';
 import { createPixel, type Pixel } from './vertal-pixel.js';
+import { parseBrand, payBrandOf } from './white-label.js';
 
 type Vars = { merchantId: string; mode: Mode; permissions: string[] | null };
 type C = Context<{ Variables: Vars }>;
@@ -126,7 +127,8 @@ export function createApp(baseStore: Store, opts: AppOptions = {}) {
     const key = await merchantKey(merchantId, mode);
     if (!key) return {};
     const m = await store.getMerchant(merchantId);
-    return { key, name: m?.name };
+    // marca branca: o nome cadastrado pelo lojista também vai no QR (sempre com a chave Pix dele)
+    return { key, name: payBrandOf(m)?.name ?? m?.name };
   };
   const v2 = createV2({ store, pixFor, boletoFor, merchantKey, liveSimulation, simulateLive: ch => simulateLive(ch), baseUrl: () => baseUrl(), refresh: ch => refresh(ch), markPaid: (ch, e) => markPaid(ch, e), allowInsecureWebhooks });
 
@@ -246,7 +248,7 @@ export function createApp(baseStore: Store, opts: AppOptions = {}) {
     const fresh = await refresh(ch);
     const qr = fresh.brCode ? await QRCode.toDataURL(fresh.brCode, { margin: 1, width: 400 }) : null;
     const ck = fresh.checkoutId ? await store.checkouts.get(fresh.checkoutId) : null;
-    return c.html(checkoutPage(fresh, qr, baseUrl(), { completionUrl: ck?.completionUrl }));
+    return c.html(checkoutPage(fresh, qr, baseUrl(), { completionUrl: ck?.completionUrl, brand: payBrandOf(await store.getMerchant(fresh.merchantId)) }));
   });
   v2.mountHosted(app);
   app.get('/pay/:id/status', async c => {
@@ -509,6 +511,19 @@ export function createApp(baseStore: Store, opts: AppOptions = {}) {
     const secret = m?.webhookSecret ?? generateWebhookSecret();
     await store.updateMerchantWebhook(c.get('merchantId'), url, secret);
     return c.json(ok({ url, secret }));
+  });
+
+  // Marca branca: páginas /pay/* só com o nome e o logo do lojista (sem a marca da plataforma)
+  app.get('/v1/merchant/brand', async c => {
+    const m = await store.getMerchant(c.get('merchantId'));
+    return c.json(ok(m?.brand ?? { whiteLabel: false, name: null, logoUrl: null }));
+  });
+  app.put('/v1/merchant/brand', async c => {
+    const b = await body(c, z.object({ whiteLabel: z.boolean(), name: z.string().max(80).nullable().optional(), logoUrl: z.string().max(500).nullable().optional() }));
+    let brand;
+    try { brand = parseBrand(b); } catch (e) { throw new HttpError(400, (e as Error).message); }
+    await store.updateMerchantBrand(c.get('merchantId'), brand);
+    return c.json(ok(brand));
   });
 
   app.get('/v1/merchant/balance', async c => {

@@ -365,3 +365,11 @@ scripts/              criar API key, registrar webhook Efí, Cora e Inter
 
 ## Próximos passos no roadmap
 Painel web do lojista (chaves, extrato e webhooks), assinaturas, cartão, split de pagamentos, Pix Automático (recorrência), saques e liquidação via Vibe Bank, além de recompensas em token para os lojistas.
+
+## Marca branca por lojista
+
+`PUT /v1/merchant/brand` com `{ "whiteLabel": true, "name": "Sua Loja", "logoUrl": "https://..." }` (logo só HTTPS).
+Com a marca branca ligada, as páginas que o pagador vê (`/pay/:id` da v1 e o checkout hospedado da v2) mostram só o
+nome e o logo do lojista — sem logo, nome, favicon ou prévia de link da Dona Maria Pay — e o nome cadastrado vai no QR
+Pix quando o lojista tem chave Pix própria. `GET /v1/merchant/brand` lê a configuração. Atenção: o nome que o app do
+banco mostra ao pagar um Pix é o do titular da chave Pix que recebe; isso não muda por API.

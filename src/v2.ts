@@ -13,6 +13,7 @@ import { newId, rand, type Mode } from './ids.js';
 import { hasPermission, rateLimiter, type Permission } from './permissions.js';
 import type { BoletoAddress, BoletoProvider, PixProvider } from './providers/types.js';
 import { hostedCheckoutPage, type HostedState } from './hosted.js';
+import { payBrandOf } from './white-label.js';
 import type { Charge, Checkout, Coupon, CustomerRecord, Page, Paged, Product, Store, Utm, WebhookRecord } from './store.js';
 import { isTaxId, todaySP } from './validate.js';
 import { deliver, validateWebhookUrl, WEBHOOK_EVENTS, WEBHOOK_SECRET_MIN } from './webhooks.js';
@@ -982,7 +983,7 @@ export function createV2(d: V2Deps) {
     const ck = await store.checkouts.get(id);
     if (!ck) return c.text('Pagamento não encontrado', 404);
     const flag = (k: string) => ['1', 'true'].includes(c.req.query(k) ?? '');
-    return c.html(hostedCheckoutPage(await hostedState(ck, { skipCustomer: flag('skip_customer'), redeemed: flag('redeemed') }), d.baseUrl()));
+    return c.html(hostedCheckoutPage(await hostedState(ck, { skipCustomer: flag('skip_customer'), redeemed: flag('redeemed') }), d.baseUrl(), payBrandOf(await store.getMerchant(ck.merchantId))));
   }
 
   return { mount, mountHosted, renderHosted, onPaid };
