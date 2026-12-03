@@ -1,5 +1,5 @@
 import { brandHead } from './brand.js';
-import { FEES, INFINITEPAY_CARD_RATES, CARD_MARKUP, cardMarkup, cardRate, cardFeeFor, feeFor, BOLETO_COST_CENTS } from './fees.js';
+import { FEES, INFINITEPAY_CARD_RATES, CARD_MARKUP, cardMarkup, cardRate, cardFeeFor, feeFor } from './fees.js';
 import { webhookSignatureKey } from './webhooks.js';
 import { mcpSections } from './docs-mcp.js';
 const pctf = (r: number) => (r * 100).toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + '%';
@@ -32,10 +32,10 @@ pix.paymentUrl    // página de pagamento pronta para enviar ao cliente`)}
       </ul>
       <table><thead><tr><th>Forma</th><th>Provedor</th><th>Donas / plataforma</th><th>Desenvolvedores via API key</th></tr></thead><tbody>
         <tr><td>Pix</td><td>InfinitePay</td><td><b>${brl(feeFor('pix', 'platform'))}</b> por Pix pago</td><td><b>${brl(feeFor('pix', 'developer'))}</b> por Pix pago</td></tr>
-        <tr><td>Boleto</td><td>Woovi</td><td><b>${brl(feeFor('boleto', 'platform'))}</b> por boleto pago (cada parcela do carnê)</td><td><b>${brl(feeFor('boleto', 'developer'))}</b> por boleto pago${feeFor('boleto', 'developer') === feeFor('boleto', 'platform') ? ' (sem desconto, veja abaixo)' : ''}</td></tr>
+        <tr><td>Boleto</td><td>Woovi</td><td><b>${brl(feeFor('boleto', 'platform'))}</b> por boleto pago (cada parcela do carnê)</td><td><b>${brl(feeFor('boleto', 'developer'))}</b> por boleto pago</td></tr>
         <tr><td>Cartão de crédito à vista</td><td>InfinitePay</td><td><b>${pctf(cardRate(1, 'platform'))}</b> (InfinitePay + ${Math.round(cardMarkup('platform') * 100)}%)</td><td><b>${pctf(cardRate(1, 'developer'))}</b> (InfinitePay + ${Math.round(cardMarkup('developer') * 100)}%)</td></tr>
       </tbody></table>
-      <p>Arredondamento: o Pix com desconto é a metade de ${brl(FEES.pix)} arredondada para cima no meio centavo (R$ ${(FEES.pix / 200).toFixed(3).replace('.', ',')} → ${brl(feeFor('pix', 'developer'))}). ${BOLETO_COST_CENTS == null ? 'No boleto não há desconto: os ' + brl(FEES.boleto) + ' valem para as duas faixas.' : 'No boleto, o desconto vale só para a margem acima do custo da Woovi.'} No cartão, a taxa da InfinitePay não tem desconto; o desconto é na margem da Vertal (${Math.round(CARD_MARKUP * 100)}% → ${Math.round(cardMarkup('developer') * 100)}%).</p>
+      <p>Arredondamento: o Pix com desconto é a metade de ${brl(FEES.pix)} arredondada para cima no meio centavo (R$ ${(FEES.pix / 200).toFixed(3).replace('.', ',')} → ${brl(feeFor('pix', 'developer'))}). No boleto, desenvolvedores pagam ${brl(feeFor('boleto', 'developer'))} fixos em vez de ${brl(FEES.boleto)}. No cartão, a taxa da InfinitePay não tem desconto; o desconto é na margem da Vertal (${Math.round(CARD_MARKUP * 100)}% → ${Math.round(cardMarkup('developer') * 100)}%).</p>
       <h3>Cartão de crédito</h3>
       <p>No cartão, a taxa é a da InfinitePay mais a margem da Vertal em cima dela, calculada sobre o valor da venda e cobrada só quando o pagamento confirma. Parcelado de 1x a 12x. Débito não é aceito no link de pagamento. Os juros do parcelamento podem ser repassados ao comprador.</p>
       <table><thead><tr><th>Parcelas</th><th>Taxa InfinitePay</th><th>Donas / plataforma</th><th>Em R$ 100,00</th><th>Desenvolvedores</th><th>Em R$ 100,00</th></tr></thead><tbody>

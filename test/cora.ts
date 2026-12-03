@@ -186,7 +186,7 @@ const bolReq = reqs.at(-1)!;
 assert.deepEqual(bolReq.body.payment_forms, ['BANK_SLIP', 'PIX']);
 assert.deepEqual(bolReq.body.customer.document, { identity: '65822139000166', type: 'CNPJ' });
 assert.deepEqual(bolReq.body.payment_terms, { due_date: due, fine: { rate: 2 }, interest: { rate: 1 } });
-assert.equal(bol.fee, 349);
+assert.equal(bol.fee, 525);
 assert.ok(isValidBrCode(bol.brCode!)); // o Pix do boleto
 assert.ok(isValidBarcode(bol.boleto!.barcode)); assert.match(bol.boleto!.digitableLine, /^\d{5}\.\d{5} \d{5}\.\d{6} \d{5}\.\d{6} \d \d{14}$/);
 assert.match(bol.boleto!.pdfUrl!, /^https:\/\/storage\.example\/inv_.+\.pdf$/);

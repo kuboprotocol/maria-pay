@@ -6,8 +6,7 @@
 //  - 'developer' = desenvolvedores externos com a própria API key (cadastro pelo app): 50% de desconto na parte Vertal.
 //    Pix R$ 0,49 → R$ 0,25 (metade arredondada para cima no meio centavo: 24,5 → 25).
 //    Cartão: margem 40% → 20% (4,20% à vista → 5,04%). A taxa da InfinitePay não tem desconto.
-//    Boleto: sem desconto. O código não conhece o custo do boleto na Woovi, então não dá para separar
-//    a margem Vertal do custo; os R$ 3,49 valem para as duas faixas até esse custo ser informado.
+//    Boleto: valor próprio da faixa, R$ 5,25 → R$ 3,15 (FEE_BOLETO_DEVELOPER_CENTS). Custo Woovi: R$ 2,99 por boleto pago.
 const envInt = (k: string) => (process.env[k] ? Number(process.env[k]) : undefined);
 const envNum = (k: string) => (process.env[k] ? Number(process.env[k]) : undefined);
 
@@ -22,7 +21,7 @@ export const DEVELOPER_DISCOUNT = 0.5;
 
 export const FEES = {
   pix: envInt('FEE_PIX_CENTS') ?? 49,        // R$ 0,49 por Pix pago (provedor InfinitePay, custo Pix R$ 0 lá)
-  boleto: envInt('FEE_BOLETO_CENTS') ?? 349, // R$ 3,49 por boleto pago / parcela do carnê (provedor Woovi)
+  boleto: envInt('FEE_BOLETO_CENTS') ?? 525, // R$ 5,25 por boleto pago / parcela do carnê (provedor Woovi)
 };
 
 /** Provedor de cada meio, para a tabela pública. */
@@ -33,18 +32,14 @@ export type ChargeKind = keyof typeof FEES;
 /** Metade arredondada para cima no meio centavo (49 → 25). */
 const halfUp = (cents: number) => Math.floor(cents * (1 - DEVELOPER_DISCOUNT) + 0.5);
 
-/**
- * Custo do boleto na Woovi em centavos, se conhecido (FEE_BOLETO_COST_CENTS). Sem ele, o boleto não tem desconto.
- * Com ele, a faixa 'developer' paga custo + metade da margem (taxa − custo), arredondada para cima no meio centavo.
- */
-export const BOLETO_COST_CENTS = envInt('FEE_BOLETO_COST_CENTS');
+/** Boleto da faixa 'developer': valor fixo próprio (FEE_BOLETO_DEVELOPER_CENTS), padrão R$ 3,15 por boleto pago / parcela. */
+export const BOLETO_DEVELOPER_CENTS = envInt('FEE_BOLETO_DEVELOPER_CENTS') ?? 315;
 
 export function feeFor(kind: ChargeKind, tier: FeeTier = 'platform') {
   const full = FEES[kind];
   if (tier !== 'developer') return full;
   if (kind === 'pix') return halfUp(full);
-  if (kind === 'boleto' && BOLETO_COST_CENTS != null && BOLETO_COST_CENTS >= 0 && BOLETO_COST_CENTS < full)
-    return BOLETO_COST_CENTS + halfUp(full - BOLETO_COST_CENTS);
+  if (kind === 'boleto') return BOLETO_DEVELOPER_CENTS;
   return full;
 }
 

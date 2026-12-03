@@ -27,7 +27,7 @@ assert.equal(barcodeToLine('00193373700000001000500940144816060680935031'), '001
 assert.deepEqual(splitInstallments(1000, 3), [334, 333, 333]);
 assert.equal(addMonths('2026-01-31', 1), '2026-02-28');
 assert.ok(isCPF('529.982.247-25') && !isCPF('111.111.111-11') && isCNPJ('65.822.139/0001-66'));
-assert.equal(FEES.pix, 49); assert.equal(FEES.boleto, 349);
+assert.equal(FEES.pix, 49); assert.equal(FEES.boleto, 525);
 // assinatura dos webhooks: chave pública fixa de 256 caracteres, base64(HMAC-SHA256(corpo, chave))
 assert.match(MARIAPAY_WEBHOOK_PUBLIC_KEY, /^[A-Za-z0-9]{256}$/);
 assert.equal(SDK_PUBLIC_KEY, MARIAPAY_WEBHOOK_PUBLIC_KEY);
@@ -85,7 +85,7 @@ const { secret } = await sp.webhooks.setUrl('http://localhost:4011/hook');
 
 // taxas
 const fees = await sp.fees();
-assert.equal(fees.find(f => f.method === 'boleto')!.fee, 349);
+assert.equal(fees.find(f => f.method === 'boleto')!.fee, 525);
 assert.ok(!JSON.stringify(fees).toLowerCase().includes('abacate'));
 console.log('✔ Taxas:', fees.map(f => `${f.method} ${f.feeFormatted}`).join(' · '));
 
@@ -116,7 +116,7 @@ const customer = { name: 'Maria Silva', taxId: '529.982.247-25', email: 'maria@x
 await assert.rejects(sp.boletos.create({ amount: 5000, dueDate: due, description: 'x', customer: { ...customer, taxId: '123' } }), /CPF ou CNPJ/);
 await assert.rejects(sp.boletos.create({ amount: 5000, dueDate: '2020-01-01', description: 'x', customer }), /passado/);
 const bol = await sp.boletos.create({ amount: 15000, dueDate: due, description: 'Mensalidade', customer, finePercent: 2, interestMonthly: 1 });
-assert.equal(bol.kind, 'boleto'); assert.equal(bol.fee, 349);
+assert.equal(bol.kind, 'boleto'); assert.equal(bol.fee, 525);
 assert.ok(isValidBarcode(bol.boleto!.barcode)); assert.equal(bol.boleto!.digitableLine, barcodeToLine(bol.boleto!.barcode));
 assert.ok(bol.boleto!.barcode.slice(9, 19) === '0000015000');
 assert.ok(isValidBrCode(bol.brCode!)); // boleto híbrido: também paga com Pix
@@ -139,8 +139,8 @@ console.log('✔ Carnê 12x criado; parcela 1 paga');
 const bal = await sp.balance();
 assert.equal(bal.paidCount, 2);
 assert.equal(bal.gross, 1000 + 10000);
-assert.equal(bal.fees, 49 + 349);
-assert.equal(bal.net, 11000 - (49 + 349));
+assert.equal(bal.fees, 49 + 525);
+assert.equal(bal.net, 11000 - (49 + 525));
 console.log(`✔ Saldo: bruto R$ ${bal.gross / 100} · taxas R$ ${bal.fees / 100} · líquido R$ ${bal.net / 100}`);
 
 // webhooks
@@ -168,7 +168,7 @@ const home = await fetch('http://localhost:4010/', { headers: { Accept: 'text/ht
 assert.ok(home.includes('og:image') && home.includes('/logo-mark.png'));
 assert.ok(pBol.includes('og:image') && pBol.includes('apple-touch-icon'));
 const docs = await fetch('http://localhost:4010/docs').then(r => r.text());
-assert.ok(docs.includes('R$\u00a00,49') && docs.includes('R$\u00a00,25') && docs.includes('R$\u00a03,49') && docs.includes('5,04%') && !/abacate/i.test(docs));
+assert.ok(docs.includes('R$\u00a00,49') && docs.includes('R$\u00a00,25') && docs.includes('R$\u00a05,25') && docs.includes('R$\u00a03,15') && docs.includes('R$\u00a094,75') && docs.includes('R$\u00a096,85') && docs.includes('5,04%') && !/abacate/i.test(docs));
 console.log('✔ Checkout Pix e boleto com a logo · /docs com taxas reais');
 
 // cancelamento
@@ -449,7 +449,7 @@ const txb = await sp2.transparents.create({ method: 'BOLETO', data: {
   amount: 5000, dueDate: due2, description: 'Fatura', externalId: 'fatura-1',
   customer: { name: 'Mariana Costa', taxId: '65822139000166' }, interest: { value: 100 }, fine: { value: 1000, type: 'FIXED' },
 } });
-assert.ok(txb.id.startsWith('bole_')); assert.equal(txb.method, 'BOLETO'); assert.equal(txb.dueDate, due2); assert.equal(txb.platformFee, 349);
+assert.ok(txb.id.startsWith('bole_')); assert.equal(txb.method, 'BOLETO'); assert.equal(txb.dueDate, due2); assert.equal(txb.platformFee, 525);
 assert.match(txb.barCode!, /^\d{44}$/); assert.match(txb.identificationNumber!, /^\d{47}$/); assert.ok(isValidBarcode(txb.barCode!));
 assert.ok(txb.url.endsWith(`/pay/${txb.id}`) && isValidBrCode(txb.brCode!)); assert.deepEqual(txb.fine, { value: 1000, type: 'FIXED' });
 const txb2 = await sp2.transparents.create({ method: 'BOLETO', data: { amount: 300, customer: { name: 'Mariana Costa', taxId: '65822139000166' } } });

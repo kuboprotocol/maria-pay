@@ -308,7 +308,7 @@
         </fieldset>
         <p class="form-error" role="alert"></p>
         <button class="btn primary block" type="submit">Criar cobrança</button>
-        <p class="fine">Taxa de ${brl(50)} por Pix pago e ${brl(349)} por boleto pago. Sem pagamento, sem taxa.</p>
+        <p class="fine">Taxa de ${brl(50)} por Pix pago e ${brl(525)} por boleto pago. Sem pagamento, sem taxa.</p>
       </form>`, body => {
       const form = $('#charge-form', body);
       $$('[data-m]', form).forEach(b => (b.onclick = () => {
@@ -589,7 +589,7 @@
       </dl></div>
       <h3 class="sec">Taxas</h3>
       <div class="card"><p class="fine" style="margin-bottom:10px">Sua faixa: <b>${m.feeTier === 'developer' ? 'Desenvolvedor (API key própria, 50% off na parte Vertal)' : 'Plataforma (taxa cheia)'}</b></p>
-        <dl class="kv" data-fees><dt>Pix</dt><dd>${brl(m.feeTier === 'developer' ? 25 : 49)} por pagamento</dd><dt>Boleto</dt><dd>${brl(349)} por boleto pago</dd><dt>Cartão à vista</dt><dd>${m.feeTier === 'developer' ? '5,04%' : '5,88%'} por venda</dd></dl>
+        <dl class="kv" data-fees><dt>Pix</dt><dd>${brl(m.feeTier === 'developer' ? 25 : 49)} por pagamento</dd><dt>Boleto</dt><dd>${brl(m.feeTier === 'developer' ? 315 : 525)} por boleto pago</dd><dt>Cartão à vista</dt><dd>${m.feeTier === 'developer' ? '5,04%' : '5,88%'} por venda</dd></dl>
         <p class="fine" style="margin-top:12px">Sem mensalidade. A taxa só é cobrada quando o pagamento entra. Entre parênteses: a outra faixa.</p></div>
       <div class="actions"><a class="btn" href="/docs" target="_blank" rel="noopener">Documentação</a><button class="btn danger" data-logout>Sair</button></div>
       <p class="fine" style="text-align:center;margin-top:28px">Dona Maria Pay · VERTAL COMPANY</p>`;

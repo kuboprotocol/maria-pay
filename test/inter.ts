@@ -230,7 +230,7 @@ assert.ok(emit.body.seuNumero.length <= 15);
 assert.deepEqual(emit.body.formasRecebimento, ['BOLETO', 'PIX']);
 assert.deepEqual(emit.body.multa, { codigo: 'PERCENTUAL', taxa: 2 }); assert.deepEqual(emit.body.mora, { codigo: 'TAXAMENSAL', taxa: 1 });
 assert.deepEqual(emit.body.pagador, { cpfCnpj: '65822139000166', tipoPessoa: 'JURIDICA', nome: 'Ana Souza', endereco: 'Rua Francisco Milano', numero: '144', bairro: 'Jardim', cidade: 'São Paulo', uf: 'SP', cep: '04849065', email: 'ana@exemplo.com', ddd: '11', telefone: '987654321' });
-assert.equal(bol.fee, 349);
+assert.equal(bol.fee, 525);
 assert.ok(isValidBrCode(bol.brCode!)); // Pix do boleto
 assert.ok(isValidBarcode(bol.boleto!.barcode)); assert.match(bol.boleto!.digitableLine, /^\d{5}\.\d{5} \d{5}\.\d{6} \d{5}\.\d{6} \d \d{14}$/);
 assert.equal(bol.boleto!.pdfUrl, `${B}/pay/${bol.id}/boleto.pdf`);

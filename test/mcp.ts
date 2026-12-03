@@ -227,7 +227,7 @@ try {
   const sp = data(await stdio.callTool({ name: 'create_pix_charge', arguments: { amount: 2500 } }));
   assert.equal(data(await stdio.callTool({ name: 'simulate_pix_payment', arguments: { id: sp.id } })).status, 'PAID');
   assert.equal(data(await stdio.callTool({ name: 'refund_charge', arguments: { id: sp.id } })).amount, 2500);
-  assert.equal(JSON.parse((await stdio.readResource({ uri: 'mariapay://fees' }) as any).contents[0].text)[1].fee, 349);
+  assert.equal(JSON.parse((await stdio.readResource({ uri: 'mariapay://fees' }) as any).contents[0].text)[1].fee, 525);
   await stdio.close();
 
   const bad = new Client({ name: 'teste-stdio', version: '1.0.0' });

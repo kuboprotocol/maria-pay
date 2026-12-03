@@ -199,7 +199,7 @@ export const TOOLS: ToolDef[] = [
   // ===== Boleto e carnê =====
   {
     name: 'create_boleto', title: 'Criar boleto', toolset: 'boleto', permission: 'TRANSPARENT:CREATE', annotations: CREATE,
-    description: 'Cria um boleto (com QR Pix quando o provedor suporta). Exige pagador com nome e CPF/CNPJ. Taxa de R$ 3,49 só quando pago. Devolve linha digitável (`identificationNumber`), `barCode` e `url`. / Creates a boleto; requires payer name and tax id.',
+    description: 'Cria um boleto (com QR Pix quando o provedor suporta). Exige pagador com nome e CPF/CNPJ. Taxa de R$ 5,25 (R$ 3,15 para desenvolvedores com API key própria) só quando pago. Devolve linha digitável (`identificationNumber`), `barCode` e `url`. / Creates a boleto; requires payer name and tax id.',
     input: {
       amount: cents(300, 'Valor'),
       customer: payer.describe('Pagador (obrigatório). / Payer (required).'),

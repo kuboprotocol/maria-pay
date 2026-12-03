@@ -4,8 +4,8 @@ const { MemoryStore } = await import('../src/store.js');
 const { adminRoutes } = await import('../src/admin.js');
 
 // Faixa plataforma (Donas / Dona Maria Pix, Splittpeças, apps Vertal): taxa cheia
-assert.equal(FEES.pix, 49); assert.equal(FEES.boleto, 349);
-assert.equal(feeFor('pix'), 49); assert.equal(feeFor('pix', 'platform'), 49); assert.equal(feeFor('boleto', 'platform'), 349);
+assert.equal(FEES.pix, 49); assert.equal(FEES.boleto, 525);
+assert.equal(feeFor('pix'), 49); assert.equal(feeFor('pix', 'platform'), 49); assert.equal(feeFor('boleto', 'platform'), 525);
 assert.ok(Math.abs(cardRate(1) - 0.0588) < 1e-9, 'à vista 4,20% + 40% = 5,88%');
 assert.ok(Math.abs(cardRate(12) - 0.23324) < 1e-9, '12x 16,66% + 40% = 23,324%');
 assert.equal(cardFeeFor(10000, 1), 588);
@@ -14,7 +14,7 @@ assert.equal(cardFeeFor(10000, 0), 588); assert.equal(cardFeeFor(10000, 20), 233
 
 // Faixa developer (API key própria): 50% off na parte Vertal
 assert.equal(feeFor('pix', 'developer'), 25, 'R$ 0,49 / 2 = 0,245 → 0,25 (meio centavo para cima)');
-assert.equal(feeFor('boleto', 'developer'), 349, 'boleto sem desconto: custo Woovi desconhecido');
+assert.equal(feeFor('boleto', 'developer'), 315, 'boleto developer: R$ 3,15 fixo');
 assert.ok(Math.abs(cardMarkup('developer') - 0.20) < 1e-12);
 assert.ok(Math.abs(cardRate(1, 'developer') - 0.0504) < 1e-9, 'à vista 4,20% + 20% = 5,04%');
 assert.ok(Math.abs(cardRate(12, 'developer') - 0.19992) < 1e-9, '12x 16,66% + 20% = 19,992%');
@@ -25,7 +25,7 @@ assert.ok(isCardCapture('credit_card') && !isCardCapture('pix') && !isCardCaptur
 const t = feeTable();
 assert.ok(t.some(f => f.method === 'credit_card' && f.feeFormatted === '5,88%' && f.developerFeeFormatted === '5,04%'));
 assert.ok(t.some(f => f.method === 'pix' && f.fee === 49 && f.developerFee === 25 && f.provider === 'InfinitePay'));
-assert.ok(t.some(f => f.method === 'boleto' && f.fee === 349 && f.developerFee === 349 && f.provider === 'Woovi'));
+assert.ok(t.some(f => f.method === 'boleto' && f.fee === 525 && f.developerFee === 315 && f.provider === 'Woovi'));
 assert.equal(t.filter(f => f.method.startsWith('credit_card')).length, 12);
 assert.ok(!t.some(f => /debit/.test(f.method)), 'sem débito');
 
@@ -49,4 +49,4 @@ assert.equal(r.status, 400);
 r = await admin.request('/merchants', { method: 'POST', headers: H, body: JSON.stringify({ name: 'Dev Externo', live: false, feeTier: 'developer' }) });
 j = await r.json(); assert.equal(j.data.feeTier, 'developer');
 
-console.log('✔ taxas: plataforma Pix R$ 0,49 / cartão +40%; developer Pix R$ 0,25 / cartão +20%; boleto R$ 3,49 nas duas; faixa por lojista');
+console.log('✔ taxas: plataforma Pix R$ 0,49 / cartão +40%; developer Pix R$ 0,25 / cartão +20%; boleto R$ 5,25 / R$ 3,15; faixa por lojista');

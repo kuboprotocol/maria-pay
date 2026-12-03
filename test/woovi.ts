@@ -227,7 +227,7 @@ assert.equal(emit.body.type, 'BOLETO'); assert.equal(emit.body.value, 15000); as
 assert.equal(emit.body.daysAfterDueDate, 30);
 assert.deepEqual(emit.body.fines, { value: 200 }); assert.deepEqual(emit.body.interests, { value: 3 }); // 2% de multa; 1% ao mês ≈ 0,03% ao dia
 assert.deepEqual(emit.body.customer, { name: 'Ana Souza', taxID: '65822139000166', email: 'ana@exemplo.com', phone: '5511987654321', address: { zipcode: '04849065', street: 'Rua Francisco Milano', number: '144', neighborhood: 'Jardim', city: 'São Paulo', state: 'SP', country: 'BR' } });
-assert.equal(bol.fee, 349);
+assert.equal(bol.fee, 525);
 assert.ok(isValidBrCode(bol.brCode!)); // Pix do boleto
 assert.ok(isValidBarcode(bol.boleto!.barcode)); assert.match(bol.boleto!.digitableLine, /^\d{5}\.\d{5} \d{5}\.\d{6} \d{5}\.\d{6} \d \d{14}$/);
 assert.equal(bol.boleto!.pdfUrl, `${B}/pay/${bol.id}`); // página da Dona Maria Pay com linha digitável e Pix

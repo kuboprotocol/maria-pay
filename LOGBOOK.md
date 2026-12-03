@@ -1,5 +1,11 @@
 # Diário de bordo
 
+## 2026-12-03 · Boleto R$ 5,25 (Donas/plataforma) e R$ 3,15 (desenvolvedores)
+- Decisão do Laércio (19:48–19:49 BRT): boleto Woovi (cada parcela do carnê) R$ 5,25 na faixa plataforma e R$ 3,15 fixo na faixa developer. Custo Woovi R$ 2,99 por boleto pago. Pix (R$ 0,49 / R$ 0,25) e cartão (InfinitePay +40% / +20%) sem mudança.
+- `src/fees.ts`: padrão `FEE_BOLETO_CENTS` 525 e novo `FEE_BOLETO_DEVELOPER_CENTS` 315 (os dois mudam por variável). Sai a fórmula custo + metade da margem e o `FEE_BOLETO_COST_CENTS`.
+- Em R$ 100,00 o boleto rende R$ 94,75 (Donas) e R$ 96,85 (devs). Docs /docs Taxas, painel da loja, /fees e MCP `mariapay://fees`, README, `docs/PIX-ROUTER.md` e testes atualizados.
+- Atenção: o mínimo do boleto (R$ 3,00 na v2; R$ 5,00 em `/app/api/charges`; R$ 2,50 no Inter) fica abaixo da taxa de R$ 5,25. Sem mudança no mínimo, só registrado.
+
 ## 2026-12-02 · Roteador Pix InfinitePay + Woovi (branch `feat/pix-router-infinitepay-woovi`, PR em rascunho)
 - Decisão do Laércio (20:29 BRT, "Positivo vamos assim"): Pix comum → InfinitePay (Pix R$ 0); QR no app com a nossa marca, split ou Pix Automático → Woovi; se um falhar, o outro. Nada publicado: sem merge, sem deploy, sem variável no Railway, sem dinheiro real, sem conta criada em provedor.
 - `src/pix-router/`: adaptadores InfinitePay (Checkout Integrado: `/links` + `/payment_check`) e Woovi (AppID da loja ou subconta da plataforma; cobrança com `splits`, Pix Automático por `/api/v1/subscriptions`), regras de escolha puras (`planRoute`), failover por timeout/rede/5xx/429/401/403, credenciais por loja cifradas (AES-256-GCM, `PIX_ROUTER_CREDENTIALS_KEY`).
