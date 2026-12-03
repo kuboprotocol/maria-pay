@@ -94,6 +94,7 @@ async def main():
         # volta para a caixinha principal (as telas de computador abaixo usam a mesma sessão)
         await pg.click('#cx-switch'); await pg.wait_for_selector('[data-pick]')
         await pg.click('[data-pick][data-name="Doces da Ana"]'); await pg.wait_for_function("document.querySelector('#store-name').textContent === 'Doces da Ana'")
+        await pg.goto(B + '/app#/conta'); await pg.wait_for_selector('#acc-form')
         d = await br.new_context(viewport={'width': 1280, 'height': 800}, storage_state=await ctx.storage_state(), locale='pt-BR', timezone_id='America/Sao_Paulo')
         dp = await d.new_page()
         await dp.goto(B + '/app#/inicio'); await dp.wait_for_selector('.balance'); await dp.wait_for_timeout(300)
