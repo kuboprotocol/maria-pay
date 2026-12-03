@@ -168,7 +168,7 @@ assinatura (JWKS do provedor), `iss`, `aud`, `exp` e `nonce`.
 | `GITMOON_ISSUER` | opcional; padrão `https://kotfoozekafcjbrbmxvq.supabase.co/auth/v1` |
 | `GITMOON_TRUST_EMAIL` | `true` só se o GitMoon passar a confirmar e-mail no cadastro (padrão: não confia) |
 
-Sem as duas variáveis de um provedor, o botão dele não aparece. O redirect usa `PUBLIC_URL` (ou `MARIAPAY_APP_URL`).
+Sem as duas variáveis de um provedor, o botão dele não aparece. O redirect usa `PUBLIC_URL` (ou `MARIAPAY_APP_URL`). Com vários domínios, liste-os em `MARIAPAY_APP_URLS` (separados por vírgula): o callback volta para o domínio onde o login começou, e cada um precisa estar cadastrado no Google e no GitMoon.
 
 - E-mail **verificado pelo Google** igual ao de uma conta existente entra nessa conta. O GitMoon aceita cadastro sem
   confirmar e-mail, então um e-mail do GitMoon nunca entra numa conta existente: a pessoa entra com senha/Google e
@@ -331,7 +331,7 @@ A Dona Maria Pay fala MCP, então Claude, Codex, Cursor, VS Code, Windsurf, Gemi
 
 ```bash
 # Claude Code
-claude mcp add --transport http maria-pay https://sniperpay-api-production.up.railway.app/mcp \
+claude mcp add --transport http maria-pay https://donamariapay.app/mcp \
   --header "Authorization: Bearer sp_test_..."
 ```
 
