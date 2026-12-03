@@ -1,5 +1,6 @@
 // Página de pagamento hospedada para checkouts e links de pagamento (/pay/bill_...)
 import { brandHead } from './brand.js';
+import { whiteLabelFoot, whiteLabelHead, whiteLabelLogo, type PayBrand } from './white-label.js';
 
 export interface HostedState {
   id: string;
@@ -29,8 +30,8 @@ const FINAL: Record<string, [string, string]> = {
   CANCELLED: ['Link indisponível', 'Este link de pagamento não aceita mais pagamentos.'],
 };
 
-export function hostedCheckoutPage(s: HostedState, baseUrl = ''): string {
-  const title = `Pagar ${brl(s.amount)} · ${s.merchantName}`;
+export function hostedCheckoutPage(s: HostedState, baseUrl = '', brand: PayBrand | null = null): string {
+  const title = `Pagar ${brl(s.amount)} · ${brand ? brand.name : s.merchantName}`;
   const needForm = !s.customer || !s.customer.name || !s.customer.email || !s.customer.taxId;
   const showForm = needForm && !s.skipCustomer;
   const items = s.items.map(i => `
@@ -41,7 +42,7 @@ export function hostedCheckoutPage(s: HostedState, baseUrl = ''): string {
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="robots" content="noindex">
 <title>${esc(title)}</title>
-${brandHead({ title, description: `Pagamento para ${s.merchantName}`, baseUrl, path: `/pay/${s.id}` })}
+${brand ? whiteLabelHead(title) : brandHead({ title, description: `Pagamento para ${s.merchantName}`, baseUrl, path: `/pay/${s.id}` })}
 <style>
   :root{--bg:#111110;--card:#030602;--line:#232320;--field:#0a0d09;--txt:#f5f5f4;--mut:#a3a39c;--dim:#6b6b64;--ok:#4ade80;--err:#f87171}
   *{box-sizing:border-box;margin:0}
@@ -87,7 +88,7 @@ ${brandHead({ title, description: `Pagamento para ${s.merchantName}`, baseUrl, p
   .foot{margin-top:20px;font-size:12px;color:#5c5c56;text-align:center}
 </style></head><body>
 <main class="card">
-  <div class="top"><img class="logo" src="/logo.png" alt="Dona Maria Pay">${s.devMode ? '<span class="pill">Ambiente de teste</span>' : ''}</div>
+  <div class="top">${brand ? whiteLabelLogo(brand) : '<img class="logo" src="/logo.png" alt="Dona Maria Pay">'}${s.devMode ? '<span class="pill">Ambiente de teste</span>' : ''}</div>
   <p class="to">Pagamento para</p>
   <h1>${esc(s.merchantName)}</h1>`;
 
@@ -100,7 +101,7 @@ ${brandHead({ title, description: `Pagamento para ${s.merchantName}`, baseUrl, p
     return `${head}
   <div class="done${good ? '' : ' off'}"><div class="ic">${icon}</div><h2>${t}</h2><p>${sub}</p>
   ${good && s.completionUrl ? `<a href="${esc(s.completionUrl)}">Voltar para a loja</a>` : ''}</div>
-  <div class="foot">Pagamento seguro · Dona Maria Pay</div>
+  <div class="foot">${brand ? whiteLabelFoot(brand) : 'Pagamento seguro · Dona Maria Pay'}</div>
 </main></body></html>`;
   }
 
@@ -130,7 +131,7 @@ ${brandHead({ title, description: `Pagamento para ${s.merchantName}`, baseUrl, p
     <button type="submit" id="go">Continuar</button>
   </form>
   ${s.returnUrl ? `<a class="back" href="${esc(s.returnUrl)}">Voltar</a>` : ''}
-  <div class="foot">Pagamento seguro · Dona Maria Pay</div>
+  <div class="foot">${brand ? whiteLabelFoot(brand) : 'Pagamento seguro · Dona Maria Pay'}</div>
 </main>
 <script>
 (()=>{

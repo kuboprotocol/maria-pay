@@ -3,9 +3,13 @@
   "appName": "Dona Maria Pay",
   "webDir": "www",
   "server": {
-    "url": "https://sniperpay-api-production.up.railway.app/app",
+    "url": "https://donamariapay.app/app",
     "cleartext": false,
-    "allowNavigation": ["sniperpay-api-production.up.railway.app"]
+    "allowNavigation": [
+      "donamariapay.app",
+      "www.donamariapay.app",
+      "sniperpay-api-production.up.railway.app"
+    ]
   },
   "android": {
     "backgroundColor": "#F7F1E8",

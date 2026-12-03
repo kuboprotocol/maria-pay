@@ -1,6 +1,6 @@
 # mariapay
 
-SDK da [Dona Maria Pay](https://sniperpay-api-production.up.railway.app/docs) para Node 18+, Deno e Bun. Sem dependências.
+SDK da [Dona Maria Pay](https://donamariapay.app/docs) para Node 18+, Deno e Bun. Sem dependências.
 
 ```bash
 npm install mariapay
@@ -29,7 +29,7 @@ const ok = MariaPay.verifyWebhook(rawBody, {
 
 ## API v2
 
-`mp.v2` cobre produtos, clientes, cupons, checkout, links de pagamento, checkout transparente (Pix e boleto), reembolso e webhooks. Guia completo em [/docs](https://sniperpay-api-production.up.railway.app/docs).
+`mp.v2` cobre produtos, clientes, cupons, checkout, links de pagamento, checkout transparente (Pix e boleto), reembolso e webhooks. Guia completo em [/docs](https://donamariapay.app/docs).
 
 Quem já usava os nomes `SniperPay`, `SniperPayError` e `SNIPERPAY_WEBHOOK_PUBLIC_KEY` pode continuar: eles são exportados como apelidos.
 

@@ -161,7 +161,7 @@ export class MariaPayError extends Error {
 export class MariaPay {
   private baseUrl: string;
   constructor(private apiKey: string, opts: { baseUrl?: string } = {}) {
-    this.baseUrl = (opts.baseUrl ?? 'https://sniperpay-api-production.up.railway.app').replace(/\/$/, '');
+    this.baseUrl = (opts.baseUrl ?? 'https://donamariapay.app').replace(/\/$/, '');
   }
 
   private async raw<T>(method: string, path: string, body?: unknown) {

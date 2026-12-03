@@ -1,5 +1,5 @@
 // Texto para agentes: servido em /llms.txt e como recurso MCP mariapay://docs/guia.
-export const DEFAULT_BASE_URL = 'https://sniperpay-api-production.up.railway.app';
+export const DEFAULT_BASE_URL = 'https://donamariapay.app';
 
 export function llmsTxt(baseUrl = DEFAULT_BASE_URL): string {
   const B = baseUrl.replace(/\/$/, '');

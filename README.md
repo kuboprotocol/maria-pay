@@ -182,7 +182,7 @@ assinatura (JWKS do provedor), `iss`, `aud`, `exp` e `nonce`.
 | `GITMOON_ISSUER` | opcional; padrão `https://kotfoozekafcjbrbmxvq.supabase.co/auth/v1` |
 | `GITMOON_TRUST_EMAIL` | `true` só se o GitMoon passar a confirmar e-mail no cadastro (padrão: não confia) |
 
-Sem as duas variáveis de um provedor, o botão dele não aparece. O redirect usa `PUBLIC_URL` (ou `MARIAPAY_APP_URL`).
+Sem as duas variáveis de um provedor, o botão dele não aparece. O redirect usa `PUBLIC_URL` (ou `MARIAPAY_APP_URL`). Com vários domínios, liste-os em `MARIAPAY_APP_URLS` (separados por vírgula): o callback volta para o domínio onde o login começou, e cada um precisa estar cadastrado no Google e no GitMoon.
 
 - E-mail **verificado pelo Google** igual ao de uma conta existente entra nessa conta. O GitMoon aceita cadastro sem
   confirmar e-mail, então um e-mail do GitMoon nunca entra numa conta existente: a pessoa entra com senha/Google e
@@ -345,7 +345,7 @@ A Dona Maria Pay fala MCP, então Claude, Codex, Cursor, VS Code, Windsurf, Gemi
 
 ```bash
 # Claude Code
-claude mcp add --transport http maria-pay https://sniperpay-api-production.up.railway.app/mcp \
+claude mcp add --transport http maria-pay https://donamariapay.app/mcp \
   --header "Authorization: Bearer sp_test_..."
 ```
 
@@ -379,3 +379,11 @@ scripts/              criar API key, registrar webhook Efí, Cora e Inter
 
 ## Próximos passos no roadmap
 Painel web do lojista (chaves, extrato e webhooks), assinaturas, cartão, split de pagamentos, Pix Automático (recorrência), saques e liquidação via Vibe Bank, além de recompensas em token para os lojistas.
+
+## Marca branca por lojista
+
+`PUT /v1/merchant/brand` com `{ "whiteLabel": true, "name": "Sua Loja", "logoUrl": "https://..." }` (logo só HTTPS).
+Com a marca branca ligada, as páginas que o pagador vê (`/pay/:id` da v1 e o checkout hospedado da v2) mostram só o
+nome e o logo do lojista — sem logo, nome, favicon ou prévia de link da Dona Maria Pay — e o nome cadastrado vai no QR
+Pix quando o lojista tem chave Pix própria. `GET /v1/merchant/brand` lê a configuração. Atenção: o nome que o app do
+banco mostra ao pagar um Pix é o do titular da chave Pix que recebe; isso não muda por API.

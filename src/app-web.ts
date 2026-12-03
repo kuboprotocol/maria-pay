@@ -182,12 +182,27 @@ export function mountWebApp(app: Hono<any>, d: Deps) {
   const oauthFetch = d.oauthFetch ?? fetch;
   const jwks = new JwksCache();
   const oauthByIp = attemptLimiter(40, 15 * 60_000);
-  const appBase = (c: Context) => {
-    const fixed = (process.env.MARIAPAY_APP_URL || config.publicUrl || '').trim().replace(/\/+$/, '');
-    if (fixed) return fixed;
+  const trimUrl = (v: string) => v.trim().replace(/\/+$/, '');
+  const requestOrigin = (c: Context) => {
     const u = new URL(c.req.url);
     const proto = c.req.header('x-forwarded-proto') ?? u.protocol.replace(':', '');
     return `${proto}://${c.req.header('x-forwarded-host') ?? c.req.header('host') ?? u.host}`;
+  };
+  /**
+   * Endereço do app usado no redirect_uri do OAuth. O cookie do fluxo é do host onde o login começou,
+   * então quando o pedido chega por um dos domínios conhecidos (MARIAPAY_APP_URLS, separados por vírgula)
+   * o callback volta para esse mesmo domínio. Senão vale o endereço fixo (MARIAPAY_APP_URL ou PUBLIC_URL).
+   */
+  const appBase = (c: Context) => {
+    const known = (process.env.MARIAPAY_APP_URLS ?? '').split(',').map(trimUrl).filter(Boolean);
+    if (known.length) {
+      const here = requestOrigin(c).toLowerCase();
+      const hit = known.find(k => k.toLowerCase() === here);
+      if (hit) return hit;
+    }
+    const fixed = trimUrl(process.env.MARIAPAY_APP_URL || config.publicUrl || '');
+    if (fixed) return fixed;
+    return requestOrigin(c);
   };
   const redirectUri = (c: Context, p: ProviderId) => `${appBase(c)}/app/auth/${p}/callback`;
   const isProvider = (v: string): v is ProviderId => (PROVIDER_IDS as string[]).includes(v);
