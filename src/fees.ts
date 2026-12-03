@@ -40,17 +40,15 @@ export const isCardCapture = (m?: string) => !!m && /card|cart|credit|debit/i.te
 export function feeTable() {
   const brl = (c: number) => (c / 100).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
   const pct = (r: number) => (r * 100).toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + '%';
-  const fixed = (Object.keys(FEES) as ChargeKind[]).map(k => ({
-    method: k as string,
-    fee: FEES[k],
-    feeFormatted: brl(FEES[k]),
-    chargedWhen: 'pago',
-  }));
-  const card = [1, 2, 6, 12].map(n => ({
+  const fixed: { method: string; fee: number; feeFormatted: string; chargedWhen: string; installments?: number; providerRate?: string }[] =
+    (Object.keys(FEES) as ChargeKind[]).map(k => ({ method: k as string, fee: FEES[k], feeFormatted: brl(FEES[k]), chargedWhen: 'pago' }));
+  const card = Array.from({ length: 12 }, (_, i) => i + 1).map(n => ({
     method: n === 1 ? 'credit_card' : `credit_card_${n}x`,
     fee: Math.round(cardRate(n) * 10000) / 100, // em %
     feeFormatted: pct(cardRate(n)),
     chargedWhen: 'pago',
+    installments: n,
+    providerRate: pct(INFINITEPAY_CARD_RATES[n]),
   }));
   return [...fixed, ...card];
 }

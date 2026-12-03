@@ -588,10 +588,19 @@
         <dt>ID da loja</dt><dd class="mono">${esc(m.id)}</dd>
       </dl></div>
       <h3 class="sec">Taxas</h3>
-      <div class="card"><dl class="kv"><dt>Pix</dt><dd>${brl(50)} por pagamento</dd><dt>Boleto</dt><dd>${brl(349)} por boleto pago</dd></dl>
+      <div class="card"><dl class="kv" data-fees><dt>Pix</dt><dd>${brl(50)} por pagamento</dd><dt>Boleto</dt><dd>${brl(349)} por boleto pago</dd><dt>Cartão à vista</dt><dd>5,88% por venda</dd></dl>
         <p class="fine" style="margin-top:12px">Sem mensalidade. A taxa só é cobrada quando o pagamento entra.</p></div>
       <div class="actions"><a class="btn" href="/docs" target="_blank" rel="noopener">Documentação</a><button class="btn danger" data-logout>Sair</button></div>
       <p class="fine" style="text-align:center;margin-top:28px">Dona Maria Pay · VERTAL COMPANY</p>`;
+    // Taxas sempre da API (/fees): Pix, boleto e cartão de 1x a 12x
+    fetch('/fees', { headers: { Accept: 'application/json' } }).then(r => r.json()).then(j => {
+      const el = $('[data-fees]'); if (!el || !Array.isArray(j?.data)) return;
+      el.innerHTML = j.data.map(f => {
+        const label = f.method === 'pix' ? 'Pix' : f.method === 'boleto' ? 'Boleto' : f.installments === 1 ? 'Cartão à vista' : `Cartão ${f.installments}x`;
+        const how = f.method === 'pix' ? 'por pagamento' : f.method === 'boleto' ? 'por boleto pago' : 'por venda';
+        return `<dt>${label}</dt><dd>${esc(f.feeFormatted)} ${how}</dd>`;
+      }).join('');
+    }).catch(() => {});
     if ($('#tax-form')) bindForm($('#tax-form'), async v => {
       const r = await api('POST', '/account', { taxId: v.taxId });
       me.merchant.taxId = r.taxId; toast('CPF ou CNPJ salvo'); account();

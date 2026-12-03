@@ -1,7 +1,8 @@
 import { brandHead } from './brand.js';
-import { FEES } from './fees.js';
+import { FEES, INFINITEPAY_CARD_RATES, CARD_MARKUP, cardRate, cardFeeFor } from './fees.js';
 import { webhookSignatureKey } from './webhooks.js';
 import { mcpSections } from './docs-mcp.js';
+const pctf = (r: number) => (r * 100).toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + '%';
 
 const brl = (c: number) => (c / 100).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
 const esc = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
@@ -28,7 +29,14 @@ pix.paymentUrl    // página de pagamento pronta para enviar ao cliente`)}
       <div class="fees">
         <div class="fee"><span>Pix</span><b>${brl(FEES.pix)}</b><small>por Pix recebido</small></div>
         <div class="fee"><span>Boleto</span><b>${brl(FEES.boleto)}</b><small>por boleto pago (cada parcela do carnê)</small></div>
+        <div class="fee"><span>Cartão de crédito</span><b>${pctf(cardRate(1))}</b><small>à vista, pelo link de pagamento</small></div>
       </div>
+      <h3>Cartão de crédito</h3>
+      <p>No cartão, a taxa é a da InfinitePay mais ${Math.round(CARD_MARKUP * 100)}% em cima dela, calculada sobre o valor da venda e cobrada só quando o pagamento confirma. Débito não é aceito no link de pagamento. Os juros do parcelamento podem ser repassados ao comprador.</p>
+      <table><thead><tr><th>Parcelas</th><th>Taxa InfinitePay</th><th>Taxa Dona Maria Pay</th><th>Em R$ 100,00</th></tr></thead><tbody>
+        ${Object.keys(INFINITEPAY_CARD_RATES).map(Number).map(n => `<tr><td>${n === 1 ? 'À vista' : n + 'x'}</td><td>${pctf(INFINITEPAY_CARD_RATES[n])}</td><td><b>${pctf(cardRate(n))}</b></td><td>${brl(cardFeeFor(10000, n))}</td></tr>`).join('')}
+      </tbody></table>
+      <p>Tabela completa também em <code>GET /v1/fees</code>. Taxas da InfinitePay conferidas em 03/12/2026 (plano em 1 dia útil, Visa, Mastercard, Elo e Amex).</p>
       <p>A taxa aparece em cada cobrança (<code>fee</code> e <code>netAmount</code>) e no saldo (<code>GET /v1/merchant/balance</code>). Exemplo: um Pix de R$ 100,00 rende <b>${brl(10000 - FEES.pix)}</b> líquidos.</p>`],
     ['auth', 'Autenticação e ambientes', `
       <p>Envie a chave no header <code>Authorization</code>. Toda resposta segue o formato <code>{ "data": ..., "error": null }</code>.</p>
