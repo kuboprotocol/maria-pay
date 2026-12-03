@@ -1,5 +1,13 @@
 # Diário de bordo
 
+## 2026-12-03 · Caixinhas: até 10 por conta (branch `feat/caixinhas`, PR em rascunho)
+- Pedido do Laércio: na conta da Vertal Company, separar o dinheiro de cada negócio (ex.: "Splittpeças" e "Dona Maria Pix") sem abrir outro CNPJ. Nada publicado: sem merge, sem deploy, sem tocar no Railway nem no banco de produção.
+- **Desenho:** caixinha = lojista (`sp_merchants`) que já existe, agora dentro de uma conta (`sp_accounts`, coluna nova `sp_merchants.account_id`). Chaves, webhooks, cobranças, taxas, reembolsos, saldo e extrato já eram por lojista, então nada disso muda: o `merchant_id` de cada cobrança é a caixinha. Limite de 10 por conta na API e no banco (trigger com trava na linha da conta).
+- **Migração `008_caixinhas.sql` (só acrescenta, pode rodar de novo):** `sp_accounts`, `sp_merchants.account_id`, lojistas existentes viram a caixinha única da própria conta (`acc_<mesmo sufixo>`), trigger do limite, `sp_caixinha_transfers` (movimentos entre caixinhas, imutáveis por trigger).
+- **App `/app`:** aba Caixinhas (total da conta, saldo de cada uma, criar até 10, renomear, logo, abrir, extrato, mover dinheiro), troca de caixinha pelo nome no topo, avisos "Entrou R$ X na caixinha Y" enquanto o app está aberto. A caixinha aberta fica na sessão; todas as telas (cobranças, links, chaves, webhooks) passam a ser dela.
+- **API:** `GET /v1/caixinha`; `caixinhaId` nas cobranças v1; `data.caixinha` em todo webhook; `transfersIn/transfersOut` no saldo (o `net` já desconta). Admin: `POST /admin/accounts`, `GET /admin/accounts/:id`, `POST /admin/accounts/:id/caixinhas` (liga um lojista existente), `GET /admin/merchants/:id/account`, `POST /admin/merchants` com `accountId`.
+- **Testes:** `test/caixinhas.ts` (no `npm test`) e conferência da 008 + PgStore num Postgres em memória (PGlite).
+
 ## 2026-11-29 · App do lojista: web em `/app` e Android (branch `feat/app-lojista`, PR #7 em rascunho)
 - Pedido do Laércio para o Hack Brasil (prazo 30/11, 23:59 BRT). Nada publicado: sem merge, sem deploy, sem tocar no Railway nem no banco de produção.
 - **Web `/app`** (PWA: manifest próprio com `start_url /app`, ícones do logo, service worker só para a casca; `/app/api` nunca passa pelo cache). Telas: entrar, criar conta, Início (saldo líquido, bruto, taxas, pendentes, da mesma conta do `GET /v1/merchant/balance`), Cobranças (lista com filtro, detalhe com QR, copia e cola, linha digitável, enviar/copiar link, simular pagamento no modo de teste, cancelar, reembolsar), Links de pagamento (cria produto + link da v2), Integração (chaves `sp_test_` criadas pelo próprio lojista, mostradas uma vez, revogar; `sp_live_` respondem 403 "liberadas após a aprovação da conta"; webhooks da v2), Conta (nome, dados, taxas, sair).

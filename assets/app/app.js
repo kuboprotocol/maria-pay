@@ -103,7 +103,7 @@
 
   // ---------- Entrar / cadastro ----------
   function showAuth(which) {
-    stopPoll(); closeSheet();
+    stopPoll(); stopNews(); closeSheet();
     me = null; csrf = '';
     $('#boot').hidden = true; $('#shell').hidden = true; $('#auth').hidden = false;
     const signup = which === 'signup';
@@ -198,10 +198,18 @@
   async function start() {
     try { me = await api('GET', '/me'); } catch { if ($('#auth').hidden) showAuth('login'); return; }
     csrf = me.csrf;
-    $('#store-name').textContent = me.merchant.name;
+    paintHeader();
     $('#boot').hidden = true; $('#auth').hidden = true; $('#shell').hidden = false;
+    startNews();
     route();
   }
+  function paintHeader() {
+    $('#store-name').textContent = me.merchant.name;
+    const many = !!(me.account && me.account.caixinhas > 1);
+    $('#cx-switch').classList.toggle('solo', !many);
+    $('#cx-switch').title = many ? 'Trocar de caixinha' : 'Caixinhas';
+  }
+  $('#cx-switch').addEventListener('click', () => { if (me) pickCaixinha(); });
 
   // ---------- Rotas ----------
   const view = () => $('#view');
@@ -211,7 +219,7 @@
     stopPoll();
     const [, tab = 'inicio', id] = (location.hash || '#/inicio').split('/');
     $$('.side a').forEach(a => a.classList.toggle('on', a.dataset.tab === tab));
-    const screens = { inicio: home, cobrancas: id ? chargeDetail : charges, links, integracao: integration, conta: account };
+    const screens = { inicio: home, caixinhas: id ? caixinhaStatement : caixinhas, cobrancas: id ? chargeDetail : charges, links, integracao: integration, conta: account };
     (screens[tab] || home)(id && decodeURIComponent(id));
     window.scrollTo(0, 0);
   }
@@ -228,7 +236,7 @@
     let bal, list;
     try { [bal, list] = await Promise.all([api('GET', '/balance'), api('GET', '/charges')]); } catch (e) { return failed(e.message); }
     view().innerHTML = `
-      <div class="page-head"><div><h2 class="page">Início</h2><p>Resumo das suas vendas no modo de teste.</p></div></div>
+      <div class="page-head"><div><h2 class="page">Início</h2><p>${me.account && me.account.caixinhas > 1 ? `Caixinha <b>${esc(me.merchant.name)}</b>, no modo de teste. <a href="#/caixinhas">Ver todas</a>` : 'Resumo das suas vendas no modo de teste.'}</p></div></div>
       <div class="card balance">
         <div class="label">Saldo líquido</div>
         <div class="big">${brl(bal.net)}</div>
@@ -251,6 +259,175 @@
     $('[data-new-link]').onclick = newLink;
     bindChargeRows();
   }
+
+  // ---------- Caixinhas ----------
+  // Uma conta pode ter até 10 caixinhas, uma por negócio. Cada uma tem saldo, cobranças, links, chaves e webhooks próprios.
+  const initial = n => esc((String(n || '?').trim()[0] || '?').toUpperCase());
+  const cxDot = c => `<span class="cx-dot">${c.logoUrl ? `<img src="${esc(c.logoUrl)}" alt="" referrerpolicy="no-referrer">` : initial(c.name)}</span>`;
+
+  async function openCaixinha(id, name) {
+    await api('POST', `/caixinhas/${encodeURIComponent(id)}/open`);
+    me = await api('GET', '/me'); csrf = me.csrf; paintHeader();
+    closeSheet(); toast(`Caixinha ${name || me.merchant.name} aberta`);
+    if (location.hash === '#/inicio') route(); else location.hash = '#/inicio';
+  }
+
+  async function pickCaixinha() {
+    let d;
+    try { d = await api('GET', '/caixinhas'); } catch (e) { return toast(e.message); }
+    openSheet('Suas caixinhas', `
+      <p class="muted">Cada caixinha separa o dinheiro de um negócio. A caixinha aberta é onde você vê e cria cobranças.</p>
+      <div class="list">${d.caixinhas.map(c => `
+        <button class="item" data-pick="${esc(c.id)}" data-name="${esc(c.name)}">
+          ${cxDot(c)}
+          <span class="grow"><span class="t">${esc(c.name)}</span><span class="s">${c.open ? '<span class="cx-open">Aberta agora</span>' : 'Toque para abrir'}</span></span>
+          <span class="amt">${brl(c.balance.net)}</span>
+        </button>`).join('')}</div>
+      <div class="actions"><a class="btn" href="#/caixinhas" data-close>Ver todas</a>${d.canCreate ? '<button class="btn primary" data-new-cx>Nova caixinha</button>' : ''}</div>`, b => {
+      $$('[data-pick]', b).forEach(x => (x.onclick = () => {
+        if (x.dataset.pick === me.merchant.id) return closeSheet();
+        openCaixinha(x.dataset.pick, x.dataset.name).catch(e => toast(e.message));
+      }));
+      const n = $('[data-new-cx]', b); if (n) n.onclick = newCaixinha;
+    });
+  }
+
+  async function caixinhas() {
+    loading();
+    let d;
+    try { d = await api('GET', '/caixinhas'); } catch (e) { return failed(e.message); }
+    const many = d.caixinhas.length > 1;
+    view().innerHTML = `
+      <div class="page-head"><div><h2 class="page">Caixinhas</h2><p>Separe o dinheiro de cada negócio. Cada caixinha tem o próprio saldo, cobranças e chaves.</p></div>
+        ${d.canCreate ? '<button class="btn primary small" data-new-cx>Nova</button>' : ''}</div>
+      <div class="card balance">
+        <div class="label">${many ? `Total em ${d.caixinhas.length} caixinhas` : 'Saldo'}</div>
+        <div class="big">${brl(d.total.net)}</div>
+        <div class="muted" style="font-size:13px">${d.total.pendingAmount ? `${brl(d.total.pendingAmount)} aguardando pagamento` : 'Nada aguardando pagamento'}</div>
+      </div>
+      <div class="list">${d.caixinhas.map(c => `
+        <div class="item">
+          ${cxDot(c)}
+          <span class="grow"><span class="t">${esc(c.name)}</span>
+            <span class="s">${c.open ? '<span class="cx-open">Aberta agora</span> · ' : ''}${c.balance.paidCount} ${c.balance.paidCount === 1 ? 'venda paga' : 'vendas pagas'}${c.balance.pendingAmount ? ' · ' + brl(c.balance.pendingAmount) + ' aguardando' : ''}</span></span>
+          <span class="amt">${brl(c.balance.net)}</span>
+        </div>
+        <div class="actions" style="margin:0 0 6px;padding:0 4px 10px">
+          <a class="btn small" href="#/caixinhas/${encodeURIComponent(c.id)}">Extrato</a>
+          ${c.open ? '' : `<button class="btn small" data-open="${esc(c.id)}" data-name="${esc(c.name)}">Abrir</button>`}
+          <button class="btn small" data-rename="${esc(c.id)}" data-name="${esc(c.name)}">Renomear</button>
+        </div>`).join('')}</div>
+      ${many ? '<div class="actions"><button class="btn" data-move>Mover dinheiro entre caixinhas</button></div>' : ''}
+      <p class="fine">${d.caixinhas.length} de ${d.limit} caixinhas.${d.canCreate ? '' : ' Você chegou ao limite.'} O dinheiro que entra numa cobrança vai para a caixinha em que ela foi criada (pelo app ou pela chave de API daquela caixinha).</p>`;
+    $$('[data-new-cx]').forEach(x => (x.onclick = newCaixinha));
+    $$('[data-open]').forEach(x => (x.onclick = () => openCaixinha(x.dataset.open, x.dataset.name).catch(e => toast(e.message))));
+    $$('[data-rename]').forEach(x => (x.onclick = () => renameCaixinha(x.dataset.rename, x.dataset.name)));
+    const mv = $('[data-move]'); if (mv) mv.onclick = () => moveMoney(d);
+  }
+
+  function newCaixinha() {
+    openSheet('Nova caixinha', `
+      <form id="cx-form" novalidate>
+        <label>Nome da caixinha<input name="name" maxlength="60" required placeholder="Ex.: Splittpeças"></label>
+        <p class="form-error" role="alert"></p>
+        <button class="btn primary block" type="submit">Criar caixinha</button>
+        <p class="fine">Ela começa com saldo zero e as próprias chaves e webhooks. Até ${me.account ? me.account.limit : 10} caixinhas por conta.</p>
+      </form>`, b => bindForm($('#cx-form', b), async v => {
+      const r = await api('POST', '/caixinhas', { name: v.name });
+      me = await api('GET', '/me'); csrf = me.csrf; paintHeader();
+      closeSheet(); toast(`Caixinha ${r.name} criada`);
+      if (location.hash === '#/caixinhas') caixinhas(); else location.hash = '#/caixinhas';
+    }));
+  }
+
+  function renameCaixinha(id, name) {
+    openSheet('Renomear caixinha', `
+      <form id="cx-rename" novalidate>
+        <label>Nome<input name="name" maxlength="60" required value="${esc(name)}"></label>
+        <p class="form-error" role="alert"></p>
+        <button class="btn primary block" type="submit">Salvar</button>
+      </form>`, b => bindForm($('#cx-rename', b), async v => {
+      const r = await api('POST', `/caixinhas/${encodeURIComponent(id)}/rename`, { name: v.name });
+      if (id === me.merchant.id) { me.merchant.name = r.name; paintHeader(); }
+      closeSheet(); toast('Nome salvo');
+      if (location.hash.startsWith('#/caixinhas')) route();
+    }));
+  }
+
+  function moveMoney(d) {
+    const opts = sel => d.caixinhas.map(c => `<option value="${esc(c.id)}" ${c.id === sel ? 'selected' : ''}>${esc(c.name)} · ${brl(c.balance.net)}</option>`).join('');
+    const other = (d.caixinhas.find(c => c.id !== d.current) || d.caixinhas[1]).id;
+    openSheet('Mover dinheiro', `
+      <form id="mv-form" novalidate>
+        <label>Sai da caixinha<select name="from">${opts(d.current)}</select></label>
+        <label>Vai para a caixinha<select name="to">${opts(other)}</select></label>
+        <label>Valor<input name="amount" inputmode="numeric" data-mask="money" placeholder="R$ 0,00" required autocomplete="off"></label>
+        <label>Observação (opcional)<input name="note" maxlength="140" placeholder="Ex.: acerto de outubro"></label>
+        <p class="form-error" role="alert"></p>
+        <button class="btn primary block" type="submit">Mover</button>
+        <p class="fine">Só muda o controle entre as suas caixinhas: o dinheiro continua na mesma conta. Fica registrado no extrato das duas.</p>
+      </form>`, b => bindForm($('#mv-form', b), async v => {
+      const amount = cents(v.amount);
+      if (!amount) throw new Error('Informe o valor.');
+      if (v.from === v.to) throw new Error('Escolha duas caixinhas diferentes.');
+      const r = await api('POST', '/caixinhas/transfer', { from: v.from, to: v.to, amount, note: v.note || undefined });
+      closeSheet(); toast(`${brl(r.amount)} movidos para ${r.to.name}`);
+      if (location.hash.startsWith('#/caixinhas')) route();
+    }));
+  }
+
+  async function caixinhaStatement(id) {
+    loading();
+    let d;
+    try { d = await api('GET', `/caixinhas/${encodeURIComponent(id)}/statement`); } catch (e) { return failed(e.message); }
+    const b = d.balance;
+    view().innerHTML = `
+      <a class="back" href="#/caixinhas">${ICON.back}Caixinhas</a>
+      <div class="card balance">
+        <div class="label">Saldo da caixinha ${esc(d.caixinha.name)}</div>
+        <div class="big">${brl(b.net)}</div>
+        <div class="muted" style="font-size:13px">Entrou ${brl(b.gross)} · taxas ${brl(b.fees)}${b.refunded ? ' · devolvido ' + brl(b.refunded) : ''}${b.transfersIn || b.transfersOut ? ' · movido ' + brl(b.transfersIn - b.transfersOut) : ''}</div>
+      </div>
+      ${d.caixinha.open ? '' : `<div class="actions"><button class="btn" data-open>Abrir esta caixinha</button></div>`}
+      <h3 class="sec">Extrato</h3>
+      ${d.entries.length ? `<div class="list">${d.entries.map(e => `
+        <${e.chargeId ? `button class="item" data-charge="${esc(e.chargeId)}"` : 'div class="item"'}>
+          <span class="grow"><span class="t">${esc(e.title)}</span>
+            <span class="s">${fmtDate(e.at)}${e.type === 'entrada' && e.fee ? ' · taxa ' + brl(e.fee) : ''}${e.note ? ' · ' + esc(e.note) : ''}</span></span>
+          <span class="amt ${e.net < 0 ? 'neg' : 'pos'}">${e.net < 0 ? '−' : '+'} ${brl(Math.abs(e.net))}</span>
+        </${e.chargeId ? 'button' : 'div'}>`).join('')}</div>`
+        : '<div class="list"><div class="empty"><b>Nada por aqui ainda</b>Quando um pagamento entrar nesta caixinha, ele aparece aqui.</div></div>'}
+      <p class="fine">Mostra o que já foi pago, reembolsado ou movido. Cobranças que aguardam pagamento ficam em Cobranças.</p>`;
+    const o = $('[data-open]'); if (o) o.onclick = () => openCaixinha(d.caixinha.id, d.caixinha.name).catch(e => toast(e.message));
+    $$('[data-charge]').forEach(x => (x.onclick = async () => {
+      // a cobrança é da caixinha deste extrato: abre a caixinha antes, se precisar
+      try {
+        if (!d.caixinha.open) { await api('POST', `/caixinhas/${encodeURIComponent(d.caixinha.id)}/open`); me = await api('GET', '/me'); csrf = me.csrf; paintHeader(); }
+        location.hash = `#/cobrancas/${encodeURIComponent(x.dataset.charge)}`;
+      } catch (e) { toast(e.message); }
+    }));
+  }
+
+  // Avisos: "Entrou R$ X na caixinha Y" (qualquer caixinha da conta), enquanto o app está aberto
+  let newsTimer = null, newsSince = null;
+  const shown = new Set();
+  function stopNews() { if (newsTimer) { clearInterval(newsTimer); newsTimer = null; } newsSince = null; }
+  async function checkNews() {
+    if (!me) return;
+    try {
+      const r = await api('GET', `/caixinhas/news${newsSince ? '?since=' + encodeURIComponent(newsSince) : ''}`);
+      newsSince = r.now;
+      for (const it of r.items) {
+        if (shown.has(it.chargeId)) continue;
+        shown.add(it.chargeId);
+        toast(it.text);
+        if (document.hidden && 'Notification' in window && Notification.permission === 'granted') {
+          try { new Notification('Dona Maria Pay', { body: it.text, icon: '/app/icons/icon-192.png', tag: it.chargeId }); } catch { /* sem aviso do sistema */ }
+        }
+      }
+    } catch { /* tenta de novo no próximo ciclo */ }
+  }
+  function startNews() { stopNews(); checkNews(); newsTimer = setInterval(checkNews, 20000); }
 
   // ---------- Cobranças ----------
   let chargeFilter = 'all';
@@ -555,7 +732,7 @@
       <div class="page-head"><div><h2 class="page">Conta</h2></div></div>
       <div class="card">
         <form id="acc-form" novalidate>
-          <label>Nome da loja<input name="name" maxlength="120" value="${esc(m.name)}" required></label>
+          <label>${me.account && me.account.caixinhas > 1 ? 'Nome da caixinha aberta' : 'Nome da loja'}<input name="name" maxlength="120" value="${esc(m.name)}" required></label>
           <p class="form-error" role="alert"></p>
           <button class="btn small" type="submit">Salvar nome</button>
         </form>
@@ -599,7 +776,7 @@
     $$('[data-link]').forEach(b => (b.onclick = () => startOAuth(b.dataset.link, true).catch(x => toast(x.message))));
     bindForm($('#acc-form'), async v => {
       const r = await api('POST', '/account', { name: v.name });
-      me.merchant.name = r.name; $('#store-name').textContent = r.name; toast('Nome atualizado');
+      me.merchant.name = r.name; paintHeader(); toast('Nome atualizado');
     });
     $('[data-logout]').onclick = async () => {
       try { await api('POST', '/logout'); } catch { /* sai mesmo assim */ }

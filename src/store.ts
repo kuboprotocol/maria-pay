@@ -216,7 +216,27 @@ export class PgRepo<T extends { id: string }> implements Repo<T> {
 
 /** Marca branca: o pagador vê só name/logoUrl do lojista nas páginas /pay/* (sem a marca da plataforma). */
 export interface MerchantBrand { whiteLabel: boolean; name: string | null; logoUrl: string | null }
-export interface Merchant { id: string; name: string; webhookUrl: string | null; webhookSecret: string | null; brand?: MerchantBrand }
+/**
+ * Lojista = caixinha. accountId: a conta dona (até 10 caixinhas por conta). Ausente na criação = conta nova só dela
+ * (acc_ + o mesmo sufixo do id). null só em lojista criado antes da migração 008 por uma versão antiga.
+ */
+export interface Merchant { id: string; name: string; webhookUrl: string | null; webhookSecret: string | null; brand?: MerchantBrand; accountId?: string | null; createdAt?: Date }
+
+/** Conta dona das caixinhas (ex.: Vertal Company). */
+export interface Account { id: string; name: string; taxId: string | null; createdAt: Date }
+/** Limite de caixinhas por conta (o banco também garante, na migração 008). */
+export const MAX_CAIXINHAS = 10;
+/** Movimento entre duas caixinhas da mesma conta. Imutável: para desfazer, outro movimento de volta. */
+export interface CaixinhaTransfer {
+  id: string; accountId: string; mode: Mode; fromMerchantId: string; toMerchantId: string; amount: number;
+  note: string | null; createdBy: string | null; createdAt: Date;
+}
+/** Erro com code para a API traduzir: 'limite' (10 caixinhas) ou 'saldo' (saldo insuficiente para mover). */
+export class CaixinhaError extends Error { constructor(public code: 'limite' | 'saldo' | 'conta', msg: string) { super(msg); } }
+/** id da conta própria de um lojista sem conta: acc_ + o mesmo sufixo (igual ao preenchimento da migração 008) */
+export const ownAccountId = (merchantId: string) => `acc_${merchantId.slice(merchantId.indexOf('_') + 1)}`;
+/** Cobrança paga numa caixinha (avisos do app: "Entrou R$ X na caixinha ...") */
+export interface PaidNews { chargeId: string; merchantId: string; amount: number; kind: string; paidAt: Date; description: string | null }
 /** permissions: null = todas (chaves antigas) */
 export interface ApiKeyRecord { id: string; merchantId: string; mode: Mode; permissions?: string[] | null }
 /** Chave como aparece no app do lojista (nunca a chave em si: só o prefixo) */
@@ -245,7 +265,11 @@ export interface PixKey { id: string; merchantId: string; mode: Mode; key: strin
  * (a taxa da venda reembolsada continua cobrada, salvo refund.feeReturned), refunded = valor devolvido aos clientes.
  * net = gross - fees - refunded é o saldo disponível, de onde sai cada reembolso.
  */
-export interface Summary { paidCount: number; gross: number; fees: number; refundedCount: number; refunded: number; net: number; pendingCount: number; pendingAmount: number }
+export interface Summary {
+  paidCount: number; gross: number; fees: number; refundedCount: number; refunded: number; net: number; pendingCount: number; pendingAmount: number;
+  /** movido de outras caixinhas para esta / desta para outras (net já considera os dois) */
+  transfersIn?: number; transfersOut?: number;
+}
 
 export interface ListFilter { kind?: ChargeKind; carnetId?: string; limit: number }
 
@@ -289,6 +313,22 @@ export interface Store {
   createPixKey(k: PixKey): Promise<void>;
   listPixKeys(merchantId: string, mode: Mode): Promise<PixKey[]>;
   summary(merchantId: string, mode: Mode): Promise<Summary>;
+  // ---- caixinhas ----
+  getAccount(id: string): Promise<Account | null>;
+  createAccount(a: Account): Promise<void>;
+  /** conta do lojista; cria a conta própria (acc_...) se ele ainda não tiver (lojista de antes da 008) */
+  ensureAccount(merchantId: string): Promise<string>;
+  /** caixinhas da conta, da mais antiga para a mais nova */
+  listCaixinhas(accountId: string): Promise<Merchant[]>;
+  /** põe um lojista existente numa conta. Lança CaixinhaError('limite') se a conta já tem 10. */
+  moveMerchantToAccount(merchantId: string, accountId: string): Promise<void>;
+  /** move saldo entre caixinhas da mesma conta, conferindo o saldo de origem de forma atômica */
+  createTransfer(t: CaixinhaTransfer): Promise<CaixinhaTransfer>;
+  listTransfers(merchantId: string, mode: Mode, limit: number): Promise<CaixinhaTransfer[]>;
+  /** cobranças pagas nestas caixinhas depois de `since` (mais antigas primeiro) */
+  listPaidSince(merchantIds: string[], mode: Mode, since: Date, limit: number): Promise<PaidNews[]>;
+  /** troca a caixinha aberta na sessão do app */
+  updateSessionMerchant(sessionId: string, merchantId: string): Promise<void>;
   // ---- v2 ----
   products: Repo<Product>;
   customers: Repo<CustomerRecord>;
@@ -301,7 +341,7 @@ export interface Store {
   redeemCoupon(id: string): Promise<boolean>;
 }
 
-const summarize = (cs: Charge[]): Summary => {
+const summarize = (cs: Charge[], tin = 0, tout = 0): Summary => {
   const paid = cs.filter(c => c.status === 'PAID');
   const refundedCs = cs.filter(c => c.status === 'REFUNDED');
   const pend = cs.filter(c => c.status === 'PENDING');
@@ -309,8 +349,8 @@ const summarize = (cs: Charge[]): Summary => {
   const fees = paid.reduce((s, c) => s + c.fee, 0) + refundedCs.reduce((s, c) => s + (c.refund?.feeReturned ? 0 : c.fee), 0);
   const refunded = refundedCs.reduce((s, c) => s + (c.refund?.amount ?? c.amount), 0);
   return {
-    paidCount: paid.length, gross, fees, refundedCount: refundedCs.length, refunded, net: gross - fees - refunded,
-    pendingCount: pend.length, pendingAmount: pend.reduce((s, c) => s + c.amount, 0),
+    paidCount: paid.length, gross, fees, refundedCount: refundedCs.length, refunded, net: gross - fees - refunded + tin - tout,
+    pendingCount: pend.length, pendingAmount: pend.reduce((s, c) => s + c.amount, 0), transfersIn: tin, transfersOut: tout,
   };
 };
 
@@ -329,7 +369,57 @@ export class MemoryStore implements Store {
   webhooks = new MemoryRepo<WebhookRecord>();
 
   async findApiKey(h: string) { return this.keys.get(h) ?? null; }
-  async createMerchant(m: Merchant) { this.merchants.set(m.id, { ...m }); }
+  accounts = new Map<string, Account>();
+  transfers: CaixinhaTransfer[] = [];
+  async createMerchant(m: Merchant) {
+    let accountId = m.accountId;
+    if (accountId === undefined) {
+      accountId = ownAccountId(m.id);
+      if (!this.accounts.has(accountId)) this.accounts.set(accountId, { id: accountId, name: m.name, taxId: null, createdAt: new Date() });
+    } else if (accountId && (await this.listCaixinhas(accountId)).length >= MAX_CAIXINHAS) {
+      throw new CaixinhaError('limite', `limite de ${MAX_CAIXINHAS} caixinhas por conta`);
+    }
+    this.merchants.set(m.id, { ...m, accountId, createdAt: m.createdAt ?? new Date() });
+  }
+  async getAccount(id: string) { const a = this.accounts.get(id); return a ? { ...a } : null; }
+  async createAccount(a: Account) { this.accounts.set(a.id, { ...a }); }
+  async ensureAccount(merchantId: string) {
+    const m = this.merchants.get(merchantId);
+    if (!m) throw new CaixinhaError('conta', 'lojista não encontrado');
+    if (m.accountId) return m.accountId;
+    const id = ownAccountId(merchantId);
+    if (!this.accounts.has(id)) this.accounts.set(id, { id, name: m.name, taxId: null, createdAt: new Date() });
+    m.accountId = id;
+    return id;
+  }
+  async listCaixinhas(accountId: string) {
+    return [...this.merchants.values()].filter(m => m.accountId === accountId)
+      .sort((a, b) => +(a.createdAt ?? 0) - +(b.createdAt ?? 0) || (a.id < b.id ? -1 : 1)).map(m => ({ ...m }));
+  }
+  async moveMerchantToAccount(merchantId: string, accountId: string) {
+    const m = this.merchants.get(merchantId);
+    if (!m || !this.accounts.has(accountId)) throw new CaixinhaError('conta', 'lojista ou conta não encontrados');
+    if (m.accountId === accountId) return;
+    if ((await this.listCaixinhas(accountId)).length >= MAX_CAIXINHAS) throw new CaixinhaError('limite', `limite de ${MAX_CAIXINHAS} caixinhas por conta`);
+    m.accountId = accountId;
+  }
+  async createTransfer(t: CaixinhaTransfer) {
+    const s = await this.summary(t.fromMerchantId, t.mode);
+    if (s.net < t.amount) throw new CaixinhaError('saldo', 'saldo insuficiente na caixinha de origem');
+    this.transfers.push({ ...t });
+    return { ...t };
+  }
+  async listTransfers(merchantId: string, mode: Mode, limit: number) {
+    return this.transfers.filter(t => t.mode === mode && (t.fromMerchantId === merchantId || t.toMerchantId === merchantId))
+      .sort((a, b) => +b.createdAt - +a.createdAt).slice(0, limit).map(t => ({ ...t }));
+  }
+  async listPaidSince(ids: string[], mode: Mode, since: Date, limit: number) {
+    return [...this.charges.values()]
+      .filter(c => ids.includes(c.merchantId) && c.mode === mode && c.paidAt && c.paidAt > since && (c.status === 'PAID' || c.status === 'REFUNDED'))
+      .sort((a, b) => +a.paidAt! - +b.paidAt!).slice(0, limit)
+      .map(c => ({ chargeId: c.id, merchantId: c.merchantId, amount: c.amount, kind: c.kind, paidAt: new Date(c.paidAt!), description: c.description }));
+  }
+  async updateSessionMerchant(id: string, merchantId: string) { const s = this.sessions.get(id); if (s) s.merchantId = merchantId; }
   keyInfo = new Map<string, ApiKeyInfo & { merchantId: string; hash: string }>();
   users = new Map<string, MerchantUser>();
   sessions = new Map<string, AppSession>();
@@ -420,7 +510,10 @@ export class MemoryStore implements Store {
     return this.pixKeys.filter(k => k.merchantId === merchantId && k.mode === mode).sort((a, b) => +b.createdAt - +a.createdAt);
   }
   async summary(merchantId: string, mode: Mode) {
-    return summarize([...this.charges.values()].filter(c => c.merchantId === merchantId && c.mode === mode));
+    const ts = this.transfers.filter(t => t.mode === mode);
+    const tin = ts.filter(t => t.toMerchantId === merchantId).reduce((s, t) => s + t.amount, 0);
+    const tout = ts.filter(t => t.fromMerchantId === merchantId).reduce((s, t) => s + t.amount, 0);
+    return summarize([...this.charges.values()].filter(c => c.merchantId === merchantId && c.mode === mode), tin, tout);
   }
 }
 
@@ -442,6 +535,28 @@ const toDates = <T>(o: any, keys: string[]): T => { for (const k of keys) if (o[
 const CHARGE_COLS = colsOf(['id', 'merchantId', 'mode', 'kind', 'provider', 'txid', 'amount', 'fee', 'description', 'status', 'brCode', 'boleto',
   'customer', 'metadata', 'endToEndId', 'expiresAt', 'paidAt', 'createdAt', 'origin', 'checkoutId', 'externalId', 'customerId', 'coupon',
   'discount', 'utm', 'extra', 'refund', 'updatedAt']);
+
+/** Erro do limite de 10 (trigger da migração 008) vira CaixinhaError('limite'). */
+function limitError(e: unknown) {
+  const x = e as { code?: string; constraint_name?: string; message?: string };
+  if (x?.code === '23514' && (x.constraint_name === 'sp_caixinhas_limit' || /limite de 10 caixinhas/.test(x.message ?? ''))) {
+    return new CaixinhaError('limite', `limite de ${MAX_CAIXINHAS} caixinhas por conta`);
+  }
+  return e;
+}
+
+/** Saldo disponível (mesma conta do summary) dentro de uma transação. */
+async function netOf(tx: postgres.TransactionSql, merchantId: string, mode: Mode) {
+  const [r] = await tx`select
+      coalesce(sum(amount) filter (where status in ('PAID','REFUNDED')), 0)
+      - coalesce(sum(fee) filter (where status = 'PAID' or (status = 'REFUNDED' and coalesce((refund->>'feeReturned')::boolean, false) = false)), 0)
+      - coalesce(sum(coalesce((refund->>'amount')::bigint, amount)) filter (where status = 'REFUNDED'), 0) as net
+    from sp_charges where merchant_id = ${merchantId} and mode = ${mode}`;
+  const [t] = await tx`select
+      coalesce(sum(amount) filter (where to_merchant_id = ${merchantId}), 0) - coalesce(sum(amount) filter (where from_merchant_id = ${merchantId}), 0) as moved
+    from sp_caixinha_transfers where mode = ${mode} and (from_merchant_id = ${merchantId} or to_merchant_id = ${merchantId})`;
+  return Number(r.net) + Number(t.moved);
+}
 
 export class PgStore implements Store {
   sql: postgres.Sql;
@@ -499,7 +614,76 @@ export class PgStore implements Store {
     return { id: r.id, merchantId: r.merchant_id, mode: r.mode, permissions: r.permissions ?? null };
   }
   async createMerchant(m: Merchant) {
-    await this.sql`insert into sp_merchants (id, name, webhook_url, webhook_secret) values (${m.id}, ${m.name}, ${m.webhookUrl}, ${m.webhookSecret})`;
+    try {
+      await this.sql.begin(async tx => {
+        let accountId = m.accountId;
+        if (accountId === undefined) {
+          accountId = ownAccountId(m.id);
+          await tx`insert into sp_accounts (id, name) values (${accountId}, ${m.name}) on conflict (id) do nothing`;
+        }
+        await tx`insert into sp_merchants (id, name, webhook_url, webhook_secret, account_id) values (${m.id}, ${m.name}, ${m.webhookUrl}, ${m.webhookSecret}, ${accountId})`;
+      });
+    } catch (e) { throw limitError(e); }
+  }
+  private toAccount = (r: any): Account => ({ id: r.id, name: r.name, taxId: r.tax_id ?? null, createdAt: new Date(r.created_at) });
+  async getAccount(id: string) {
+    const [r] = await this.sql`select * from sp_accounts where id = ${id}`;
+    return r ? this.toAccount(r) : null;
+  }
+  async createAccount(a: Account) {
+    await this.sql`insert into sp_accounts (id, name, tax_id) values (${a.id}, ${a.name}, ${a.taxId})`;
+  }
+  async ensureAccount(merchantId: string) {
+    const [r] = await this.sql`select account_id, name from sp_merchants where id = ${merchantId}`;
+    if (!r) throw new CaixinhaError('conta', 'lojista não encontrado');
+    if (r.account_id) return r.account_id as string;
+    const id = ownAccountId(merchantId);
+    await this.sql.begin(async tx => {
+      await tx`insert into sp_accounts (id, name) values (${id}, ${r.name}) on conflict (id) do nothing`;
+      await tx`update sp_merchants set account_id = ${id} where id = ${merchantId} and account_id is null`;
+    });
+    const [again] = await this.sql`select account_id from sp_merchants where id = ${merchantId}`;
+    return again.account_id as string;
+  }
+  async listCaixinhas(accountId: string) {
+    const rows = await this.sql`select * from sp_merchants where account_id = ${accountId} order by created_at asc, id asc limit ${MAX_CAIXINHAS + 5}`;
+    return rows.map(r => this.toMerchant(r));
+  }
+  async moveMerchantToAccount(merchantId: string, accountId: string) {
+    try {
+      const r = await this.sql`update sp_merchants set account_id = ${accountId} where id = ${merchantId} returning id`;
+      if (!r.length) throw new CaixinhaError('conta', 'lojista não encontrado');
+    } catch (e) { throw limitError(e); }
+  }
+  private toTransfer = (r: any): CaixinhaTransfer => ({
+    id: r.id, accountId: r.account_id, mode: r.mode, fromMerchantId: r.from_merchant_id, toMerchantId: r.to_merchant_id,
+    amount: Number(r.amount), note: r.note ?? null, createdBy: r.created_by ?? null, createdAt: new Date(r.created_at),
+  });
+  async createTransfer(t: CaixinhaTransfer) {
+    return this.sql.begin(async tx => {
+      // trava a caixinha de origem neste ambiente até o fim da transação (dois movimentos ao mesmo tempo não furam o saldo)
+      await tx`select pg_advisory_xact_lock(hashtext(${`caixinha:${t.fromMerchantId}:${t.mode}`}))`;
+      const net = await netOf(tx, t.fromMerchantId, t.mode);
+      if (net < t.amount) throw new CaixinhaError('saldo', 'saldo insuficiente na caixinha de origem');
+      const [r] = await tx`insert into sp_caixinha_transfers (id, account_id, mode, from_merchant_id, to_merchant_id, amount, note, created_by)
+        values (${t.id}, ${t.accountId}, ${t.mode}, ${t.fromMerchantId}, ${t.toMerchantId}, ${t.amount}, ${t.note}, ${t.createdBy}) returning *`;
+      return this.toTransfer(r);
+    }) as Promise<CaixinhaTransfer>;
+  }
+  async listTransfers(merchantId: string, mode: Mode, limit: number) {
+    const rows = await this.sql`select * from sp_caixinha_transfers where mode = ${mode} and (from_merchant_id = ${merchantId} or to_merchant_id = ${merchantId})
+      order by created_at desc, id desc limit ${limit}`;
+    return rows.map(this.toTransfer);
+  }
+  async listPaidSince(ids: string[], mode: Mode, since: Date, limit: number) {
+    if (!ids.length) return [];
+    const rows = await this.sql`select id, merchant_id, amount, kind, paid_at, description from sp_charges
+      where merchant_id in ${this.sql(ids)} and mode = ${mode} and status in ('PAID','REFUNDED') and paid_at > ${since}
+      order by paid_at asc limit ${limit}`;
+    return rows.map((r: any) => ({ chargeId: r.id, merchantId: r.merchant_id, amount: Number(r.amount), kind: r.kind, paidAt: new Date(r.paid_at), description: r.description ?? null }));
+  }
+  async updateSessionMerchant(id: string, merchantId: string) {
+    await this.sql`update sp_app_sessions set merchant_id = ${merchantId} where id = ${id}`;
   }
   async createApiKey(k: ApiKeyRecord & { hash: string; prefix: string; label?: string | null }) {
     if (k.label) {
@@ -580,9 +764,14 @@ export class PgStore implements Store {
       where id = ${id} and used_at is null and expires_at > now() returning *`;
     return r ? { id: r.id, userId: r.user_id, merchantId: r.merchant_id, challenge: r.challenge, expiresAt: new Date(r.expires_at) } : null;
   }
+  private toMerchant = (r: any): Merchant => ({
+    id: r.id, name: r.name, webhookUrl: r.webhook_url, webhookSecret: r.webhook_secret,
+    brand: { whiteLabel: !!r.white_label, name: r.brand_name ?? null, logoUrl: r.brand_logo_url ?? null },
+    accountId: r.account_id ?? null, createdAt: r.created_at ? new Date(r.created_at) : undefined,
+  });
   async getMerchant(id: string) {
     const [r] = await this.sql`select * from sp_merchants where id = ${id}`;
-    return r ? { id: r.id, name: r.name, webhookUrl: r.webhook_url, webhookSecret: r.webhook_secret, brand: { whiteLabel: !!r.white_label, name: r.brand_name ?? null, logoUrl: r.brand_logo_url ?? null } } : null;
+    return r ? this.toMerchant(r) : null;
   }
   async updateMerchantWebhook(id: string, url: string | null, secret: string) {
     await this.sql`update sp_merchants set webhook_url = ${url}, webhook_secret = ${secret} where id = ${id}`;
@@ -645,6 +834,11 @@ export class PgStore implements Store {
     return rows.map((r: any) => ({ id: r.id, merchantId: r.merchant_id, mode: r.mode, key: r.key, type: r.type, createdAt: new Date(r.created_at) }));
   }
   async summary(merchantId: string, mode: Mode) {
+    const [t] = await this.sql`select
+        coalesce(sum(amount) filter (where to_merchant_id = ${merchantId}), 0) as tin,
+        coalesce(sum(amount) filter (where from_merchant_id = ${merchantId}), 0) as tout
+      from sp_caixinha_transfers where mode = ${mode} and (from_merchant_id = ${merchantId} or to_merchant_id = ${merchantId})`;
+    const tin = Number(t.tin), tout = Number(t.tout);
     const [r] = await this.sql`select
         count(*) filter (where status = 'PAID') as paid_count,
         coalesce(sum(amount) filter (where status in ('PAID','REFUNDED')), 0) as gross,
@@ -656,8 +850,8 @@ export class PgStore implements Store {
       from sp_charges where merchant_id = ${merchantId} and mode = ${mode}`;
     const gross = Number(r.gross), fees = Number(r.fees), refunded = Number(r.refunded);
     return {
-      paidCount: Number(r.paid_count), gross, fees, refundedCount: Number(r.refunded_count), refunded, net: gross - fees - refunded,
-      pendingCount: Number(r.pending_count), pendingAmount: Number(r.pending_amount),
+      paidCount: Number(r.paid_count), gross, fees, refundedCount: Number(r.refunded_count), refunded, net: gross - fees - refunded + tin - tout,
+      pendingCount: Number(r.pending_count), pendingAmount: Number(r.pending_amount), transfersIn: tin, transfersOut: tout,
     };
   }
 }

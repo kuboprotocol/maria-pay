@@ -16,6 +16,7 @@ import { hostedCheckoutPage, type HostedState } from './hosted.js';
 import { payBrandOf } from './white-label.js';
 import type { Charge, Checkout, Coupon, CustomerRecord, Page, Paged, Product, Store, Utm, WebhookRecord } from './store.js';
 import { isTaxId, todaySP } from './validate.js';
+import { caixinhaTag } from './caixinhas.js';
 import { deliver, validateWebhookUrl, WEBHOOK_EVENTS, WEBHOOK_SECRET_MIN } from './webhooks.js';
 
 type Vars = { merchantId: string; mode: Mode; permissions: string[] | null };
@@ -405,6 +406,8 @@ export function createV2(d: V2Deps) {
           customer, payerInformation,
         };
     if (o.reason !== undefined) data.reason = o.reason;
+    // caixinha dona do pagamento (cada caixinha tem os próprios webhooks; o rótulo ajuda a separar no sistema de quem recebe)
+    data.caixinha = caixinhaTag(await store.getMerchant(o.merchantId), o.merchantId);
     for (const t of targets) {
       const hookId = t.hook?.id;
       deliver({

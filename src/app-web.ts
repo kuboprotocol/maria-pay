@@ -19,6 +19,8 @@ import {
 } from './oauth.js';
 import { isTaxId } from './validate.js';
 import { WEBHOOK_EVENTS } from './webhooks.js';
+import { mountCaixinhaRoutes } from './caixinhas.js';
+import { MAX_CAIXINHAS } from './store.js';
 
 interface Deps {
   store: Store;
@@ -350,6 +352,16 @@ a{display:inline-block;background:#B4532A;color:#fff;text-decoration:none;font-w
       if (!sameOrigin(c)) return err(c, 403, 'Origem não permitida.');
       if (!sameToken(c.req.header('X-CSRF-Token') ?? '', s.csrf)) return err(c, 403, 'Sessão inválida para esta ação. Recarregue a página.');
     }
+    // Caixinha aberta diferente da principal: confere que ainda é da mesma conta (senão volta para a principal)
+    const u = await store.getUser(s.userId);
+    if (!u) return err(c, 401, 'Sessão encerrada. Entre de novo.');
+    if (u.merchantId !== s.merchantId) {
+      const [home, open] = await Promise.all([store.getMerchant(u.merchantId), store.getMerchant(s.merchantId)]);
+      if (!home?.accountId || !open || open.accountId !== home.accountId) {
+        await store.updateSessionMerchant(s.id, u.merchantId);
+        s.merchantId = u.merchantId;
+      }
+    }
     (c as Context<{ Variables: S }>).set('session', s);
     c.header('Cache-Control', 'no-store');
     await next();
@@ -367,9 +379,14 @@ a{display:inline-block;background:#B4532A;color:#fff;text-decoration:none;font-w
     const [u, m] = await Promise.all([store.getUser(s.userId), store.getMerchant(s.merchantId)]);
     if (!u || !m) return err(c, 401, 'Sessão encerrada. Entre de novo.');
     const ids = await store.listIdentities(u.id);
+    const accountId = await store.ensureAccount(u.merchantId);
+    const [acc, caixinhas] = await Promise.all([store.getAccount(accountId), store.listCaixinhas(accountId)]);
     return okj(c, {
       csrf: s.csrf, mode: s.mode,
+      // merchant = caixinha aberta agora (todas as telas mostram e criam nela)
       merchant: { id: m.id, name: m.name, taxId: u.taxId, liveEnabled: false },
+      caixinha: { id: m.id, name: m.name, main: m.id === u.merchantId },
+      account: { id: accountId, name: acc?.name ?? m.name, caixinhas: caixinhas.length, limit: MAX_CAIXINHAS },
       user: {
         id: u.id, email: u.email, createdAt: u.createdAt.toISOString(), hasPassword: !!u.passwordHash,
         logins: ids.map(i => ({ provider: i.provider, email: i.email, createdAt: i.createdAt.toISOString() })),
@@ -532,6 +549,9 @@ a{display:inline-block;background:#B4532A;color:#fff;text-decoration:none;font-w
     const r = await call(sess(c), 'POST', '/v2/webhooks/delete', { id: c.req.param('id') });
     return r.raw?.success ? okj(c, { deleted: true }) : relay(c, r);
   });
+
+  // ---------- Caixinhas (até 10 por conta) ----------
+  mountCaixinhaRoutes(app, { store, sess, okj, err });
 
   app.all('/app/api/*', c => err(c, 404, 'Rota não encontrada.'));
 }

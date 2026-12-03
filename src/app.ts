@@ -30,6 +30,7 @@ import type { OAuthProvider, ProviderId } from './oauth.js';
 import { APP_SESSION, type AppCaller } from './auth.js';
 import { createPixel, type Pixel } from './vertal-pixel.js';
 import { parseBrand, payBrandOf } from './white-label.js';
+import { caixinhaTag } from './caixinhas.js';
 
 type Vars = { merchantId: string; mode: Mode; permissions: string[] | null };
 type C = Context<{ Variables: Vars }>;
@@ -169,6 +170,7 @@ export function createApp(baseStore: Store, opts: AppOptions = {}) {
     brCodeBase64: ch.brCode ? await QRCode.toDataURL(ch.brCode, { margin: 1, width: 400 }) : null,
     boleto: ch.boleto,
     paymentUrl: `${baseUrl()}/pay/${ch.id}`,
+    caixinhaId: ch.merchantId, // caixinha (lojista) dona da cobrança: o dinheiro entra no saldo dela
     customer: ch.customer,
     metadata: ch.metadata,
     endToEndId: ch.endToEndId,
@@ -179,7 +181,7 @@ export function createApp(baseStore: Store, opts: AppOptions = {}) {
 
   async function notify(ch: Charge, event: string) {
     const m = await store.getMerchant(ch.merchantId);
-    if (m) dispatchWebhook(m, event, await view(ch));
+    if (m) dispatchWebhook(m, event, { ...(await view(ch)), caixinha: caixinhaTag(m, ch.merchantId) });
   }
 
   async function markPaid(ch: Charge, endToEndId?: string) {
@@ -524,6 +526,15 @@ export function createApp(baseStore: Store, opts: AppOptions = {}) {
     try { brand = parseBrand(b); } catch (e) { throw new HttpError(400, (e as Error).message); }
     await store.updateMerchantBrand(c.get('merchantId'), brand);
     return c.json(ok(brand));
+  });
+
+  // Caixinha desta chave (cada caixinha tem as próprias chaves; o saldo de cada uma fica separado)
+  app.get('/v1/caixinha', async c => {
+    const m = await store.getMerchant(c.get('merchantId'));
+    if (!m) throw new HttpError(404, 'Caixinha não encontrada');
+    const accountId = m.accountId ?? (await store.ensureAccount(m.id));
+    const s = await store.summary(m.id, c.get('mode'));
+    return c.json(ok({ id: m.id, name: m.name, accountId, balance: s.net, balanceFormatted: brl(s.net) }));
   });
 
   app.get('/v1/merchant/balance', async c => {
