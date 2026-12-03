@@ -8,7 +8,7 @@ const esc = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replac
 const code = (lang: string, s: string) => `<pre data-lang="${lang}"><button class="cp" aria-label="Copiar">Copiar</button><code>${esc(s.trim())}</code></pre>`;
 
 export function docsPage(baseUrl: string): string {
-  const B = baseUrl || 'https://sniperpay-api-production.up.railway.app';
+  const B = baseUrl || 'https://donamariapay.app';
   const KEY = webhookSignatureKey();
   const sections: [string, string, string][] = [
     ['inicio', 'Início rápido', `

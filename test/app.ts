@@ -366,6 +366,20 @@ let keyId = '', key = '';
     failPage(await b.go('/app/auth/github/start'), 'indisponivel'); // provedor desconhecido: página de erro, sem redirecionar
     console.log('✔ OAuth: botões, PKCE S256, state, nonce e cookie Lax do fluxo');
   }
+  // vários domínios (MARIAPAY_APP_URLS): o callback volta para o domínio onde o login começou
+  {
+    const prev = process.env.MARIAPAY_APP_URLS;
+    process.env.MARIAPAY_APP_URLS = 'https://donamariapay.app, https://sniperpay-api-production.up.railway.app/';
+    const at = async (host: string) => new URL((await oapp.request(`https://${host}/app/auth/google/start`, { headers: { 'X-Forwarded-For': '198.51.100.250', Host: host, 'X-Forwarded-Proto': 'https' } })).headers.get('location')!).searchParams.get('redirect_uri');
+    assert.equal(await at('donamariapay.app'), 'https://donamariapay.app/app/auth/google/callback');
+    assert.equal(await at('sniperpay-api-production.up.railway.app'), 'https://sniperpay-api-production.up.railway.app/app/auth/google/callback');
+    const prevFixed = process.env.MARIAPAY_APP_URL;
+    process.env.MARIAPAY_APP_URL = 'https://donamariapay.app';
+    assert.equal(await at('evil.example'), 'https://donamariapay.app/app/auth/google/callback'); // domínio desconhecido: endereço fixo
+    if (prevFixed === undefined) delete process.env.MARIAPAY_APP_URL; else process.env.MARIAPAY_APP_URL = prevFixed;
+    if (prev === undefined) delete process.env.MARIAPAY_APP_URLS; else process.env.MARIAPAY_APP_URLS = prev;
+    console.log('✔ OAuth: redirect_uri no mesmo domínio conhecido onde o login começou');
+  }
   // state errado, sem cookie, cancelado
   {
     const b = new Browser();
