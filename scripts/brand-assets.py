@@ -19,11 +19,11 @@ def font(path, size):
 
 def monogram(size):
     """Retrato da Dona Maria (mesmo do app e da Dona Maria Pix), em quadrado arredondado."""
-    src = Image.open(os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'assets', 'app', 'icons', 'icon-512.png')).convert('RGB').resize((size, size), Image.LANCZOS)
+    src = Image.open(os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'assets', 'brand', 'dona-maria-badge-1024.png')).convert('RGBA').resize((size, size), Image.LANCZOS)
     mask = Image.new('L', (size, size), 0)
     ImageDraw.Draw(mask).rounded_rectangle([0, 0, size - 1, size - 1], radius=round(size * 0.22), fill=255)
     im = Image.new('RGB', (size, size), BG)
-    im.paste(src, (0, 0), mask)
+    im.paste(src, (0, 0), Image.composite(src.getchannel('A'), Image.new('L', (size, size), 0), mask))
     return im
 
 
