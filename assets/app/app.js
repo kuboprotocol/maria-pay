@@ -286,6 +286,22 @@
     render();
   }
 
+  // Boleto a partir de R$ 10,00 (mesmo mínimo da API)
+  const BOLETO_MIN = 1000;
+  const isDev = () => me?.merchant?.feeTier === 'developer';
+  const isOwner = () => me?.merchant?.feeTier === 'owner';
+  // taxas da faixa da loja; fallback igual ao padrão do servidor (src/fees.ts) enquanto /fees não responde
+  const feeFallback = () => (isDev() ? { pix: 25, boleto: 315 } : { pix: isOwner() ? 0 : 49, boleto: 525 });
+  let feesCache = null;
+  const loadFees = () => fetch('/fees', { headers: { Accept: 'application/json' } }).then(r => r.json()).then(j => {
+    const row = m => (j?.data || []).find(f => f.method === m);
+    const pick = f => (f ? (isDev() ? f.developerFee ?? f.fee : f.fee) : undefined);
+    const pix = isOwner() ? (typeof me?.merchant?.pixFee === 'number' ? me.merchant.pixFee : 0) : pick(row('pix')), boleto = pick(row('boleto'));
+    if (typeof pix !== 'number' || typeof boleto !== 'number') return null;
+    return (feesCache = { pix, boleto });
+  }).catch(() => null);
+  const feeLine = f => `Taxa de ${brl((feesCache || f).pix)} por Pix pago e ${brl((feesCache || f).boleto)} por boleto pago. Sem pagamento, sem taxa.`;
+
   function newCharge() {
     const due = new Date(Date.now() + 3 * 864e5).toLocaleDateString('sv-SE', TZ);
     openSheet('Nova cobrança', `
@@ -308,19 +324,23 @@
         </fieldset>
         <p class="form-error" role="alert"></p>
         <button class="btn primary block" type="submit">Criar cobrança</button>
-        <p class="fine">Taxa de ${brl(99)} por Pix pago e ${brl(349)} por boleto pago. Sem pagamento, sem taxa.</p>
+        <p class="fine" data-only="BOLETO" hidden>Boleto a partir de ${brl(BOLETO_MIN)}.</p>
+        <p class="fine" data-fee-line>${feeLine(feeFallback())}</p>
       </form>`, body => {
       const form = $('#charge-form', body);
       $$('[data-m]', form).forEach(b => (b.onclick = () => {
         $$('[data-m]', form).forEach(x => x.classList.toggle('on', x === b));
         form.elements.method.value = b.dataset.m;
         const bol = b.dataset.m === 'BOLETO';
-        $('[data-only=BOLETO]', form).hidden = !bol;
+        $$('[data-only=BOLETO]', form).forEach(x => (x.hidden = !bol));
         $('[data-payer-legend]', form).textContent = bol ? 'Quem vai pagar' : 'Quem vai pagar (opcional)';
       }));
+      // taxa da faixa desta loja, lida de /fees (plataforma R$ 0,49 · desenvolvedor R$ 0,25 por Pix)
+      loadFees().then(f => { const el = $('[data-fee-line]', form); if (el && f) el.textContent = feeLine(f); });
       bindForm(form, async v => {
         const amount = cents(v.amount);
         if (!amount) throw new Error('Informe o valor.');
+        if (v.method === 'BOLETO' && amount < BOLETO_MIN) throw new Error(`Boleto a partir de ${brl(BOLETO_MIN)}.`);
         const payload = {
           method: v.method, amount, description: v.description || undefined,
           customer: (v.name || v.taxId || v.email) ? { name: v.name || undefined, taxId: digits(v.taxId) || undefined, email: v.email || undefined } : undefined,
@@ -427,12 +447,13 @@
       <form id="link-form" novalidate>
         <label>Nome do produto ou serviço<input name="name" maxlength="200" required placeholder="Ex.: Bolo de cenoura inteiro"></label>
         <label>Valor<input name="amount" inputmode="numeric" data-mask="money" placeholder="R$ 0,00" required autocomplete="off"></label>
-        <label class="check"><input type="checkbox" name="boleto"><span>Aceitar boleto também<small>O cliente escolhe entre Pix e boleto. Boleto a partir de R$ 3,00.</small></span></label>
+        <label class="check"><input type="checkbox" name="boleto"><span>Aceitar boleto também<small>O cliente escolhe entre Pix e boleto. Boleto a partir de R$ 10,00.</small></span></label>
         <p class="form-error" role="alert"></p>
         <button class="btn primary block" type="submit">Criar link</button>
       </form>`, body => bindForm($('#link-form', body), async v => {
       const amount = cents(v.amount);
       if (!amount) throw new Error('Informe o valor.');
+      if (v.boleto && amount < BOLETO_MIN) throw new Error(`Boleto a partir de ${brl(BOLETO_MIN)}. Para valores menores, desmarque o boleto.`);
       const l = await api('POST', '/links', { name: v.name, amount, boleto: !!v.boleto });
       openSheet('Link criado', `
         <p class="muted">Envie este endereço para seus clientes. Cada pagamento aparece em Cobranças.</p>
@@ -588,10 +609,25 @@
         <dt>ID da loja</dt><dd class="mono">${esc(m.id)}</dd>
       </dl></div>
       <h3 class="sec">Taxas</h3>
-      <div class="card"><dl class="kv"><dt>Pix</dt><dd>${brl(99)} por pagamento</dd><dt>Boleto</dt><dd>${brl(349)} por boleto pago</dd></dl>
-        <p class="fine" style="margin-top:12px">Sem mensalidade. A taxa só é cobrada quando o pagamento entra.</p></div>
+      <div class="card"><p class="fine" style="margin-bottom:10px">Sua faixa: <b>${m.feeTier === 'developer' ? 'Desenvolvedor (API key própria, 50% off na parte Vertal)' : m.feeTier === 'owner' ? 'Dono (Pix sem taxa)' : 'Plataforma (taxa cheia)'}</b></p>
+        <dl class="kv" data-fees><dt>Pix</dt><dd>${brl(m.feeTier === 'developer' ? 25 : m.feeTier === 'owner' ? 0 : 49)} por pagamento</dd><dt>Boleto</dt><dd>${brl(m.feeTier === 'developer' ? 315 : 525)} por boleto pago</dd><dt>Cartão à vista</dt><dd>${m.feeTier === 'developer' ? '5,04%' : '5,88%'} por venda</dd></dl>
+        <p class="fine" style="margin-top:12px">Sem mensalidade. A taxa só é cobrada quando o pagamento entra. Entre parênteses: a outra faixa.</p></div>
       <div class="actions"><a class="btn" href="/docs" target="_blank" rel="noopener">Documentação</a><button class="btn danger" data-logout>Sair</button></div>
       <p class="fine" style="text-align:center;margin-top:28px">Dona Maria Pay · VERTAL COMPANY</p>`;
+    // Taxas sempre da API (/fees): Pix, boleto e cartão de 1x a 12x
+    fetch('/fees', { headers: { Accept: 'application/json' } }).then(r => r.json()).then(j => {
+      const el = $('[data-fees]'); if (!el || !Array.isArray(j?.data)) return;
+      el.innerHTML = j.data.map(f => {
+        const label = f.method === 'pix' ? 'Pix' : f.method === 'boleto' ? 'Boleto' : f.installments === 1 ? 'Cartão à vista' : `Cartão ${f.installments}x`;
+        const how = f.method === 'pix' ? 'por pagamento' : f.method === 'boleto' ? 'por boleto pago' : 'por venda';
+        // taxa da faixa do lojista em destaque; a outra faixa entre parênteses
+        const dev = m.feeTier === 'developer';
+        const ownerPix = m.feeTier === 'owner' && f.method === 'pix';
+        const mine = ownerPix ? brl(typeof m.pixFee === 'number' ? m.pixFee : 0) : dev ? (f.developerFeeFormatted || f.feeFormatted) : f.feeFormatted;
+        const other = ownerPix ? `Plataforma ${f.feeFormatted}` : dev ? `Plataforma ${f.feeFormatted}` : (f.developerFeeFormatted ? `API key própria ${f.developerFeeFormatted}` : '');
+        return `<dt>${label}</dt><dd><b>${esc(mine)}</b> ${how}${other ? ` <span class="muted">(${esc(other)})</span>` : ''}</dd>`;
+      }).join('');
+    }).catch(() => {});
     if ($('#tax-form')) bindForm($('#tax-form'), async v => {
       const r = await api('POST', '/account', { taxId: v.taxId });
       me.merchant.taxId = r.taxId; toast('CPF ou CNPJ salvo'); account();

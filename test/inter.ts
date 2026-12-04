@@ -170,7 +170,7 @@ const address = { zipCode: '04849-065', street: 'Rua Francisco Milano', number: 
 
 // ---------- Pix ----------
 const pix = await sp.pix.create({ amount: 1000, description: 'Plano VERTAL', customer, expiresIn: 3600 });
-assert.equal(pix.status, 'PENDING'); assert.equal(pix.fee, 99); assert.equal(pix.netAmount, 901); // taxa da Dona Maria Pay não muda
+assert.equal(pix.status, 'PENDING'); assert.equal(pix.fee, 49); assert.equal(pix.netAmount, 951); // taxa da Dona Maria Pay não muda
 assert.ok(isValidBrCode(pix.brCode!));
 const put = reqs.at(-1)!;
 assert.equal(put.method, 'PUT'); assert.match(put.path, /^\/pix\/v2\/cob\/[a-zA-Z0-9]{32}$/);
@@ -230,13 +230,13 @@ assert.ok(emit.body.seuNumero.length <= 15);
 assert.deepEqual(emit.body.formasRecebimento, ['BOLETO', 'PIX']);
 assert.deepEqual(emit.body.multa, { codigo: 'PERCENTUAL', taxa: 2 }); assert.deepEqual(emit.body.mora, { codigo: 'TAXAMENSAL', taxa: 1 });
 assert.deepEqual(emit.body.pagador, { cpfCnpj: '65822139000166', tipoPessoa: 'JURIDICA', nome: 'Ana Souza', endereco: 'Rua Francisco Milano', numero: '144', bairro: 'Jardim', cidade: 'São Paulo', uf: 'SP', cep: '04849065', email: 'ana@exemplo.com', ddd: '11', telefone: '987654321' });
-assert.equal(bol.fee, 349);
+assert.equal(bol.fee, 525);
 assert.ok(isValidBrCode(bol.brCode!)); // Pix do boleto
 assert.ok(isValidBarcode(bol.boleto!.barcode)); assert.match(bol.boleto!.digitableLine, /^\d{5}\.\d{5} \d{5}\.\d{6} \d{5}\.\d{6} \d \d{14}$/);
 assert.equal(bol.boleto!.pdfUrl, `${B}/pay/${bol.id}/boleto.pdf`);
 const pdf = await fetch(bol.boleto!.pdfUrl!);
 assert.equal(pdf.status, 200); assert.equal(pdf.headers.get('content-type'), 'application/pdf'); assert.equal(await pdf.text(), '%PDF-1.4 boleto inter');
-await assert.rejects(sp.boletos.create({ amount: 200, dueDate: due, description: 'x', customer: { ...customer, address } }), /mínimo|R\$ 5,00/);
+await assert.rejects(sp.boletos.create({ amount: 999, dueDate: due, description: 'x', customer: { ...customer, address } }), /Boleto a partir de R\$ 10,00/);
 // webhook de cobrança (array) confirma pela consulta
 assert.equal((await post('/psp/inter/tok-inter/cobranca', [{ codigoSolicitacao: bol.boleto!.providerChargeId, situacao: 'RECEBIDO' }])).status, 200); await app.settlePsp();
 assert.equal((await sp.boletos.get(bol.id)).status, 'PENDING'); // o Inter ainda diz A_RECEBER

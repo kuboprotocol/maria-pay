@@ -1,7 +1,8 @@
 import { brandHead } from './brand.js';
-import { FEES } from './fees.js';
+import { FEES, INFINITEPAY_CARD_RATES, CARD_MARKUP, cardMarkup, cardRate, cardFeeFor, feeFor } from './fees.js';
 import { webhookSignatureKey } from './webhooks.js';
 import { mcpSections } from './docs-mcp.js';
+const pctf = (r: number) => (r * 100).toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + '%';
 
 const brl = (c: number) => (c / 100).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
 const esc = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
@@ -24,12 +25,31 @@ pix.brCodeBase64  // QR Code PNG pronto para <img>
 pix.paymentUrl    // página de pagamento pronta para enviar ao cliente`)}
       <div class="note">Valores são sempre em <b>centavos</b>: R$ 19,90 = <code>1990</code>.</div>`],
     ['taxas', 'Taxas', `
-      <p>Taxa fixa por transação <b>paga</b>. Sem mensalidade, sem adesão e sem custo por cobrança criada, cancelada ou expirada.</p>
-      <div class="fees">
-        <div class="fee"><span>Pix</span><b>${brl(FEES.pix)}</b><small>por Pix recebido</small></div>
-        <div class="fee"><span>Boleto</span><b>${brl(FEES.boleto)}</b><small>por boleto pago (cada parcela do carnê)</small></div>
-      </div>
-      <p>A taxa aparece em cada cobrança (<code>fee</code> e <code>netAmount</code>) e no saldo (<code>GET /v1/merchant/balance</code>). Exemplo: um Pix de R$ 100,00 rende <b>${brl(10000 - FEES.pix)}</b> líquidos.</p>`],
+      <p>Taxa por transação <b>paga</b>. Sem mensalidade, sem adesão e sem custo por cobrança criada, cancelada ou expirada. Há duas faixas:</p>
+      <ul>
+        <li><b>Donas / plataforma</b>: lojas da própria Dona Maria Pay (Donas e Dona Maria Pix, Splittpeças e apps da Vertal). Taxa cheia.</li>
+        <li><b>Desenvolvedores via API key</b>: quem se cadastra e integra com a própria chave. <b>50% de desconto na parte da Vertal.</b></li>
+      </ul>
+      <table><thead><tr><th>Forma</th><th>Provedor</th><th>Donas / plataforma</th><th>Desenvolvedores via API key</th></tr></thead><tbody>
+        <tr><td>Pix</td><td>InfinitePay</td><td><b>${brl(feeFor('pix', 'platform'))}</b> por Pix pago</td><td><b>${brl(feeFor('pix', 'developer'))}</b> por Pix pago</td></tr>
+        <tr><td>Boleto</td><td>Woovi</td><td><b>${brl(feeFor('boleto', 'platform'))}</b> por boleto pago (cada parcela do carnê)</td><td><b>${brl(feeFor('boleto', 'developer'))}</b> por boleto pago</td></tr>
+        <tr><td>Cartão de crédito à vista</td><td>InfinitePay</td><td><b>${pctf(cardRate(1, 'platform'))}</b> (InfinitePay + ${Math.round(cardMarkup('platform') * 100)}%)</td><td><b>${pctf(cardRate(1, 'developer'))}</b> (InfinitePay + ${Math.round(cardMarkup('developer') * 100)}%)</td></tr>
+      </tbody></table>
+      <p>Arredondamento: o Pix com desconto é a metade de ${brl(FEES.pix)} arredondada para cima no meio centavo (R$ ${(FEES.pix / 200).toFixed(3).replace('.', ',')} → ${brl(feeFor('pix', 'developer'))}). No boleto, desenvolvedores pagam ${brl(feeFor('boleto', 'developer'))} fixos em vez de ${brl(FEES.boleto)}. No cartão, a taxa da InfinitePay não tem desconto; o desconto é na margem da Vertal (${Math.round(CARD_MARKUP * 100)}% → ${Math.round(cardMarkup('developer') * 100)}%).</p>
+      <h3>Cartão de crédito</h3>
+      <p>No cartão, a taxa é a da InfinitePay mais a margem da Vertal em cima dela, calculada sobre o valor da venda e cobrada só quando o pagamento confirma. Parcelado de 1x a 12x. Débito não é aceito no link de pagamento. Os juros do parcelamento podem ser repassados ao comprador.</p>
+      <table><thead><tr><th>Parcelas</th><th>Taxa InfinitePay</th><th>Donas / plataforma</th><th>Em R$ 100,00</th><th>Desenvolvedores</th><th>Em R$ 100,00</th></tr></thead><tbody>
+        ${Object.keys(INFINITEPAY_CARD_RATES).map(Number).map(n => `<tr><td>${n === 1 ? 'À vista' : n + 'x'}</td><td>${pctf(INFINITEPAY_CARD_RATES[n])}</td><td><b>${pctf(cardRate(n, 'platform'))}</b></td><td>${brl(cardFeeFor(10000, n, 'platform'))}</td><td><b>${pctf(cardRate(n, 'developer'))}</b></td><td>${brl(cardFeeFor(10000, n, 'developer'))}</td></tr>`).join('')}
+      </tbody></table>
+      <p>Tabela completa também em <code>GET /v1/fees</code> (<code>fee</code> = plataforma, <code>developerFee</code> = desenvolvedores). Taxas da InfinitePay conferidas em 03/12/2026 (plano em 1 dia útil, Visa, Mastercard, Elo e Amex).</p>
+      <h3>Exemplos com R$ 100,00</h3>
+      <table><thead><tr><th>Venda de R$ 100,00</th><th>Donas / plataforma: você recebe</th><th>Desenvolvedores: você recebe</th></tr></thead><tbody>
+        <tr><td>Pix</td><td>${brl(10000 - feeFor('pix', 'platform'))}</td><td>${brl(10000 - feeFor('pix', 'developer'))}</td></tr>
+        <tr><td>Boleto</td><td>${brl(10000 - feeFor('boleto', 'platform'))}</td><td>${brl(10000 - feeFor('boleto', 'developer'))}</td></tr>
+        <tr><td>Cartão à vista</td><td>${brl(10000 - cardFeeFor(10000, 1, 'platform'))}</td><td>${brl(10000 - cardFeeFor(10000, 1, 'developer'))}</td></tr>
+        <tr><td>Cartão 12x</td><td>${brl(10000 - cardFeeFor(10000, 12, 'platform'))}</td><td>${brl(10000 - cardFeeFor(10000, 12, 'developer'))}</td></tr>
+      </tbody></table>
+      <p>A taxa aparece em cada cobrança (<code>fee</code> e <code>netAmount</code>) e no saldo (<code>GET /v1/merchant/balance</code>), já na faixa da sua loja.</p>`],
     ['auth', 'Autenticação e ambientes', `
       <p>Envie a chave no header <code>Authorization</code>. Toda resposta segue o formato <code>{ "data": ..., "error": null }</code>.</p>
       ${code('bash', `curl ${B}/v1/pix/charges -H "Authorization: Bearer sp_test_..."`)}
@@ -61,7 +81,7 @@ await sp.pix.keys.list();`)}`],
     ['boleto', 'Boleto', `
       <p><span class="m post">POST</span> <code>/v1/boletos</code>. Boleto com linha digitável, PDF e <b>Pix embutido</b>: o cliente escolhe como pagar.</p>
       ${code('ts', `const boleto = await sp.boletos.create({
-  amount: 15000,                 // mínimo R$ 5,00
+  amount: 15000,                 // mínimo R$ 10,00
   dueDate: '2026-12-20',
   description: 'Mensalidade dezembro',
   customer: { name: 'Maria Silva', taxId: '529.982.247-25', email: 'maria@x.com' },
@@ -69,9 +89,9 @@ await sp.pix.keys.list();`)}`],
   interestMonthly: 1,            // juros ao mês
 });
 boleto.boleto.digitableLine; boleto.brCode; boleto.paymentUrl;`)}
-      <div class="note">CPF/CNPJ do pagador é obrigatório e validado.</div>`],
+      <div class="note">CPF/CNPJ do pagador é obrigatório e validado. Boleto a partir de R$ 10,00 (<code>1000</code> centavos); abaixo disso a API responde 400 com <code>Boleto a partir de R$ 10,00</code>.</div>`],
     ['carne', 'Boleto parcelado (carnê)', `
-      <p><span class="m post">POST</span> <code>/v1/boletos/carne</code>. De 2 a 24 parcelas mensais. Cada parcela é uma cobrança própria, com página de pagamento e webhook.</p>
+      <p><span class="m post">POST</span> <code>/v1/boletos/carne</code>. De 2 a 24 parcelas mensais, cada uma de no mínimo R$ 10,00. Cada parcela é uma cobrança própria, com página de pagamento e webhook.</p>
       ${code('ts', `const carne = await sp.boletos.createCarne({
   totalAmount: 120000, installments: 12, firstDueDate: '2026-12-20',
   description: 'Curso anual', customer: { name: 'Maria Silva', taxId: '52998224725' },
@@ -232,6 +252,7 @@ func VerifySignature(rawBody []byte, signatureFromHeader string) bool {
 checkout.url; // envie ao cliente`)}
       <table><tr><th>Campo</th><th></th></tr>
       <tr><td><code>customerId</code></td><td>Cliente cadastrado com nome, e-mail e CPF/CNPJ: a página não pede os dados de novo</td></tr>
+      <tr><td><code>methods</code></td><td><code>PIX</code> e/ou <code>BOLETO</code>. Com <code>BOLETO</code>, o total precisa ser de pelo menos R$ 10,00 (<code>1000</code>). Se um cupom deixar o total abaixo disso, a página esconde o boleto e o cliente paga com Pix; num checkout só com boleto, o cupom é recusado com <code>Boleto a partir de R$ 10,00</code>.</td></tr>
       <tr><td><code>dueDate</code>, <code>interest</code>, <code>fine</code></td><td>Só com <code>BOLETO</code>. <code>interest.value</code> em centésimos de % ao mês (<code>100</code> = 1%); <code>fine</code> com <code>type</code> <code>PERCENTAGE</code> (centésimos de %, até 2%) ou <code>FIXED</code> (centavos). Sem <code>dueDate</code>, o boleto vence em 3 dias úteis.</td></tr>
       <tr><td><code>returnUrl</code>, <code>completionUrl</code></td><td>Link "Voltar" e link depois do pagamento</td></tr></table>
       <p>Status: <code>PENDING</code>, <code>PAID</code>, <code>REFUNDED</code> ou <code>REDEEMED</code>. Também: <span class="m get">GET</span> <code>/v2/checkouts/list</code> (filtros <code>status</code>, <code>externalId</code>, <code>customerId</code>), <span class="m get">GET</span> <code>/v2/checkouts/get</code> (por <code>id</code>, <code>externalId</code> ou <code>customerId</code>) e <span class="m post">POST</span> <code>/v2/checkouts/refund</code>.</p>
@@ -245,7 +266,7 @@ checkout.url; // envie ao cliente`)}
   "data": { "amount": 10000, "description": "Pedido 123", "expiresIn": 3600, "externalId": "pedido-123",
             "customer": { "name": "Maria", "taxId": "529.982.247-25", "email": "maria@x.com" },
             "coupon": "BEMVINDO10", "metadata": { "pedido": 123 }, "utm": { "source": "newsletter" } } }`)}
-      <p>Pix devolve <code>brCode</code> (copia e cola) e <code>brCodeBase64</code> (QR Code). Boleto (<code>"method": "BOLETO"</code>, mínimo R$ 3,00, <code>customer</code> com nome e CPF/CNPJ obrigatório) devolve também <code>barCode</code>, <code>identificationNumber</code> (linha digitável) e <code>url</code>. Repetir o <code>externalId</code> de um Pix ainda pendente devolve o mesmo Pix.</p>
+      <p>Pix devolve <code>brCode</code> (copia e cola) e <code>brCodeBase64</code> (QR Code). Boleto (<code>"method": "BOLETO"</code>, a partir de R$ 10,00 já com o cupom aplicado, <code>customer</code> com nome e CPF/CNPJ obrigatório) devolve também <code>barCode</code>, <code>identificationNumber</code> (linha digitável) e <code>url</code>. Repetir o <code>externalId</code> de um Pix ainda pendente devolve o mesmo Pix.</p>
       <p>Também: <span class="m get">GET</span> <code>/v2/transparents/list</code>, <span class="m get">GET</span> <code>/v2/transparents/get?id=</code>, <span class="m get">GET</span> <code>/v2/transparents/check?id=</code> (status do Pix), <span class="m post">POST</span> <code>/v2/transparents/simulate-payment?id=</code> (só com <code>sp_test_</code>) e <span class="m post">POST</span> <code>/v2/transparents/refund</code>.</p>`],
     ['v2-reembolso', 'Reembolso', `
       <p>Devolve ao cliente um pagamento por Pix. Regras:</p>

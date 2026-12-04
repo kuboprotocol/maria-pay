@@ -52,7 +52,7 @@ export type Charge = PixCharge;
 export interface BoletoCustomer { name: string; taxId: string; email?: string; cellphone?: string; address?: Partial<Address> & Pick<Address, 'zipCode' | 'street' | 'city' | 'state'> }
 
 export interface CreateBoleto {
-  /** centavos (mínimo R$ 5,00) */
+  /** centavos (mínimo R$ 10,00) */
   amount: number;
   /** YYYY-MM-DD */
   dueDate: string;

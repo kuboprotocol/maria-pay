@@ -27,7 +27,7 @@ assert.equal(barcodeToLine('00193373700000001000500940144816060680935031'), '001
 assert.deepEqual(splitInstallments(1000, 3), [334, 333, 333]);
 assert.equal(addMonths('2026-01-31', 1), '2026-02-28');
 assert.ok(isCPF('529.982.247-25') && !isCPF('111.111.111-11') && isCNPJ('65.822.139/0001-66'));
-assert.equal(FEES.pix, 99); assert.equal(FEES.boleto, 349);
+assert.equal(FEES.pix, 49); assert.equal(FEES.boleto, 525);
 // assinatura dos webhooks: chave pública fixa de 256 caracteres, base64(HMAC-SHA256(corpo, chave))
 assert.match(MARIAPAY_WEBHOOK_PUBLIC_KEY, /^[A-Za-z0-9]{256}$/);
 assert.equal(SDK_PUBLIC_KEY, MARIAPAY_WEBHOOK_PUBLIC_KEY);
@@ -85,7 +85,7 @@ const { secret } = await sp.webhooks.setUrl('http://localhost:4011/hook');
 
 // taxas
 const fees = await sp.fees();
-assert.equal(fees.find(f => f.method === 'boleto')!.fee, 349);
+assert.equal(fees.find(f => f.method === 'boleto')!.fee, 525);
 assert.ok(!JSON.stringify(fees).toLowerCase().includes('abacate'));
 console.log('✔ Taxas:', fees.map(f => `${f.method} ${f.feeFormatted}`).join(' · '));
 
@@ -104,7 +104,7 @@ console.log('✔ QR Pix com valor fixo');
 
 // cobrança Pix
 const charge = await sp.pix.create({ amount: 1000, description: 'Plano VERTAL', metadata: { pedido: 42 } });
-assert.equal(charge.status, 'PENDING'); assert.equal(charge.fee, 99); assert.equal(charge.netAmount, 901);
+assert.equal(charge.status, 'PENDING'); assert.equal(charge.fee, 49); assert.equal(charge.netAmount, 951);
 assert.ok(isValidBrCode(charge.brCode!) && charge.brCode!.includes('financeiro@vertal.company'));
 await assert.rejects(sp.pix.create({ amount: 50 }), /mínimo/);
 assert.equal((await sp.pix.simulatePayment(charge.id)).status, 'PAID');
@@ -116,7 +116,7 @@ const customer = { name: 'Maria Silva', taxId: '529.982.247-25', email: 'maria@x
 await assert.rejects(sp.boletos.create({ amount: 5000, dueDate: due, description: 'x', customer: { ...customer, taxId: '123' } }), /CPF ou CNPJ/);
 await assert.rejects(sp.boletos.create({ amount: 5000, dueDate: '2020-01-01', description: 'x', customer }), /passado/);
 const bol = await sp.boletos.create({ amount: 15000, dueDate: due, description: 'Mensalidade', customer, finePercent: 2, interestMonthly: 1 });
-assert.equal(bol.kind, 'boleto'); assert.equal(bol.fee, 349);
+assert.equal(bol.kind, 'boleto'); assert.equal(bol.fee, 525);
 assert.ok(isValidBarcode(bol.boleto!.barcode)); assert.equal(bol.boleto!.digitableLine, barcodeToLine(bol.boleto!.barcode));
 assert.ok(bol.boleto!.barcode.slice(9, 19) === '0000015000');
 assert.ok(isValidBrCode(bol.brCode!)); // boleto híbrido: também paga com Pix
@@ -128,7 +128,13 @@ assert.equal(car.parcels.length, 12);
 assert.equal(car.parcels.reduce((s, p) => s + p.amount, 0), 120000);
 assert.equal(car.parcels[11].boleto!.dueDate, addMonths(due, 11));
 assert.ok(car.parcels.every(p => isValidBarcode(p.boleto!.barcode) && p.boleto!.installments === 12));
-await assert.rejects(sp.boletos.createCarne({ totalAmount: 1000, installments: 12, firstDueDate: due, description: 'x', customer }), /R\$ 5,00/);
+await assert.rejects(sp.boletos.createCarne({ totalAmount: 1000, installments: 12, firstDueDate: due, description: 'x', customer }), /Boleto a partir de R\$ 10,00/);
+await assert.rejects(sp.boletos.createCarne({ totalAmount: 11999, installments: 12, firstDueDate: due, description: 'x', customer }), /cada parcela/); // 12 × R$ 9,99
+const car12 = await sp.boletos.createCarne({ totalAmount: 12000, installments: 12, firstDueDate: due, description: 'Doze de dez', customer });
+assert.ok(car12.parcels.every(p => p.amount === 1000)); // 12 × R$ 10,00: no limite
+await assert.rejects(sp.boletos.create({ amount: 999, dueDate: due, description: 'x', customer }), /Boleto a partir de R\$ 10,00/);
+assert.equal((await sp.boletos.create({ amount: 1000, dueDate: due, description: 'Dez reais', customer })).amount, 1000);
+console.log('✔ Boleto e carnê: a partir de R$ 10,00 (cada parcela)');
 await sp.boletos.simulatePayment(car.parcels[0].id);
 const car2 = await sp.boletos.getCarne(car.carnetId);
 assert.equal(car2.paidInstallments, 1);
@@ -139,8 +145,8 @@ console.log('✔ Carnê 12x criado; parcela 1 paga');
 const bal = await sp.balance();
 assert.equal(bal.paidCount, 2);
 assert.equal(bal.gross, 1000 + 10000);
-assert.equal(bal.fees, 99 + 349);
-assert.equal(bal.net, 11000 - (99 + 349));
+assert.equal(bal.fees, 49 + 525);
+assert.equal(bal.net, 11000 - (49 + 525));
 console.log(`✔ Saldo: bruto R$ ${bal.gross / 100} · taxas R$ ${bal.fees / 100} · líquido R$ ${bal.net / 100}`);
 
 // webhooks
@@ -168,7 +174,7 @@ const home = await fetch('http://localhost:4010/', { headers: { Accept: 'text/ht
 assert.ok(home.includes('og:image') && home.includes('/logo-mark.png'));
 assert.ok(pBol.includes('og:image') && pBol.includes('apple-touch-icon'));
 const docs = await fetch('http://localhost:4010/docs').then(r => r.text());
-assert.ok(docs.includes('R$\u00a00,99') && docs.includes('R$\u00a03,49') && !/desconto|abacate/i.test(docs));
+assert.ok(docs.includes('R$\u00a00,49') && docs.includes('R$\u00a00,25') && docs.includes('R$\u00a05,25') && docs.includes('R$\u00a03,15') && docs.includes('R$\u00a094,75') && docs.includes('R$\u00a096,85') && docs.includes('5,04%') && !/abacate/i.test(docs));
 console.log('✔ Checkout Pix e boleto com a logo · /docs com taxas reais');
 
 // cancelamento
@@ -306,7 +312,7 @@ const page = await fetch(`${B}/pay/${ck.id}`).then(r => r.text());
 assert.ok(page.includes('Pagamento para') && page.includes('Loja') && page.includes('Camiseta Premium') && page.includes('× 2'));
 assert.ok(page.includes('Cupom de desconto') && page.includes('Seus dados') && page.includes('Boleto') && page.includes('Ambiente de teste'));
 const quote = await fetch(`${B}/pay/${ck.id}/quote?coupon=bemvindo10`).then(r => r.json());
-assert.deepEqual(quote.data, { subtotal: 21480, discount: 2148, total: 19332, coupon: 'BEMVINDO10' });
+assert.deepEqual(quote.data, { subtotal: 21480, discount: 2148, total: 19332, coupon: 'BEMVINDO10', boletoAvailable: true });
 assert.match((await fetch(`${B}/pay/${ck.id}/quote?coupon=NATAL20`).then(r => r.json())).error, /Cupom não encontrado/); // não liberado neste checkout
 const startBad = await fetch(`${B}/pay/${ck.id}/start`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ method: 'PIX', customer: { name: 'Ana', email: 'ana@x.com', taxId: '111' } }) }).then(r => r.json());
 assert.match(startBad.error, /CPF ou CNPJ/);
@@ -386,6 +392,26 @@ await waitEvents(4);
 assert.equal(v2Events()[3].json.data.checkout.status, 'REDEEMED'); assert.equal(v2Events()[3].json.data.checkout.amount, 0);
 console.log('✔ v2 cupom de 100% fecha o checkout como REDEEMED');
 
+// boleto a partir de R$ 10,00 também depois do cupom
+const balinha = await sp2.products.create({ externalId: 'balinha', name: 'Balinha', price: 999 });
+await errv2(400, /Boleto a partir de R\$ 10,00/, 'POST', '/v2/checkouts/create', { items: [{ id: balinha.id, quantity: 1 }], methods: ['PIX', 'BOLETO'] });
+await errv2(400, /Boleto a partir de R\$ 10,00/, 'POST', '/v2/payment-links/create', { items: [{ id: balinha.id, quantity: 1 }], methods: ['BOLETO'] });
+assert.ok((await sp2.checkouts.create({ items: [{ id: balinha.id, quantity: 1 }] })).id); // só Pix: R$ 9,99 vale
+await sp2.coupons.create({ code: 'MENOS30', discountKind: 'FIXED', discount: 3000, maxRedeems: -1 });
+const ckMix = await sp2.checkouts.create({ items: [{ id: caneca.id, quantity: 1 }], methods: ['PIX', 'BOLETO'], coupons: ['MENOS30'] });
+const pageMix = await fetch(`${B}/pay/${ckMix.id}`).then(r => r.text());
+assert.ok(pageMix.includes('Boleto a partir de R$ 10,00') && pageMix.includes('boletoMin=1000'));
+const qMix = await fetch(`${B}/pay/${ckMix.id}/quote?coupon=menos30`).then(r => r.json());
+assert.deepEqual(qMix.data, { subtotal: 3500, discount: 3000, total: 500, coupon: 'MENOS30', boletoAvailable: false }); // R$ 5,00: boleto some
+assert.equal((await fetch(`${B}/pay/${ckMix.id}/quote`).then(r => r.json())).data.boletoAvailable, true);
+const stMixBol = await fetch(`${B}/pay/${ckMix.id}/start`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ method: 'BOLETO', coupon: 'MENOS30', customer: { name: 'Rui Lima', email: 'rui@x.com', taxId: '52998224725' } }) }).then(r => r.json());
+assert.equal(stMixBol.error, 'Boleto a partir de R$ 10,00.');
+const stMixPix = await fetch(`${B}/pay/${ckMix.id}/start`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ method: 'PIX', coupon: 'MENOS30', customer: { name: 'Rui Lima', email: 'rui@x.com', taxId: '52998224725' } }) }).then(r => r.json());
+assert.equal((await sp.pix.get(stMixPix.data.chargeId)).amount, 500); // com Pix o cupom vale
+const ckOnlyBol = await sp2.checkouts.create({ items: [{ id: caneca.id, quantity: 1 }], methods: ['BOLETO'], coupons: ['MENOS30'] });
+assert.equal((await fetch(`${B}/pay/${ckOnlyBol.id}/quote?coupon=menos30`).then(r => r.json())).error, 'Boleto a partir de R$ 10,00. Com este cupom o valor fica abaixo disso.');
+console.log('✔ v2 boleto a partir de R$ 10,00: checkout, link, cupom esconde o boleto (Pix segue), checkout só boleto recusa o cupom');
+
 // ---------- links de pagamento ----------
 await errv2(400, /cannot pass a customer/, 'POST', '/v2/payment-links/create', { items: [{ id: caneca.id, quantity: 1 }], customerId: maria.id });
 const link = await sp2.paymentLinks.create({ items: [{ id: 'caneca', quantity: 1 }], externalId: 'campanha-1', coupons: ['NATAL20'] });
@@ -419,7 +445,7 @@ const tx = await sp2.transparents.create({ method: 'PIX', data: {
   amount: 10000, description: 'Pedido 123', externalId: 'tx-1', coupon: 'BEMVINDO10', metadata: { pedidoId: 'tx-1' },
   customer: { name: 'Carlos Dias', taxId: '529.982.247-25', email: 'carlos@x.com' }, utm: { source: 'newsletter', medium: 'email' },
 } });
-assert.ok(tx.id.startsWith('pix_char_')); assert.equal(tx.status, 'PENDING'); assert.equal(tx.amount, 9000); assert.equal(tx.platformFee, 99);
+assert.ok(tx.id.startsWith('pix_char_')); assert.equal(tx.status, 'PENDING'); assert.equal(tx.amount, 9000); assert.equal(tx.platformFee, 49);
 assert.ok(isValidBrCode(tx.brCode!) && tx.brCodeBase64!.startsWith('data:image/png;base64,')); assert.equal(tx.customerId, maria.id);
 assert.equal((await sp2.transparents.create({ method: 'PIX', data: { amount: 10000, externalId: 'tx-1' } })).id, tx.id); // pendente: devolve a mesma
 assert.equal((await sp2.transparents.check(tx.id)).status, 'PENDING');
@@ -449,14 +475,15 @@ const txb = await sp2.transparents.create({ method: 'BOLETO', data: {
   amount: 5000, dueDate: due2, description: 'Fatura', externalId: 'fatura-1',
   customer: { name: 'Mariana Costa', taxId: '65822139000166' }, interest: { value: 100 }, fine: { value: 1000, type: 'FIXED' },
 } });
-assert.ok(txb.id.startsWith('bole_')); assert.equal(txb.method, 'BOLETO'); assert.equal(txb.dueDate, due2); assert.equal(txb.platformFee, 349);
+assert.ok(txb.id.startsWith('bole_')); assert.equal(txb.method, 'BOLETO'); assert.equal(txb.dueDate, due2); assert.equal(txb.platformFee, 525);
 assert.match(txb.barCode!, /^\d{44}$/); assert.match(txb.identificationNumber!, /^\d{47}$/); assert.ok(isValidBarcode(txb.barCode!));
 assert.ok(txb.url.endsWith(`/pay/${txb.id}`) && isValidBrCode(txb.brCode!)); assert.deepEqual(txb.fine, { value: 1000, type: 'FIXED' });
-const txb2 = await sp2.transparents.create({ method: 'BOLETO', data: { amount: 300, customer: { name: 'Mariana Costa', taxId: '65822139000166' } } });
+const txb2 = await sp2.transparents.create({ method: 'BOLETO', data: { amount: 1000, customer: { name: 'Mariana Costa', taxId: '65822139000166' } } });
 assert.ok(txb2.dueDate! > todaySP()); // padrão: 3 dias úteis
-await errv2(400, /valor mínimo para boleto/, 'POST', '/v2/transparents/create', { method: 'BOLETO', data: { amount: 299, customer: { name: 'M', taxId: '65822139000166' } } });
-await errv2(400, /dueDate cannot be in the past/, 'POST', '/v2/transparents/create', { method: 'BOLETO', data: { amount: 500, dueDate: '2020-01-01', customer: { name: 'M', taxId: '65822139000166' } } });
-await errv2(400, /requires customer/, 'POST', '/v2/transparents/create', { method: 'BOLETO', data: { amount: 500 } });
+await errv2(400, /Boleto a partir de R\$ 10,00/, 'POST', '/v2/transparents/create', { method: 'BOLETO', data: { amount: 999, customer: { name: 'M', taxId: '65822139000166' } } });
+await errv2(400, /Boleto a partir de R\$ 10,00/, 'POST', '/v2/transparents/create', { method: 'BOLETO', data: { amount: 3500, coupon: 'MENOS30', customer: { name: 'M', taxId: '65822139000166' } } }); // R$ 35 − R$ 30
+await errv2(400, /dueDate cannot be in the past/, 'POST', '/v2/transparents/create', { method: 'BOLETO', data: { amount: 1000, dueDate: '2020-01-01', customer: { name: 'M', taxId: '65822139000166' } } });
+await errv2(400, /requires customer/, 'POST', '/v2/transparents/create', { method: 'BOLETO', data: { amount: 1000 } });
 await errv2(400, /Identificador inválido/, 'POST', '/v2/transparents/refund', { id: txb.id });
 await errv2(400, /Pix QR Code not found/, 'GET', `/v2/transparents/check?id=${txb.id}`);
 assert.deepEqual((await sp2.transparents.list({ method: 'BOLETO' })).data.map(x => x.id).sort(), [txb.id, txb2.id].sort());
@@ -500,23 +527,23 @@ console.log(`✔ v2 limite: 100 req/s por lojista (${limited.length} de 120 recu
 
 // ---------- reembolso: saldo e taxa ----------
 const shopId = newId('mer');
-await store.createMerchant({ id: shopId, name: 'Loja Reembolso', webhookUrl: null, webhookSecret: generateWebhookSecret() });
+await store.createMerchant({ id: shopId, name: 'Loja Reembolso', webhookUrl: null, webhookSecret: generateWebhookSecret(), feeTier: 'developer' }); // faixa developer: Pix R$ 0,25
 const shopKey = generateApiKey('test');
 await store.createApiKey({ id: newId('key'), merchantId: shopId, mode: 'test', hash: hashKey(shopKey), prefix: '' });
 const shop = new MariaPay(shopKey, { baseUrl: B }).v2;
 const paidTx = async (amount: number) => { const t = await shop.transparents.create({ method: 'PIX', data: { amount } }); await shop.transparents.simulatePayment(t.id); return t.id; };
 const shopBal = () => new MariaPay(shopKey, { baseUrl: B }).balance();
 const r1 = await paidTx(1000);
-assert.equal((await shopBal()).net, 901);
+assert.equal((await shopBal()).net, 975);
 await errv2(400, /^Saldo insuficiente para realizar o reembolso\.$/, 'POST', '/v2/transparents/refund', { id: r1 }, shopKey);
 assert.equal((await shop.transparents.get(r1)).status, 'PAID');
 await paidTx(5000);
-assert.equal((await shopBal()).net, 901 + 4901);
+assert.equal((await shopBal()).net, 975 + 4975);
 const rr = await shop.transparents.refund(r1);
 assert.deepEqual(Object.keys(rr).sort(), ['amount', 'createdAt', 'id', 'originalId', 'reason', 'status']);
 assert.ok(rr.id.startsWith('tran_')); assert.equal(rr.status, 'COMPLETE'); assert.equal(rr.amount, 1000); assert.equal(rr.reason, null); assert.equal(rr.originalId, r1);
 let sb = await shopBal();
-assert.deepEqual([sb.gross, sb.fees, sb.refunded, sb.refundedCount, sb.net], [6000, 198, 1000, 1, 6000 - 198 - 1000]); // a taxa do Pix reembolsado não volta
+assert.deepEqual([sb.gross, sb.fees, sb.refunded, sb.refundedCount, sb.net], [6000, 50, 1000, 1, 6000 - 50 - 1000]); // a taxa do Pix reembolsado não volta
 await errv2(400, /^Esta cobrança já foi reembolsada\.$/, 'POST', '/v2/transparents/refund', { id: r1 }, shopKey);
 await errv2(400, /^Cobrança não encontrada\.$/, 'POST', '/v2/transparents/refund', { id: 'pix_char_nao' }, shopKey);
 process.env.REFUND_RETURNS_FEE = 'true';
@@ -524,8 +551,8 @@ const r3 = await paidTx(2000);
 await shop.transparents.refund(r3);
 delete process.env.REFUND_RETURNS_FEE;
 sb = await shopBal();
-assert.deepEqual([sb.gross, sb.fees, sb.refunded, sb.net], [8000, 198, 3000, 8000 - 198 - 3000]); // com REFUND_RETURNS_FEE=true a taxa voltou
-assert.equal(sb.net, 4802);
+assert.deepEqual([sb.gross, sb.fees, sb.refunded, sb.net], [8000, 50, 3000, 8000 - 50 - 3000]); // com REFUND_RETURNS_FEE=true a taxa voltou
+assert.equal(sb.net, 4950);
 console.log('✔ Reembolso: valor total, sai do saldo, taxa não volta (REFUND_RETURNS_FEE vira a chave), saldo insuficiente e repetido recusados');
 
 // ---------- webhooks da v2 (CRUD + secret + assinatura) ----------

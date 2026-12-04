@@ -1,5 +1,5 @@
 import postgres from 'postgres';
-import type { ChargeKind } from './fees.js';
+import { tierOrDefault, type ChargeKind, type FeeTier } from './fees.js';
 import type { Mode } from './ids.js';
 
 export type ChargeStatus = 'PENDING' | 'PAID' | 'EXPIRED' | 'CANCELLED' | 'REFUNDED';
@@ -214,9 +214,10 @@ export class PgRepo<T extends { id: string }> implements Repo<T> {
   async remove(id: string) { await this.sql`delete from ${this.sql(this.s.table)} where id = ${id}`; }
 }
 
-/** Marca branca: o pagador vê só name/logoUrl do lojista nas páginas /pay/* (sem a marca da plataforma). */
+/** feeTier: faixa de taxa (src/fees.ts). Ausente = 'platform' (taxa cheia).
+ * Marca branca: o pagador vê só name/logoUrl do lojista nas páginas /pay/* (sem a marca da plataforma). */
 export interface MerchantBrand { whiteLabel: boolean; name: string | null; logoUrl: string | null }
-export interface Merchant { id: string; name: string; webhookUrl: string | null; webhookSecret: string | null; brand?: MerchantBrand }
+export interface Merchant { id: string; name: string; webhookUrl: string | null; webhookSecret: string | null; brand?: MerchantBrand; feeTier?: FeeTier }
 /** permissions: null = todas (chaves antigas) */
 export interface ApiKeyRecord { id: string; merchantId: string; mode: Mode; permissions?: string[] | null }
 /** Chave como aparece no app do lojista (nunca a chave em si: só o prefixo) */
@@ -278,6 +279,7 @@ export interface Store {
   getMerchant(id: string): Promise<Merchant | null>;
   updateMerchantWebhook(id: string, url: string | null, secret: string): Promise<void>;
   updateMerchantName(id: string, name: string): Promise<void>;
+  updateMerchantFeeTier(id: string, tier: FeeTier): Promise<void>;
   updateMerchantBrand(id: string, brand: MerchantBrand): Promise<void>;
   createCharge(c: Charge): Promise<void>;
   getCharge(id: string, merchantId: string): Promise<Charge | null>;
@@ -285,7 +287,7 @@ export interface Store {
   getChargeByTxid(txid: string): Promise<Charge | null>;
   getChargeByProviderId(providerChargeId: string): Promise<Charge | null>;
   listCharges(merchantId: string, mode: Mode, f: ListFilter): Promise<Charge[]>;
-  updateCharge(id: string, patch: Partial<Pick<Charge, 'status' | 'paidAt' | 'endToEndId' | 'refund' | 'customerId' | 'boleto' | 'brCode'>>): Promise<Charge>;
+  updateCharge(id: string, patch: Partial<Pick<Charge, 'status' | 'paidAt' | 'endToEndId' | 'refund' | 'customerId' | 'boleto' | 'brCode' | 'fee'>>): Promise<Charge>;
   createPixKey(k: PixKey): Promise<void>;
   listPixKeys(merchantId: string, mode: Mode): Promise<PixKey[]>;
   summary(merchantId: string, mode: Mode): Promise<Summary>;
@@ -329,7 +331,7 @@ export class MemoryStore implements Store {
   webhooks = new MemoryRepo<WebhookRecord>();
 
   async findApiKey(h: string) { return this.keys.get(h) ?? null; }
-  async createMerchant(m: Merchant) { this.merchants.set(m.id, { ...m }); }
+  async createMerchant(m: Merchant) { this.merchants.set(m.id, { ...m, feeTier: tierOrDefault(m.feeTier) }); }
   keyInfo = new Map<string, ApiKeyInfo & { merchantId: string; hash: string }>();
   users = new Map<string, MerchantUser>();
   sessions = new Map<string, AppSession>();
@@ -392,6 +394,7 @@ export class MemoryStore implements Store {
     const m = this.merchants.get(id); if (m) { m.webhookUrl = url; m.webhookSecret = secret; }
   }
   async updateMerchantName(id: string, name: string) { const m = this.merchants.get(id); if (m) m.name = name; }
+  async updateMerchantFeeTier(id: string, tier: FeeTier) { const m = this.merchants.get(id); if (m) m.feeTier = tier; }
   async updateMerchantBrand(id: string, brand: MerchantBrand) { const m = this.merchants.get(id); if (m) m.brand = { ...brand }; }
   async createCharge(c: Charge) { this.charges.set(c.id, structuredClone({ origin: 'v1' as const, discount: 0, updatedAt: c.createdAt, ...c })); }
   async getCharge(id: string, merchantId: string) {
@@ -499,7 +502,7 @@ export class PgStore implements Store {
     return { id: r.id, merchantId: r.merchant_id, mode: r.mode, permissions: r.permissions ?? null };
   }
   async createMerchant(m: Merchant) {
-    await this.sql`insert into sp_merchants (id, name, webhook_url, webhook_secret) values (${m.id}, ${m.name}, ${m.webhookUrl}, ${m.webhookSecret})`;
+    await this.sql`insert into sp_merchants (id, name, webhook_url, webhook_secret, fee_tier) values (${m.id}, ${m.name}, ${m.webhookUrl}, ${m.webhookSecret}, ${tierOrDefault(m.feeTier)})`;
   }
   async createApiKey(k: ApiKeyRecord & { hash: string; prefix: string; label?: string | null }) {
     if (k.label) {
@@ -582,13 +585,16 @@ export class PgStore implements Store {
   }
   async getMerchant(id: string) {
     const [r] = await this.sql`select * from sp_merchants where id = ${id}`;
-    return r ? { id: r.id, name: r.name, webhookUrl: r.webhook_url, webhookSecret: r.webhook_secret, brand: { whiteLabel: !!r.white_label, name: r.brand_name ?? null, logoUrl: r.brand_logo_url ?? null } } : null;
+    return r ? { id: r.id, name: r.name, webhookUrl: r.webhook_url, webhookSecret: r.webhook_secret, brand: { whiteLabel: !!r.white_label, name: r.brand_name ?? null, logoUrl: r.brand_logo_url ?? null }, feeTier: tierOrDefault(r.fee_tier) } : null;
   }
   async updateMerchantWebhook(id: string, url: string | null, secret: string) {
     await this.sql`update sp_merchants set webhook_url = ${url}, webhook_secret = ${secret} where id = ${id}`;
   }
   async updateMerchantName(id: string, name: string) {
     await this.sql`update sp_merchants set name = ${name} where id = ${id}`;
+  }
+  async updateMerchantFeeTier(id: string, tier: FeeTier) {
+    await this.sql`update sp_merchants set fee_tier = ${tier} where id = ${id}`;
   }
   async updateMerchantBrand(id: string, brand: MerchantBrand) {
     await this.sql`update sp_merchants set white_label = ${brand.whiteLabel}, brand_name = ${brand.name}, brand_logo_url = ${brand.logoUrl} where id = ${id}`;
@@ -633,6 +639,7 @@ export class PgStore implements Store {
         customer_id = coalesce(${p.customerId ?? null}, customer_id),
         boleto = coalesce(${this.j(p.boleto ?? null)}, boleto),
         br_code = coalesce(${p.brCode ?? null}, br_code),
+        fee = coalesce(${p.fee ?? null}, fee),
         updated_at = now()
       where id = ${id} returning *`;
     return toCharge(r);

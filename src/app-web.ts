@@ -2,6 +2,7 @@
 // As operações de cobrança, link, webhook e saldo não têm regra própria aqui: cada uma vira uma requisição
 // interna às rotas /v1 e /v2 da própria API, autenticada pela sessão (APP_SESSION no env do Hono), então valem
 // as mesmas validações, o mesmo modo (teste) e o mesmo limite de requisições por lojista.
+import { feeFor, tierOrDefault } from './fees.js';
 import type { Context, Hono } from 'hono';
 import { getCookie, setCookie, deleteCookie } from 'hono/cookie';
 import { z } from 'zod';
@@ -18,6 +19,7 @@ import {
   type OAuthIdentity, type OAuthProvider, type ProviderId,
 } from './oauth.js';
 import { isTaxId } from './validate.js';
+import { BOLETO_MIN_CENTS, BOLETO_MIN_MESSAGE } from './boleto.js';
 import { WEBHOOK_EVENTS } from './webhooks.js';
 
 interface Deps {
@@ -136,7 +138,8 @@ export function mountWebApp(app: Hono<any>, d: Deps) {
     if (await store.findUserByEmail(b.data.email)) return err(c, 409, 'Já existe uma conta com este e-mail. Entre com sua senha.');
     const merchantId = newId('mer');
     const passwordHash = await hashPassword(b.data.password);
-    await store.createMerchant({ id: merchantId, name: b.data.name, webhookUrl: null, webhookSecret: generateWebhookSecret() });
+    // cadastro aberto pelo app = desenvolvedor com a própria API key: faixa 'developer' (50% off na parte Vertal, fees.ts)
+    await store.createMerchant({ id: merchantId, name: b.data.name, webhookUrl: null, webhookSecret: generateWebhookSecret(), feeTier: 'developer' });
     const userId = newId('usr');
     try {
       await store.createUser({ id: userId, merchantId, email: b.data.email, passwordHash, taxId: digits(b.data.taxId), createdAt: new Date(), lastLoginAt: null });
@@ -330,7 +333,7 @@ a{display:inline-block;background:#B4532A;color:#fff;text-decoration:none;font-w
     const base = ident.name && ident.name.length >= 2 ? ident.name : ident.email.split('@')[0];
     const name = (base.length >= 2 ? base : 'Minha loja').slice(0, 120);
     const merchantId = newId('mer');
-    await store.createMerchant({ id: merchantId, name, webhookUrl: null, webhookSecret: generateWebhookSecret() });
+    await store.createMerchant({ id: merchantId, name, webhookUrl: null, webhookSecret: generateWebhookSecret(), feeTier: 'developer' });
     const user: MerchantUser = { id: newId('usr'), merchantId, email: ident.email, passwordHash: null, taxId: null, createdAt: new Date(), lastLoginAt: new Date() };
     try { await store.createUser(user); }
     catch (e) { if ((e as any)?.code === '23505') return { error: 'email_em_uso' }; throw e; }
@@ -384,7 +387,7 @@ a{display:inline-block;background:#B4532A;color:#fff;text-decoration:none;font-w
     const ids = await store.listIdentities(u.id);
     return okj(c, {
       csrf: s.csrf, mode: s.mode,
-      merchant: { id: m.id, name: m.name, taxId: u.taxId, liveEnabled: false },
+      merchant: { id: m.id, name: m.name, taxId: u.taxId, liveEnabled: false, feeTier: tierOrDefault(m.feeTier), pixFee: feeFor('pix', tierOrDefault(m.feeTier)) },
       user: {
         id: u.id, email: u.email, createdAt: u.createdAt.toISOString(), hasPassword: !!u.passwordHash,
         logins: ids.map(i => ({ provider: i.provider, email: i.email, createdAt: i.createdAt.toISOString() })),
@@ -464,6 +467,7 @@ a{display:inline-block;background:#B4532A;color:#fff;text-decoration:none;font-w
     const { method, amount, description, dueDate, expiresIn } = b.data;
     const cu = b.data.customer;
     const hasCustomer = !!(cu?.name || cu?.taxId || cu?.email);
+    if (method === 'BOLETO' && amount < BOLETO_MIN_CENTS) return err(c, 400, `${BOLETO_MIN_MESSAGE}.`);
     if (method === 'BOLETO' && (!cu?.name || !cu?.taxId)) return err(c, 400, 'Boleto precisa do nome e do CPF ou CNPJ de quem vai pagar.');
     if (hasCustomer && (!cu?.name || !cu?.taxId)) return err(c, 400, 'Para identificar o pagador, informe nome e CPF ou CNPJ. Ou deixe os dois em branco.');
     if (cu?.taxId && !isTaxId(cu.taxId)) return err(c, 400, 'CPF ou CNPJ do pagador inválido.');
@@ -497,6 +501,7 @@ a{display:inline-block;background:#B4532A;color:#fff;text-decoration:none;font-w
       boleto: z.boolean().default(false),
     }));
     if (!b.ok) return err(c, 400, b.error);
+    if (b.data.boleto && b.data.amount < BOLETO_MIN_CENTS) return err(c, 400, `${BOLETO_MIN_MESSAGE}. Para valores menores, crie o link só com Pix.`);
     const s = sess(c);
     const p = await call(s, 'POST', '/v2/products/create', { externalId: `app_${rand(16)}`, name: b.data.name, price: b.data.amount });
     if (p.error) return relay(c, p);
@@ -557,6 +562,7 @@ function translate(msg: string): string {
     [/amount must be at least 100/i, 'O valor mínimo do Pix é R$ 1,00.'],
     [/Invalid taxId/i, 'CPF ou CNPJ inválido.'],
     [/BOLETO is not available/i, 'Boleto ainda não está disponível nesta conta.'],
+    [/Boleto a partir de R\$ 10,00/i, 'Boleto a partir de R$ 10,00.'],
     [/A webhook with this configuration already exists/i, 'Já existe um webhook com este endereço e estes eventos.'],
     [/Webhook secret must be at least/i, 'O segredo precisa de pelo menos 32 caracteres.'],
     [/Webhook not found/i, 'Webhook não encontrado.'],
