@@ -298,13 +298,15 @@ export function createApp(baseStore: Store, opts: AppOptions = {}) {
     if (!ch) return c.text('Cobrança não encontrada', 404);
     const fresh = await refresh(ch);
     // InfinitePay não devolve QR: a página dela é o checkout (só enquanto pendente; pago/expirado mostra a nossa)
+    // ela não deixa embutir a tela (frame-ancestors), então mostramos a nossa página com o botão para a dela
+    let partnerUrl: string | null = null;
     if (pixRouter && fresh.provider === 'infinitepay' && fresh.status === 'PENDING') {
       const route = await pixRouter.getRoute(fresh.id);
-      if (route?.paymentUrl) return c.redirect(route.paymentUrl);
+      if (route?.paymentUrl) partnerUrl = route.paymentUrl;
     }
     const qr = fresh.brCode ? await QRCode.toDataURL(fresh.brCode, { margin: 1, width: 400 }) : null;
     const ck = fresh.checkoutId ? await store.checkouts.get(fresh.checkoutId) : null;
-    return c.html(checkoutPage(fresh, qr, baseUrl(), { completionUrl: ck?.completionUrl, brand: payBrandOf(await store.getMerchant(fresh.merchantId)) }));
+    return c.html(checkoutPage(fresh, qr, baseUrl(), { completionUrl: ck?.completionUrl, brand: payBrandOf(await store.getMerchant(fresh.merchantId)), partnerUrl }));
   });
   v2.mountHosted(app);
   app.get('/pay/:id/status', async c => {
