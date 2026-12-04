@@ -31,11 +31,42 @@
   let csrf = '';
   let pollTimer = null;
 
+  // ---------- Teste / Produção ----------
+  // Só lojas aprovadas pelo admin veem a troca; nelas o padrão é Produção (vendas reais). Escolha guardada no aparelho.
+  const MODE_KEY = 'mp_mode';
+  const canLive = () => !!(me && me.merchant && me.merchant.liveEnabled);
+  const isLive = () => canLive() && (() => { try { return localStorage.getItem(MODE_KEY) !== 'test'; } catch { return true; } })();
+  const setMode = live => { try { localStorage.setItem(MODE_KEY, live ? 'live' : 'test'); } catch { /* sem storage: fica no padrão */ } };
+  // Pix real (Produção) a partir de R$ 2,00, igual ao servidor
+  const LIVE_PIX_MIN = 200;
+  const LIVE_PIX_MIN_MSG = 'Pix real a partir de R$ 2,00.';
+  function renderModeSwitch() {
+    const el = $('#mode-slot');
+    if (!el) return;
+    if (!canLive()) {
+      el.innerHTML = '<span class="pill test" title="Nenhum dinheiro real é movimentado no modo de teste">Modo de teste</span>';
+      return;
+    }
+    const live = isLive();
+    el.innerHTML = `<div class="seg mode-switch" role="tablist" aria-label="Modo">
+      <button role="tab" type="button" data-mode="test" class="${live ? '' : 'on'}" aria-selected="${!live}">Teste</button>
+      <button role="tab" type="button" data-mode="live" class="${live ? 'on live' : ''}" aria-selected="${live}">Produção</button></div>`;
+    $$('[data-mode]', el).forEach(b => (b.onclick = () => {
+      const want = b.dataset.mode === 'live';
+      if (want === isLive()) return;
+      setMode(want);
+      renderModeSwitch();
+      toast(want ? 'Produção: vendas reais' : 'Modo de teste: nada é cobrado de verdade');
+      // uma cobrança de um modo não abre no outro: volta para a lista
+      if (location.hash.startsWith('#/cobrancas/')) location.hash = '#/cobrancas'; else route();
+    }));
+  }
+
   // ---------- API ----------
   async function api(method, path, body) {
     const res = await fetch(`/app/api${path}`, {
       method, credentials: 'same-origin',
-      headers: { 'Content-Type': 'application/json', ...(csrf ? { 'X-CSRF-Token': csrf } : {}) },
+      headers: { 'Content-Type': 'application/json', ...(csrf ? { 'X-CSRF-Token': csrf } : {}), ...(isLive() ? { 'X-MP-Mode': 'live' } : {}) },
       body: body === undefined ? undefined : JSON.stringify(body),
     }).catch(() => null);
     if (!res) throw new Error('Sem conexão. Confira a internet e tente de novo.');
@@ -199,6 +230,7 @@
     try { me = await api('GET', '/me'); } catch { if ($('#auth').hidden) showAuth('login'); return; }
     csrf = me.csrf;
     $('#store-name').textContent = me.merchant.name;
+    renderModeSwitch();
     $('#boot').hidden = true; $('#auth').hidden = true; $('#shell').hidden = false;
     route();
   }
@@ -228,7 +260,7 @@
     let bal, list;
     try { [bal, list] = await Promise.all([api('GET', '/balance'), api('GET', '/charges')]); } catch (e) { return failed(e.message); }
     view().innerHTML = `
-      <div class="page-head"><div><h2 class="page">Início</h2><p>Resumo das suas vendas no modo de teste.</p></div></div>
+      <div class="page-head"><div><h2 class="page">Início</h2><p>${isLive() ? 'Resumo das suas vendas reais (Produção).' : 'Resumo das suas vendas no modo de teste.'}</p></div></div>
       <div class="card balance">
         <div class="label">Saldo líquido</div>
         <div class="big">${brl(bal.net)}</div>
@@ -303,13 +335,14 @@
   const feeLine = f => `Taxa de ${brl((feesCache || f).pix)} por Pix pago e ${brl((feesCache || f).boleto)} por boleto pago. Sem pagamento, sem taxa.`;
 
   function newCharge() {
+    const live = isLive();
     const due = new Date(Date.now() + 3 * 864e5).toLocaleDateString('sv-SE', TZ);
     openSheet('Nova cobrança', `
       <form id="charge-form" novalidate>
-        <div class="seg" role="tablist" style="display:flex">
+        ${live ? '<div class="note" style="margin-bottom:14px"><b>Pix real.</b> O cliente paga pelo link de pagamento (InfinitePay) e o dinheiro cai na sua conta. A partir de R$ 2,00.</div>' : `<div class="seg" role="tablist" style="display:flex">
           <button type="button" class="on" data-m="PIX" style="flex:1">Pix</button>
           <button type="button" data-m="BOLETO" style="flex:1">Boleto</button>
-        </div>
+        </div>`}
         <input type="hidden" name="method" value="PIX">
         <label>Valor<input name="amount" inputmode="numeric" data-mask="money" placeholder="R$ 0,00" required autocomplete="off"></label>
         <label>Descrição<input name="description" maxlength="140" placeholder="Ex.: Pedido 1042"></label>
@@ -323,7 +356,7 @@
           </div>
         </fieldset>
         <p class="form-error" role="alert"></p>
-        <button class="btn primary block" type="submit">Criar cobrança</button>
+        <button class="btn primary block" type="submit">${live ? 'Criar Pix real' : 'Criar cobrança'}</button>
         <p class="fine" data-only="BOLETO" hidden>Boleto a partir de ${brl(BOLETO_MIN)}.</p>
         <p class="fine" data-fee-line>${feeLine(feeFallback())}</p>
       </form>`, body => {
@@ -340,6 +373,7 @@
       bindForm(form, async v => {
         const amount = cents(v.amount);
         if (!amount) throw new Error('Informe o valor.');
+        if (live && amount < LIVE_PIX_MIN) throw new Error(LIVE_PIX_MIN_MSG);
         if (v.method === 'BOLETO' && amount < BOLETO_MIN) throw new Error(`Boleto a partir de ${brl(BOLETO_MIN)}.`);
         const payload = {
           method: v.method, amount, description: v.description || undefined,
@@ -347,7 +381,7 @@
           dueDate: v.method === 'BOLETO' ? v.dueDate || undefined : undefined,
         };
         const ch = await api('POST', '/charges', payload);
-        closeSheet(); toast('Cobrança criada');
+        closeSheet(); toast(live ? 'Pix real criado: envie o link ao cliente' : 'Cobrança criada');
         location.hash = `#/cobrancas/${encodeURIComponent(ch.id)}`;
       });
     });
@@ -357,14 +391,17 @@
     loading();
     let c;
     try { c = await api('GET', `/charges/${encodeURIComponent(id)}`); } catch (e) { return failed(e.message); }
+    const live = !c.devMode;
     const render = () => {
       const pending = c.status === 'PENDING';
+      // Pix real: dá para conferir na InfinitePay enquanto não está pago (também depois de "Expirada": o link segue valendo)
+      const checkable = live && c.kind === 'pix' && (c.status === 'PENDING' || c.status === 'EXPIRED');
       const b = c.boleto;
       view().innerHTML = `
         <a class="back" href="#/cobrancas">${ICON.back}Cobranças</a>
         <div class="card">
           <div style="display:flex;justify-content:space-between;align-items:center;gap:10px">
-            <span class="muted" style="min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${c.kind === 'boleto' ? 'Boleto' : 'Pix'}${c.description ? ' · ' + esc(c.description) : ''}</span>${pill(c.status)}
+            <span class="muted" style="min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${live ? '<b>Real</b> · ' : ''}${c.kind === 'boleto' ? 'Boleto' : 'Pix'}${c.description ? ' · ' + esc(c.description) : ''}</span>${pill(c.status)}
           </div>
           <div class="detail-amt">${brl(c.amount)}</div>
           ${pending && c.brCodeBase64 ? `<div class="qr"><img src="${esc(c.brCodeBase64)}" alt="QR Code Pix"></div>` : ''}
@@ -372,6 +409,8 @@
             <div class="copybox"><span class="mono">${esc(c.brCode)}</span><button class="btn small" data-copy="${esc(c.brCode)}" data-label="Código Pix copiado">${ICON.copy}Copiar</button></div>` : ''}
           ${pending && b && b.digitableLine ? `<div class="muted" style="font-size:13px;margin-top:14px">Linha digitável</div>
             <div class="copybox"><span class="mono">${esc(b.digitableLine)}</span><button class="btn small" data-copy="${esc(digits(b.digitableLine))}" data-label="Linha digitável copiada">${ICON.copy}Copiar</button></div>` : ''}
+          ${pending && live && !c.brCode ? `<div class="muted" style="font-size:13px;margin-top:10px">Link de pagamento (Pix pela InfinitePay)</div>
+            <div class="copybox"><span class="mono">${esc(c.paymentUrl)}</span></div>` : ''}
           ${pending ? `<div class="actions">
             <button class="btn primary" data-share>${ICON.share}Enviar link de pagamento</button>
             <button class="btn" data-copy="${esc(c.paymentUrl)}" data-label="Link copiado">${ICON.copy}Copiar link</button></div>` : ''}
@@ -389,9 +428,11 @@
         </dl></div>
         <div class="actions">
           ${pending && c.devMode ? '<button class="btn" data-act="simulate-payment">Simular pagamento</button>' : ''}
-          ${pending ? '<button class="btn danger" data-act="cancel">Cancelar cobrança</button>' : ''}
-          ${c.status === 'PAID' ? '<button class="btn danger" data-act="refund">Reembolsar</button>' : ''}
+          ${checkable ? '<button class="btn primary" data-act="check">Verificar pagamento</button>' : ''}
+          ${pending && !live ? '<button class="btn danger" data-act="cancel">Cancelar cobrança</button>' : ''}
+          ${c.status === 'PAID' && !live ? '<button class="btn danger" data-act="refund">Reembolsar</button>' : ''}
         </div>
+        ${checkable ? '<p class="fine">Quando o cliente paga, a InfinitePay avisa e o status muda sozinho. "Verificar pagamento" confere agora na InfinitePay. Reembolso e cancelamento de venda real ficam no app da InfinitePay.</p>' : ''}
         ${pending && c.devMode ? '<p class="fine">No modo de teste ninguém paga de verdade. Use "Simular pagamento" para ver o fluxo completo, inclusive o webhook.</p>' : ''}`;
       $$('[data-copy]').forEach(x => (x.onclick = () => copy(x.dataset.copy, x.dataset.label || 'Copiado')));
       const sh = $('[data-share]'); if (sh) sh.onclick = () => share(c.paymentUrl, c.description || 'Pagamento');
@@ -401,6 +442,13 @@
         if (ask && !confirm(ask)) return;
         x.disabled = true;
         try {
+          if (act === 'check') {
+            const r = await api('POST', `/charges/${encodeURIComponent(c.id)}/check`);
+            const { check, ...n } = r; c = n;
+            if (c.status === 'PAID') { stopPoll(); toast('Pagamento confirmado'); }
+            else toast(check && check.confirmable ? 'A InfinitePay ainda não confirmou o pagamento.' : 'Ainda sem pagamento na InfinitePay. Quando o cliente pagar, a confirmação chega sozinha.');
+            render(); return;
+          }
           if (act === 'refund') { await api('POST', `/charges/${encodeURIComponent(c.id)}/refund`); c = await api('GET', `/charges/${encodeURIComponent(c.id)}`); }
           else c = await api('POST', `/charges/${encodeURIComponent(c.id)}/${act}`);
           stopPoll();
@@ -417,7 +465,7 @@
           const n = await api('GET', `/charges/${encodeURIComponent(c.id)}`);
           if (n.status !== c.status) { c = n; render(); if (n.status === 'PAID') toast('Pagamento recebido'); if (n.status !== 'PENDING') stopPoll(); }
         } catch { /* tenta de novo no próximo ciclo */ }
-      }, 5000);
+      }, live ? 15000 : 5000);
     }
   }
 
@@ -443,16 +491,18 @@
   }
 
   function newLink() {
-    openSheet('Novo link de pagamento', `
+    const live = isLive();
+    openSheet(live ? 'Novo link de pagamento (real)' : 'Novo link de pagamento', `
       <form id="link-form" novalidate>
         <label>Nome do produto ou serviço<input name="name" maxlength="200" required placeholder="Ex.: Bolo de cenoura inteiro"></label>
         <label>Valor<input name="amount" inputmode="numeric" data-mask="money" placeholder="R$ 0,00" required autocomplete="off"></label>
-        <label class="check"><input type="checkbox" name="boleto"><span>Aceitar boleto também<small>O cliente escolhe entre Pix e boleto. Boleto a partir de R$ 10,00.</small></span></label>
+        ${live ? '<p class="fine">Produção: link de Pix real, a partir de R$ 2,00.</p>' : '<label class="check"><input type="checkbox" name="boleto"><span>Aceitar boleto também<small>O cliente escolhe entre Pix e boleto. Boleto a partir de R$ 10,00.</small></span></label>'}
         <p class="form-error" role="alert"></p>
         <button class="btn primary block" type="submit">Criar link</button>
       </form>`, body => bindForm($('#link-form', body), async v => {
       const amount = cents(v.amount);
       if (!amount) throw new Error('Informe o valor.');
+      if (live && amount < LIVE_PIX_MIN) throw new Error(LIVE_PIX_MIN_MSG);
       if (v.boleto && amount < BOLETO_MIN) throw new Error(`Boleto a partir de ${brl(BOLETO_MIN)}. Para valores menores, desmarque o boleto.`);
       const l = await api('POST', '/links', { name: v.name, amount, boleto: !!v.boleto });
       openSheet('Link criado', `
@@ -611,7 +661,7 @@
       <div class="card"><dl class="kv">
         <dt>E-mail</dt><dd>${esc(u.email)}</dd>
         <dt>CPF ou CNPJ</dt><dd>${m.taxId ? esc(fmtTaxId(m.taxId)) : '<span class="muted">Não informado</span>'}</dd>
-        <dt>Modo</dt><dd>Teste</dd>
+        <dt>Modo</dt><dd>${isLive() ? 'Produção' : 'Teste'}${canLive() ? ' <span class="muted">· troque no topo</span>' : ''}</dd>
         <dt>Conta criada em</dt><dd>${new Date(u.createdAt).toLocaleDateString('pt-BR', TZ)}</dd>
         <dt>ID da loja</dt><dd class="mono">${esc(m.id)}</dd>
       </dl></div>

@@ -174,3 +174,6 @@ dl.kv dt{color:var(--mut)} dl.kv dd{text-align:right;font-variant-numeric:tabula
 .toast.on{opacity:1;transform:translateX(-50%) translateY(0)}
 @media (min-width:880px){.toast{bottom:32px}}
 .skeleton{height:120px;border-radius:var(--r);background:var(--panel);border:1px solid var(--line);animation:pulse 1.4s ease-in-out infinite}
+.mode-switch{margin-bottom:0;padding:3px}
+.mode-switch button{min-height:32px;padding:4px 12px;font-size:13px}
+.mode-switch button.on:not(.live){background:var(--warn);color:#fff}

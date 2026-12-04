@@ -1,5 +1,13 @@
 # Diário de bordo
 
+## 2026-12-03 · Painel /app mostra vendas reais: troca Teste/Produção (branch `feat/painel-producao`)
+- OK do Laércio (21:42 BRT). Só para lojas aprovadas (`live_approved_at`): troca **Teste/Produção** no topo do painel, padrão Produção; a escolha fica no aparelho. Lojas sem aprovação não veem mudança nenhuma.
+- Servidor: o painel manda `X-MP-Mode: live`; a sessão vale em produção só se o admin aprovou a loja (senão 403 "Produção ainda não liberada para esta loja."). Sem chave sp_live_ no painel: tudo pela sessão. Cobrança de um modo não abre no outro.
+- Produção no painel: lista, saldo/totais, detalhe, nova cobrança e links. Nova cobrança = só Pix, pelo roteador (InfinitePay, handle da loja), mínimo **R$ 2,00** ("Pix real a partir de R$ 2,00."), vale 24 h, taxa da faixa (owner = R$ 0,00), mostra o link de pagamento para compartilhar. Loja aprovada fora do roteador: recusa (não cai no caminho antigo). Boleto real pelo painel: ainda não. Simular, cancelar e reembolsar venda real da InfinitePay: bloqueados (a InfinitePay não faz isso pela API).
+- "Verificar pagamento" (`POST /app/api/charges/:id/check`): consulta a cobrança, o que chama o `payment_check` da InfinitePay quando já há `slug` + `transaction_nsu` (vêm no webhook ou na volta do comprador). Sem esses dados não há o que conferir e o painel diz isso.
+- Conferência leve a cada 5 min (só com o roteador ligado pelo ambiente; `PIX_ROUTER_POLL=false` desliga): Pix reais da InfinitePay pendentes/expirados com menos de 24 h e com dados do webhook; nunca marca como expirada.
+- `test/app-live.ts` (no `npm test`). Sem migração, sem variável nova obrigatória.
+
 ## 2026-12-03 · Boleto R$ 5,25 (Donas/plataforma) e R$ 3,15 (desenvolvedores)
 - Decisão do Laércio (19:48–19:49 BRT): boleto Woovi (cada parcela do carnê) R$ 5,25 na faixa plataforma e R$ 3,15 fixo na faixa developer. Custo Woovi R$ 2,99 por boleto pago. Pix (R$ 0,49 / R$ 0,25) e cartão (InfinitePay +40% / +20%) sem mudança.
 - `src/fees.ts`: padrão `FEE_BOLETO_CENTS` 525 e novo `FEE_BOLETO_DEVELOPER_CENTS` 315 (os dois mudam por variável). Sai a fórmula custo + metade da margem e o `FEE_BOLETO_COST_CENTS`.
