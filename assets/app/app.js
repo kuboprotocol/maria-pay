@@ -495,15 +495,19 @@
       <div class="actions" style="margin-top:0;margin-bottom:14px"><button class="btn primary" data-new-key style="flex:none">Criar chave de teste</button></div>
       ${active.length ? `<div class="list">${active.map(row).join('')}</div>` : '<div class="list"><div class="empty"><b>Nenhuma chave ativa</b>Crie uma chave de teste para começar a integrar.</div></div>'}
       <h3 class="sec">Produção</h3>
-      <div class="note warn">Chaves de produção (<span class="mono">sp_live_</span>) são liberadas após a aprovação da conta. Enquanto isso, tudo funciona no modo de teste, com pagamentos simulados.</div>
+      ${me?.merchant?.liveEnabled
+        ? `<div class="note">Conta aprovada para produção. Chaves <span class="mono">sp_live_</span> criam cobranças reais: o dinheiro cai na conta de recebimento da loja.</div>
+           <div class="actions" style="margin-top:10px"><button class="btn" data-new-live-key style="flex:none">Criar chave de produção</button></div>`
+        : '<div class="note warn">Chaves de produção (<span class="mono">sp_live_</span>) são liberadas após a aprovação da conta. Enquanto isso, tudo funciona no modo de teste, com pagamentos simulados.</div>'}
       ${revoked.length ? `<h3 class="sec">Revogadas</h3><div class="list">${revoked.map(row).join('')}</div>` : ''}`;
-    $('[data-new-key]').onclick = () => openSheet('Nova chave de teste', `
+    const newKey = live => openSheet(live ? 'Nova chave de produção' : 'Nova chave de teste', `
       <form id="key-form" novalidate>
+        ${live ? '<p class="muted">Esta chave cria cobranças reais. Use só no servidor do seu sistema.</p>' : ''}
         <label>Nome (opcional)<input name="label" maxlength="60" placeholder="Ex.: Site da loja"></label>
         <p class="form-error" role="alert"></p>
         <button class="btn primary block" type="submit">Criar chave</button>
       </form>`, b => bindForm($('#key-form', b), async v => {
-      const k = await api('POST', '/keys', { label: v.label || undefined });
+      const k = await api('POST', '/keys', { label: v.label || undefined, ...(live ? { mode: 'live' } : {}) });
       openSheet('Guarde sua chave', `
         <p class="muted">Esta é a única vez que a chave aparece. Copie e guarde no servidor do seu sistema, nunca no aplicativo ou no site.</p>
         <div class="keyshow mono" id="the-key">${esc(k.key)}</div>
@@ -512,6 +516,9 @@
       });
       if ($('#integ')) keys();
     }));
+    $('[data-new-key]').onclick = () => newKey(false);
+    const liveBtn = $('[data-new-live-key]');
+    if (liveBtn) liveBtn.onclick = () => newKey(true);
     $$('[data-revoke]').forEach(x => (x.onclick = async () => {
       if (!confirm('Revogar esta chave? Os sistemas que usam ela param de funcionar na hora.')) return;
       x.disabled = true;

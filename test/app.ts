@@ -223,6 +223,26 @@ let keyId = '', key = '';
   assert.equal(r.status, 403); assert.match(r.body.error, /aprovação da conta/);
   assert.ok(!(await store.listApiKeys(merchantId)).some(k => k.mode === 'live'));
   console.log('✔ Chaves: sp_test_ self-service mostrada uma vez, funciona na API; sp_live_ bloqueada');
+  // aprovada pelo admin: a própria loja cria a chave sp_live_ no app (mostrada uma vez); outras lojas continuam bloqueadas
+  assert.equal((await ana.get('/app/api/me')).body.data.merchant.liveEnabled, false);
+  await store.setMerchantLiveApproved(merchantId, true);
+  assert.equal((await ana.get('/app/api/me')).body.data.merchant.liveEnabled, true);
+  r = await ana.post('/app/api/keys', { mode: 'live', label: 'Produção' });
+  assert.equal(r.status, 201); assert.match(r.body.data.key, /^sp_live_[A-Za-z0-9]{40}$/); assert.equal(r.body.data.mode, 'live');
+  const liveKey = r.body.data.key as string, liveId = r.body.data.id as string;
+  const lst = await ana.get('/app/api/keys');
+  assert.ok(!JSON.stringify(lst.body).includes(liveKey));
+  assert.ok(lst.body.data.some((k: any) => k.id === liveId && k.mode === 'live'));
+  const lbal = await app.request('/v1/merchant/balance', { headers: { Authorization: `Bearer ${liveKey}` } });
+  assert.equal(lbal.status, 200); assert.equal(((await lbal.json()) as any).data.gross, 0, 'produção não vê dados de teste');
+  assert.equal((await ana.post(`/app/api/keys/${liveId}/revoke`)).status, 200);
+  assert.equal((await app.request('/v1/merchant/balance', { headers: { Authorization: `Bearer ${liveKey}` } })).status, 401);
+  await store.setMerchantLiveApproved(merchantId, false);
+  r = await ana.post('/app/api/keys', { mode: 'live' });
+  assert.equal(r.status, 403); assert.match(r.body.error, /aprovação da conta/);
+  assert.ok(((await ana.get('/app/app.js?v=1')).body as string).includes('data-new-live-key'));
+  console.log('✔ Chaves: loja aprovada cria sp_live_ no app; sem aprovação continua bloqueada');
+
 }
 
 // ---------- webhooks ----------

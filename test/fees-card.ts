@@ -56,6 +56,32 @@ assert.equal(tierOrDefault('owner'), 'owner'); assert.equal(tierOrDefault('xyz')
 r = await admin.request(`/merchants/${j.data.merchantId}`, { method: 'PATCH', headers: H, body: JSON.stringify({ feeTier: 'owner' }) });
 assert.equal(r.status, 200); assert.equal(((await r.json()) as any).data.feeTier, 'owner');
 assert.equal(await feeTierOf(store, j.data.merchantId), 'owner');
+// Aprovação para produção (liveApproved): liga, desliga; chave emitida pelo admin volta com keyId e pode ser revogada
+{
+  const id = j.data.merchantId;
+  assert.equal((await store.getMerchant(id))?.liveApprovedAt ?? null, null, 'loja nova não aprovada');
+  let a = await admin.request(`/merchants/${id}`, { method: 'PATCH', headers: H, body: JSON.stringify({ liveApproved: true }) });
+  let aj: any = await a.json();
+  assert.equal(a.status, 200); assert.equal(aj.data.liveApproved, true); assert.equal(aj.data.feeTier, 'owner', 'aprovar não muda a faixa');
+  assert.ok((await store.getMerchant(id))?.liveApprovedAt instanceof Date);
+  a = await admin.request(`/merchants/${id}`, { method: 'PATCH', headers: H, body: JSON.stringify({ liveApproved: 'sim' }) });
+  assert.equal(a.status, 400);
+  a = await admin.request(`/merchants/${id}/keys?mode=live`, { method: 'POST', headers: H, body: '{}' });
+  aj = await a.json();
+  assert.equal(a.status, 201); assert.match(aj.data.apiKey, /^sp_live_/); assert.match(aj.data.keyId, /^key_/);
+  assert.ok(await store.findApiKey((await import('../src/ids.js')).hashKey(aj.data.apiKey)));
+  a = await admin.request(`/merchants/${id}/keys/${aj.data.keyId}/revoke`, { method: 'POST', headers: H });
+  assert.equal(a.status, 200);
+  assert.equal(await store.findApiKey((await import('../src/ids.js')).hashKey(aj.data.apiKey)), null, 'chave revogada não autentica');
+  a = await admin.request(`/merchants/${id}/keys/${aj.data.keyId}/revoke`, { method: 'POST', headers: H });
+  assert.equal(a.status, 404);
+  a = await admin.request(`/merchants/mer_outra/keys/${aj.data.keyId}/revoke`, { method: 'POST', headers: { Authorization: 'Bearer errado' } });
+  assert.equal(a.status, 403);
+  a = await admin.request(`/merchants/${id}`, { method: 'PATCH', headers: H, body: JSON.stringify({ liveApproved: false }) });
+  assert.equal(((await a.json()) as any).data.liveApproved, false);
+  assert.equal((await store.getMerchant(id))?.liveApprovedAt, null);
+  console.log('✔ admin: aprovação para produção liga/desliga; chave do admin com keyId e revogação');
+}
 r = await admin.request('/merchants/lookup?email=ninguem@exemplo.com', { headers: H });
 assert.equal(r.status, 200); assert.deepEqual(((await r.json()) as any).data, []);
 

@@ -98,3 +98,15 @@ A resposta ganha `routing: { provider, reason, failover }`. Na InfinitePay, `brC
 - Cancelamento e estorno da InfinitePay só pelo app dela (sem API). Reembolso automático pela Dona Maria Pay não existe para cobranças InfinitePay.
 - Reembolso de cobrança Woovi em conta própria ainda usa o AppID da plataforma no fluxo v2 antigo (falha com erro, não devolve errado). Próximo passo.
 - Split e subconta precisam ser liberados pelo suporte da Woovi na conta.
+
+## Produção: aprovação da loja
+
+Chaves `sp_live_` pelo app só depois da aprovação do admin (coluna `sp_merchants.live_approved_at`, sql/010):
+
+```bash
+curl -X PATCH $URL/admin/merchants/mer_XXX -H "Authorization: Bearer $ADMIN_TOKEN" -H 'Content-Type: application/json' -d '{"liveApproved":true}'
+```
+
+Com a loja aprovada (e CPF/CNPJ em Conta), o lojista cria a chave de produção em `/app` → Integração → Chaves de API → "Criar chave de produção" (aparece uma vez). `{"liveApproved":false}` tira a liberação (chaves já criadas continuam até serem revogadas). O admin também revoga: `POST /admin/merchants/:id/keys/:keyId/revoke` (`keyId` volta em `POST /admin/merchants/:id/keys`).
+
+Aprovar não liga o roteador: o Pix real vai para a InfinitePay só se a loja estiver em `PIX_ROUTER_MERCHANT_IDS` e tiver conta cadastrada. Fora disso, `sp_live_` segue o caminho antigo (`PIX_PROVIDER`).
