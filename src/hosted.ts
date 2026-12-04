@@ -8,6 +8,8 @@ export interface HostedState {
   items: { id: string; name: string; quantity: number; price: number }[];
   amount: number;
   methods: ('PIX' | 'BOLETO')[];
+  /** Valor mínimo do boleto, em centavos (R$ 10,00). Abaixo disso o boleto some da página. */
+  boletoMin?: number;
   acceptsCoupons: boolean;
   devMode: boolean;
   /** PAID | REFUNDED | REDEEMED | CANCELLED quando não aceita mais pagamento */
@@ -123,6 +125,7 @@ ${brand ? whiteLabelHead(title) : brandHead({ title, description: `Pagamento par
       </div>
     </fieldset>` : ''}
     ${s.methods.length > 1 ? `<div class="seg" role="group" aria-label="Forma de pagamento">${s.methods.map((m, i) => `<button type="button" data-m="${m}" aria-pressed="${i === 0}">${methodLabel[m]}</button>`).join('')}</div>` : ''}
+    <p class="hint" id="bmin" hidden>Boleto a partir de R$ 10,00.${s.methods.includes('PIX') ? ' Pague com Pix.' : ''}</p>
     <p class="hint" id="hint"></p>
     <p class="msg bad" id="err" role="alert"></p>
     <button type="submit" id="go">Continuar</button>
@@ -136,21 +139,25 @@ ${brand ? whiteLabelHead(title) : brandHead({ title, description: `Pagamento par
   const brl=v=>(v/100).toLocaleString('pt-BR',{style:'currency',currency:'BRL'});
   const hints={PIX:'Você recebe o QR Code e o código copia e cola. A confirmação é na hora.',BOLETO:'Você recebe a linha digitável e o boleto. A compensação leva até 2 dias úteis.'};
   let method=${JSON.stringify(s.methods[0] ?? 'PIX')}, coupon=null;
+  const boletoMin=${Number(s.boletoMin ?? 1000)}, hasPix=${s.methods.includes('PIX')}, hasBoleto=${s.methods.includes('BOLETO')};
   const setMethod=m=>{method=m;document.querySelectorAll('.seg button').forEach(b=>b.setAttribute('aria-pressed',b.dataset.m===m));$('hint').textContent=hints[m];$('go').textContent=m==='PIX'?'Pagar com Pix':'Gerar boleto'};
   document.querySelectorAll('.seg button').forEach(b=>b.onclick=()=>setMethod(b.dataset.m));
   setMethod(method);
+  // Boleto a partir de R$ 10,00: com cupom abaixo disso, o boleto some e fica só o Pix
+  const boletoFor=total=>{if(!hasBoleto)return;const ok=total===0||total>=boletoMin;const b=document.querySelector('.seg button[data-m=BOLETO]');if(b){b.hidden=!ok;b.style.display=ok?'':'none'}if(!ok&&method==='BOLETO'&&hasPix)setMethod('PIX');const n=$('bmin');if(n)n.hidden=ok};
+  boletoFor(${s.amount});
   const tax=document.querySelector('input[name=taxId]');
   if(tax)tax.addEventListener('input',()=>{const d=tax.value.replace(/\\D/g,'').slice(0,14);tax.value=d.length<=11?d.replace(/(\\d{3})(\\d)/,'$1.$2').replace(/(\\d{3})(\\d)/,'$1.$2').replace(/(\\d{3})(\\d{1,2})$/,'$1-$2'):d.replace(/^(\\d{2})(\\d)/,'$1.$2').replace(/^(\\d{2})\\.(\\d{3})(\\d)/,'$1.$2.$3').replace(/\\.(\\d{3})(\\d)/,'.$1/$2').replace(/(\\d{4})(\\d)/,'$1-$2')});
   const cpb=$('cpb');
   if(cpb)cpb.onclick=async()=>{
     const code=$('cp').value.trim(), m=$('cpm');
     m.className='msg';m.textContent='';
-    if(!code){coupon=null;$('disc').hidden=true;$('total').textContent=${JSON.stringify(brl(s.amount))};return}
+    if(!code){coupon=null;$('disc').hidden=true;$('total').textContent=${JSON.stringify(brl(s.amount))};boletoFor(${s.amount});return}
     cpb.disabled=true;
     try{
       const r=await fetch(base+'/quote?coupon='+encodeURIComponent(code)).then(r=>r.json());
-      if(r.error){coupon=null;$('disc').hidden=true;$('total').textContent=${JSON.stringify(brl(s.amount))};m.className='msg bad';m.textContent=r.error}
-      else{coupon=r.data.coupon;$('dl').textContent='Desconto ('+coupon+')';$('dv').textContent='− '+brl(r.data.discount);$('disc').hidden=false;$('total').textContent=brl(r.data.total);m.className='msg good';m.textContent='Cupom aplicado.'}
+      if(r.error){coupon=null;$('disc').hidden=true;$('total').textContent=${JSON.stringify(brl(s.amount))};boletoFor(${s.amount});m.className='msg bad';m.textContent=r.error}
+      else{coupon=r.data.coupon;boletoFor(r.data.total);$('dl').textContent='Desconto ('+coupon+')';$('dv').textContent='− '+brl(r.data.discount);$('disc').hidden=false;$('total').textContent=brl(r.data.total);m.className='msg good';m.textContent='Cupom aplicado.'}
     }catch{m.className='msg bad';m.textContent='Não foi possível validar o cupom.'}
     cpb.disabled=false;
   };

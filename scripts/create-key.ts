@@ -1,5 +1,5 @@
 // Uso: npm run create-key -- --name "Minha Loja" [--mode live|test] [--merchant mer_xxx] [--permissions CHECKOUT:CREATE,CUSTOMER:READ]
-// Sem --permissions a chave tem acesso total.
+// Sem --permissions a chave tem acesso total. Lojista novo: --fee-tier platform (padrão) | developer.
 import { generateApiKey, generateWebhookSecret, hashKey, newId, type Mode } from '../src/ids.js';
 import { parsePermissions } from '../src/permissions.js';
 import { PgStore } from '../src/store.js';
@@ -16,7 +16,8 @@ try { permissions = parsePermissions(arg('permissions')); } catch (e) { console.
 let merchantId = arg('merchant');
 if (!merchantId) {
   merchantId = newId('mer');
-  await store.createMerchant({ id: merchantId, name: arg('name') ?? 'Lojista', webhookUrl: null, webhookSecret: generateWebhookSecret() });
+  const feeTier = arg('fee-tier') === 'developer' ? 'developer' : 'platform';
+  await store.createMerchant({ id: merchantId, name: arg('name') ?? 'Lojista', webhookUrl: null, webhookSecret: generateWebhookSecret(), feeTier });
 }
 const key = generateApiKey(mode);
 await store.createApiKey({ id: newId('key'), merchantId, mode, hash: hashKey(key), prefix: key.slice(0, 12), permissions });

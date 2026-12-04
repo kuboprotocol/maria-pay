@@ -1,7 +1,7 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { Agent, fetch as undiciFetch } from 'undici';
-import { addMonths, barcodeToLine, isValidBarcode, splitInstallments } from '../boleto.js';
+import { addMonths, barcodeToLine, BOLETO_MIN_CENTS, BOLETO_MIN_MESSAGE, isValidBarcode, splitInstallments } from '../boleto.js';
 import { config } from '../config.js';
 import { HttpError } from '../errors.js';
 import type { BoletoCustomer, BoletoInput, BoletoProvider, BoletoResult, PixProvider } from './types.js';
@@ -184,7 +184,7 @@ export function coraPixProvider(client: CoraClient = coraClient()): PixProvider 
 /** Boleto registrado pela Cora, sempre com o QR Code Pix junto (payment_forms ["BANK_SLIP", "PIX"]). */
 export function coraBoletoProvider(client: CoraClient = coraClient()): BoletoProvider {
   async function issue(i: Pick<BoletoInput, 'customId' | 'amountCents' | 'dueDate' | 'description' | 'finePercent' | 'interestMonthly'> & { customer: BoletoCustomer }) {
-    if (i.amountCents < CORA_MIN_AMOUNT) throw new HttpError(400, 'Com a Cora o valor mínimo do boleto é R$ 5,00.');
+    if (i.amountCents < BOLETO_MIN_CENTS) throw new HttpError(400, `${BOLETO_MIN_MESSAGE}.`); // Cora aceita R$ 5,00; a Dona Maria Pay pede R$ 10,00
     let inv: any;
     try {
       inv = await client.call('POST', '/v2/invoices', {

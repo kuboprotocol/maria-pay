@@ -109,7 +109,7 @@ export function createMariaPayMcpServer(o: ServerOptions): McpServer {
 
   server.registerResource('taxas', 'mariapay://fees', {
     title: 'Tabela de taxas',
-    description: 'Taxas por forma de pagamento, em centavos. / Fee table.',
+    description: 'Taxas por forma de pagamento (Pix e boleto em centavos, cartão em %): fee = Donas/plataforma, developerFee = desenvolvedores com API key própria (50% off na parte Vertal). / Fee table: fee = platform tier, developerFee = developer (own API key) tier.',
     mimeType: 'application/json',
   }, readers['mariapay://fees']);
 

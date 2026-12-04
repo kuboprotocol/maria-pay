@@ -2,13 +2,14 @@ import { Hono, type Context } from 'hono';
 import { cors } from 'hono/cors';
 import QRCode from 'qrcode';
 import { z } from 'zod';
+import { BOLETO_MIN_CENTS, BOLETO_MIN_MESSAGE, minInstallment } from './boleto.js';
 import { buildStaticBrCode } from './brcode.js';
 import { adminRoutes } from './admin.js';
 import { assetPaths, homePage, manifest, readAsset } from './brand.js';
 import { checkoutPage } from './checkout.js';
 import { docsPage } from './docs.js';
 import { config } from './config.js';
-import { FEES, feeFor, feeTable, type ChargeKind } from './fees.js';
+import { FEES, feeFor, feeTable, feeTierOf, cardFeeFor, isCardCapture, type ChargeKind } from './fees.js';
 import { generateWebhookSecret, hashKey, modeOfKey, newId, rand, type Mode } from './ids.js';
 import { efiBoletoProvider, efiResolveNotification } from './providers/boleto-efi.js';
 import { testBoletoProvider } from './providers/boleto-test.js';
@@ -29,6 +30,10 @@ import { mountWebApp } from './app-web.js';
 import type { OAuthProvider, ProviderId } from './oauth.js';
 import { APP_SESSION, type AppCaller } from './auth.js';
 import { createPixel, type Pixel } from './vertal-pixel.js';
+import { parseKey } from './pix-router/crypto.js';
+import { createPixRouter, type PixRouter } from './pix-router/router.js';
+import { createRoutedPix, mountPixRouterRoutes, needsOf, routingSchema, type RouterDeps } from './pix-router/routes.js';
+import { MemoryRouterStore, type RouterStore } from './pix-router/store.js';
 import { parseBrand, payBrandOf } from './white-label.js';
 
 type Vars = { merchantId: string; mode: Mode; permissions: string[] | null };
@@ -52,6 +57,13 @@ export interface AppOptions {
   oauthFetch?: typeof fetch;
   /** pixel do Vertal DePIN (padrão: do ambiente, desligado; os testes passam um com fetch falso) */
   pixel?: Pixel;
+  /**
+   * Roteador Pix InfinitePay + Woovi. Padrão: montado do ambiente só com PIX_ROUTER_ENABLED=true (e a chave de
+   * cifragem); senão null e nada muda. Os testes passam um com fetch falso.
+   */
+  pixRouter?: PixRouter | null;
+  /** onde o roteador guarda contas e rotas (index.ts passa o Postgres; padrão: memória) */
+  pixRouterStore?: RouterStore;
 }
 
 export function createApp(baseStore: Store, opts: AppOptions = {}) {
@@ -130,7 +142,33 @@ export function createApp(baseStore: Store, opts: AppOptions = {}) {
     // marca branca: o nome cadastrado pelo lojista também vai no QR (sempre com a chave Pix dele)
     return { key, name: payBrandOf(m)?.name ?? m?.name };
   };
-  const v2 = createV2({ store, pixFor, boletoFor, merchantKey, liveSimulation, simulateLive: ch => simulateLive(ch), baseUrl: () => baseUrl(), refresh: ch => refresh(ch), markPaid: (ch, e) => markPaid(ch, e), allowInsecureWebhooks });
+  // ---------- Roteador Pix (desligado por padrão) ----------
+  const pixRouter: PixRouter | null = opts.pixRouter !== undefined ? opts.pixRouter : (() => {
+    if (!config.pixRouter.enabled) return null;
+    if (!config.pixRouter.credentialsKey) { console.error('[pix-router] PIX_ROUTER_ENABLED=true sem PIX_ROUTER_CREDENTIALS_KEY: roteador NÃO ligado'); return null; }
+    return createPixRouter(opts.pixRouterStore ?? new MemoryRouterStore(), {
+      merchantIds: config.pixRouter.merchantIds, credentialsKey: parseKey(config.pixRouter.credentialsKey), timeoutMs: config.pixRouter.timeoutMs,
+      failover: config.pixRouter.failover, defaultProvider: config.pixRouter.defaultProvider,
+      woovi: { env: config.pixRouter.wooviEnv, platformAppId: config.pixRouter.wooviPlatformAppId || undefined },
+    });
+  })();
+  const routerDeps: RouterDeps | null = pixRouter && {
+    router: pixRouter, store, baseUrl: () => baseUrl(), pspWebhookToken: config.pspWebhookToken, markPaid: (ch, e, st) => markPaid(ch, e, st),
+    adminToken: config.adminToken,
+  };
+  /** v2: transparente precisa do QR na resposta (Woovi); checkout/link mostram a página /pay/:id (InfinitePay pode, redireciona). */
+  const routePixV2 = routerDeps
+    ? async (o: Parameters<NonNullable<Parameters<typeof createV2>[0]['routePix']>>[0]) => {
+        const r = await createRoutedPix(routerDeps, {
+          merchantId: o.merchantId, mode: o.mode, amount: o.amount, description: o.description, expiresIn: o.expiresIn, customer: o.customer,
+          needs: { inAppQr: o.origin === 'transparent', split: !!o.split?.length },
+          split: o.split?.map(s => ({ pixKey: s.subAccountId, amountCents: s.amount, type: 'SPLIT_SUB_ACCOUNT' as const })),
+          charge: o.charge,
+        });
+        return r?.ch ?? null;
+      }
+    : undefined;
+  const v2 = createV2({ store, pixFor, boletoFor, merchantKey, liveSimulation, simulateLive: ch => simulateLive(ch), baseUrl: () => baseUrl(), refresh: ch => refresh(ch), markPaid: (ch, e) => markPaid(ch, e), allowInsecureWebhooks, routePix: routePixV2, routerSplitsFor: routerDeps ? async (merchantId, mode) => mode === 'live' && pixRouter!.allowed(merchantId) && !!(await pixRouter!.plan(merchantId, mode, { split: true }))?.ok : undefined });
 
   const app = new Hono<{ Variables: Vars }>();
   // /app usa cookie de sessão: fica fora do CORS aberto (só a própria origem)
@@ -182,9 +220,14 @@ export function createApp(baseStore: Store, opts: AppOptions = {}) {
     if (m) dispatchWebhook(m, event, await view(ch));
   }
 
-  async function markPaid(ch: Charge, endToEndId?: string) {
+  async function markPaid(ch: Charge, endToEndId?: string, st?: { captureMethod?: string; installments?: number; amountCents?: number } | null) {
     if (ch.status === 'PAID') return ch;
-    const u = await store.updateCharge(ch.id, { status: 'PAID', paidAt: new Date(), endToEndId: endToEndId ?? null });
+    // Pago no cartão pelo link da InfinitePay: taxa = taxa InfinitePay das parcelas + margem da faixa do lojista
+    // (40% plataforma, 20% desenvolvedor; fees.ts), sobre o valor da venda.
+    const fee = isCardCapture(st?.captureMethod)
+      ? cardFeeFor(st?.amountCents ?? ch.amount, st?.installments ?? 1, await feeTierOf(store, ch.merchantId))
+      : undefined;
+    const u = await store.updateCharge(ch.id, { status: 'PAID', paidAt: new Date(), endToEndId: endToEndId ?? null, ...(fee != null ? { fee } : {}) });
     // Pixel (desligado por padrão): pagamento confirmado pelo webhook/consulta do PSP, do lado do servidor.
     pixel.track('Purchase', { merchantId: u.merchantId, eventId: `pay_${u.id}`, valueCents: u.amount, paymentMethod: u.kind, status: u.mode, contentType: 'charge' });
     if (u.origin && u.origin !== 'v1') await v2.onPaid(u); // cobranças da v2 emitem checkout.* / transparent.*
@@ -196,8 +239,14 @@ export function createApp(baseStore: Store, opts: AppOptions = {}) {
     if (ch.status !== 'PENDING') return ch;
     if (ch.mode === 'live') {
       if (ch.kind === 'pix') {
-        const st = await pixFor('live', ch.provider).getStatus(ch.txid).catch(() => null);
-        if (st?.paid) return markPaid(ch, st.endToEndId);
+        // roteador: undefined = cobrança não é dele (segue igual); null = ainda não dá para confirmar
+        const routed = pixRouter ? await pixRouter.statusFor(ch).catch(() => null) : undefined;
+        if (routed !== undefined) {
+          if (routed?.paid) return markPaid(ch, routed.endToEndId, routed);
+        } else {
+          const st = await pixFor('live', ch.provider).getStatus(ch.txid).catch(() => null);
+          if (st?.paid) return markPaid(ch, st.endToEndId);
+        }
       } else if (ch.boleto) {
         const p = boletoFor('live', ch.provider);
         const st = await p.getStatus(ch.boleto.providerChargeId).catch(() => null);
@@ -246,6 +295,11 @@ export function createApp(baseStore: Store, opts: AppOptions = {}) {
     const ch = await store.getChargePublic(id);
     if (!ch) return c.text('Cobrança não encontrada', 404);
     const fresh = await refresh(ch);
+    // InfinitePay não devolve QR: a página dela é o checkout (só enquanto pendente; pago/expirado mostra a nossa)
+    if (pixRouter && fresh.provider === 'infinitepay' && fresh.status === 'PENDING') {
+      const route = await pixRouter.getRoute(fresh.id);
+      if (route?.paymentUrl) return c.redirect(route.paymentUrl);
+    }
     const qr = fresh.brCode ? await QRCode.toDataURL(fresh.brCode, { margin: 1, width: 400 }) : null;
     const ck = fresh.checkoutId ? await store.checkouts.get(fresh.checkoutId) : null;
     return c.html(checkoutPage(fresh, qr, baseUrl(), { completionUrl: ck?.completionUrl, brand: payBrandOf(await store.getMerchant(fresh.merchantId)) }));
@@ -302,6 +356,7 @@ export function createApp(baseStore: Store, opts: AppOptions = {}) {
   app.use('/v1/*', authenticate(1));
   app.use('/v2/*', authenticate(2));
   v2.mount(app);
+  const routerRoutes = routerDeps ? mountPixRouterRoutes(app, routerDeps) : null;
 
   // ---------- MCP e rotas para agentes de IA ----------
   // ---------- App do lojista (/app) ----------
@@ -362,6 +417,21 @@ export function createApp(baseStore: Store, opts: AppOptions = {}) {
       metadata: z.record(z.unknown()).optional(),
     }));
     const mode = c.get('mode');
+    if (routerDeps && mode === 'live' && pixRouter!.allowed(c.get('merchantId'))) {
+      const raw = (await c.req.json().catch(() => ({}))) as { routing?: unknown };
+      const rp = raw.routing === undefined ? null : routingSchema.safeParse(raw.routing);
+      if (rp && !rp.success) throw new HttpError(400, `routing: ${rp.error.issues.map(i => `${i.path.join('.') || 'routing'}: ${i.message}`).join('; ')}`);
+      const routing = rp?.data;
+      const r = await createRoutedPix(routerDeps, {
+        merchantId: c.get('merchantId'), mode, amount: b.amount, description: b.description, expiresIn: b.expiresIn, customer: b.customer ?? null,
+        needs: needsOf(routing), split: routing?.split?.map(s => ({ pixKey: s.pixKey, amountCents: s.amount, type: s.type })),
+        allowHostedFallback: routing?.allowHostedFallback, charge: { metadata: b.metadata ?? null },
+      });
+      if (r) {
+        const v = await view(r.ch);
+        return c.json(ok({ ...v, paymentUrl: r.routed.paymentUrl ?? v.paymentUrl, routing: { provider: r.routed.provider, reason: r.routed.reason, failover: r.routed.attempts.length > 1 } }), 201);
+      }
+    }
     const provider = pixFor(mode);
     const ourTxid = rand(provider.txidLength);
     const created = await provider.createCharge({
@@ -374,7 +444,7 @@ export function createApp(baseStore: Store, opts: AppOptions = {}) {
     const now = new Date();
     const ch: Charge = {
       id: newId('pix_char'), merchantId: c.get('merchantId'), mode, kind: 'pix', provider: provider.name, txid,
-      amount: b.amount, fee: feeFor('pix'), description: b.description ?? null, status: 'PENDING', brCode, boleto: null,
+      amount: b.amount, fee: feeFor('pix', await feeTierOf(store, c.get('merchantId'))), description: b.description ?? null, status: 'PENDING', brCode, boleto: null,
       customer: b.customer ?? null, metadata: b.metadata ?? null, endToEndId: null,
       expiresAt: new Date(now.getTime() + b.expiresIn * 1000), paidAt: null, createdAt: now,
     };
@@ -414,7 +484,7 @@ export function createApp(baseStore: Store, opts: AppOptions = {}) {
     expires.setDate(expires.getDate() + config.boletoGraceDays);
     const ch: Charge = {
       id, merchantId: c.get('merchantId'), mode, kind: 'boleto', provider: providerName as string, txid: `b${rand(24)}`,
-      amount: r.amount, fee: feeFor('boleto'), description: b.description, status: 'PENDING', brCode,
+      amount: r.amount, fee: feeFor('boleto', await feeTierOf(store, c.get('merchantId'))), description: b.description, status: 'PENDING', brCode,
       boleto: {
         providerChargeId: r.providerChargeId, barcode: r.barcode, digitableLine: r.digitableLine, dueDate: r.dueDate,
         pdfUrl: r.pdfUrl ?? (provider?.getPdf ? `${baseUrl()}/pay/${id}/boleto.pdf` : `${baseUrl()}/pay/${id}`), installment: extra.installment ?? null, installments: extra.installments ?? null, carnetId: extra.carnetId ?? null,
@@ -426,7 +496,7 @@ export function createApp(baseStore: Store, opts: AppOptions = {}) {
   }
 
   app.post('/v1/boletos', async c => {
-    const b = await body(c, z.object({ ...boletoBase, amount: z.number().int().min(500, 'mínimo R$ 5,00').max(100_000_000), dueDate: dueDateSchema }));
+    const b = await body(c, z.object({ ...boletoBase, amount: z.number().int().min(BOLETO_MIN_CENTS, BOLETO_MIN_MESSAGE).max(100_000_000), dueDate: dueDateSchema }));
     const provider = boletoFor(c.get('mode'));
     const id = newId('bol');
     const r = await provider.createBoleto({ customId: id, amountCents: b.amount, dueDate: b.dueDate, description: b.description, customer: b.customer as any, finePercent: b.finePercent, interestMonthly: b.interestMonthly });
@@ -440,7 +510,7 @@ export function createApp(baseStore: Store, opts: AppOptions = {}) {
       totalAmount: z.number().int().max(1_000_000_000),
       installments: z.number().int().min(2).max(24),
       firstDueDate: dueDateSchema,
-    }).refine(v => v.totalAmount / v.installments >= 500, 'cada parcela precisa ser de no mínimo R$ 5,00'));
+    }).refine(v => minInstallment(v.totalAmount, v.installments) >= BOLETO_MIN_CENTS, `${BOLETO_MIN_MESSAGE}: cada parcela do carnê precisa ser de no mínimo R$ 10,00`));
     const provider = boletoFor(c.get('mode'));
     const carnetCustomId = newId('car');
     const r = await provider.createCarnet({ customId: carnetCustomId, totalCents: b.totalAmount, installments: b.installments, firstDueDate: b.firstDueDate, description: b.description, customer: b.customer as any, finePercent: b.finePercent, interestMonthly: b.interestMonthly });
@@ -494,7 +564,10 @@ export function createApp(baseStore: Store, opts: AppOptions = {}) {
       const ch = await load(c);
       if (ch.status !== 'PENDING') throw new HttpError(409, `Cobrança está ${ch.status}`);
       if (ch.mode === 'live' && ch.kind === 'boleto' && ch.boleto) await boletoFor('live', ch.provider).cancel?.(ch.boleto.providerChargeId);
-      if (ch.mode === 'live' && ch.kind === 'pix') await pixFor('live', ch.provider).cancel?.(ch.txid);
+      if (ch.mode === 'live' && ch.kind === 'pix') {
+        const viaRouter = pixRouter ? await pixRouter.cancel(ch) : false;
+        if (!viaRouter) await pixFor('live', ch.provider).cancel?.(ch.txid);
+      }
       const u = await store.updateCharge(ch.id, { status: 'CANCELLED' });
       await notify(u, 'charge.cancelled');
       return c.json(ok(await view(u)));
@@ -617,6 +690,9 @@ export function createApp(baseStore: Store, opts: AppOptions = {}) {
     if (!ch || ch.provider !== 'woovi' || ch.mode !== 'live') return;
     if (ch.status !== 'PENDING' && ch.status !== 'EXPIRED') return; // pago depois de expirar: o dinheiro entrou
     if (ch.kind === 'pix') {
+      // cobrança do roteador (conta Woovi da loja ou subconta): confere com as credenciais dela
+      const routed = pixRouter ? await pixRouter.statusFor(ch) : undefined;
+      if (routed !== undefined) { if (routed?.paid) await markPaid(ch, routed.endToEndId ?? b?.pix?.endToEndId ?? undefined); return; }
       const st = await pixFor('live', 'woovi').getStatus(ch.txid);
       if (st?.paid) await markPaid(ch, st.endToEndId ?? b?.pix?.endToEndId ?? undefined);
     } else if (ch.boleto) {
@@ -655,5 +731,5 @@ export function createApp(baseStore: Store, opts: AppOptions = {}) {
     return c.json({ ok: true });
   });
 
-  return Object.assign(app, { settlePsp: () => Promise.all([...pendingPsp]) });
+  return Object.assign(app, { settlePsp: () => Promise.all([...pendingPsp, ...(routerRoutes ? [routerRoutes.settle()] : [])]) });
 }

@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { Agent, fetch as undiciFetch } from 'undici';
-import { addMonths, barcodeToLine, isValidBarcode, splitInstallments } from '../boleto.js';
+import { addMonths, barcodeToLine, BOLETO_MIN_CENTS, BOLETO_MIN_MESSAGE, isValidBarcode, minInstallment, splitInstallments } from '../boleto.js';
 import { config } from '../config.js';
 import { HttpError } from '../errors.js';
 import { decodePem } from './cora.js';
@@ -24,8 +24,8 @@ export const INTER_BASE_URL = {
 /** Escopos pedidos no token. A integração no Internet Banking precisa ter essas permissões marcadas. */
 export const INTER_SCOPES = 'cob.write cob.read pix.write pix.read webhook.write webhook.read boleto-cobranca.write boleto-cobranca.read';
 
-/** Mínimo da API Cobrança do Inter: R$ 2,50 (valorNominal). */
-export const INTER_BOLETO_MIN = 250;
+/** Mínimo do boleto pelo Inter: o da Dona Maria Pay, R$ 10,00 (a API Cobrança do Inter aceita a partir de R$ 2,50). */
+export const INTER_BOLETO_MIN = BOLETO_MIN_CENTS;
 
 export type InterEnv = 'sandbox' | 'production';
 export type InterFetch = (url: string, init: { method: string; headers: Record<string, string>; body?: string }) => Promise<{ status: number; text(): Promise<string> }>;
@@ -207,7 +207,7 @@ export function interBoletoProvider(client: InterClient = interClient()): Boleto
   const path = (id: string) => `/cobranca/v3/cobrancas/${encodeURIComponent(id)}`;
 
   async function issue(i: Pick<BoletoInput, 'customId' | 'amountCents' | 'dueDate' | 'description' | 'finePercent' | 'interestMonthly'> & { customer: BoletoCustomer }) {
-    if (i.amountCents < INTER_BOLETO_MIN) throw new HttpError(400, 'Com o Inter o valor mínimo do boleto é R$ 2,50.');
+    if (i.amountCents < INTER_BOLETO_MIN) throw new HttpError(400, `${BOLETO_MIN_MESSAGE}.`);
     const pagador = pagadorOf(i.customer);
     let created: any;
     try {
@@ -241,6 +241,7 @@ export function interBoletoProvider(client: InterClient = interClient()): Boleto
     createBoleto: i => issue(i),
     // carnê: uma cobrança por parcela, vencimentos mês a mês
     async createCarnet(i) {
+      if (minInstallment(i.totalCents, i.installments) < INTER_BOLETO_MIN) throw new HttpError(400, `${BOLETO_MIN_MESSAGE}: cada parcela do carnê precisa ser de no mínimo R$ 10,00.`);
       const parts = splitInstallments(i.totalCents, i.installments);
       const parcels: BoletoResult[] = [];
       for (const [n, amount] of parts.entries()) {

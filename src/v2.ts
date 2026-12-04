@@ -4,11 +4,11 @@
 import type { Context, Hono } from 'hono';
 import QRCode from 'qrcode';
 import { z } from 'zod';
-import { addMonths } from './boleto.js';
+import { addMonths, BOLETO_MIN_CENTS, BOLETO_MIN_MESSAGE } from './boleto.js';
 import { buildStaticBrCode } from './brcode.js';
 import { config, refundReturnsFee } from './config.js';
 import { HttpError } from './errors.js';
-import { feeFor } from './fees.js';
+import { feeFor, feeTierOf } from './fees.js';
 import { newId, rand, type Mode } from './ids.js';
 import { hasPermission, rateLimiter, type Permission } from './permissions.js';
 import type { BoletoAddress, BoletoProvider, PixProvider } from './providers/types.js';
@@ -34,6 +34,18 @@ export interface V2Deps {
   markPaid(ch: Charge, endToEndId?: string): Promise<Charge>;
   /** aceita webhook http:// e localhost (testes / modo memória) */
   allowInsecureWebhooks?: boolean;
+  /**
+   * Roteador Pix (só com PIX_ROUTER_ENABLED=true). Devolve a cobrança já criada e gravada, ou null para seguir o
+   * caminho antigo (loja fora do roteador). Ausente = comportamento antigo.
+   */
+  routePix?(o: {
+    merchantId: string; mode: Mode; amount: number; description?: string; expiresIn: number; origin: Charge['origin'];
+    customer?: { name?: string; email?: string; taxId?: string; cellphone?: string } | null;
+    split?: { subAccountId: string; amount: number }[];
+    charge: Partial<Charge>;
+  }): Promise<Charge | null>;
+  /** a loja pode usar split pelo roteador (conta Woovi)? Ausente = split recusado, como antes */
+  routerSplitsFor?(merchantId: string, mode: Mode): Promise<boolean>;
 }
 
 const bad = (msg: string) => new HttpError(400, msg);
@@ -289,7 +301,19 @@ export function createV2(d: V2Deps) {
   const cleanCustomer = (cu?: NewCharge['customer']) =>
     cu ? Object.fromEntries(Object.entries(cu).filter(([, v]) => v != null && v !== '')) as NonNullable<NewCharge['customer']> : null;
 
-  async function createPix(o: NewCharge & { expiresIn: number }) {
+  async function createPix(o: NewCharge & { expiresIn: number; split?: { subAccountId: string; amount: number }[] }) {
+    if (d.routePix) {
+      const now = new Date();
+      const routed = await d.routePix({
+        merchantId: o.merchantId, mode: o.mode, amount: o.amount, description: o.description?.slice(0, 140), expiresIn: o.expiresIn, origin: o.origin,
+        customer: cleanCustomer(o.customer), split: o.split,
+        charge: {
+          customer: cleanCustomer(o.customer), metadata: o.metadata ?? null, origin: o.origin, checkoutId: o.checkoutId ?? null, externalId: o.externalId ?? null,
+          customerId: o.customerId ?? null, coupon: o.coupon ?? null, discount: o.discount ?? 0, utm: o.utm ?? null, extra: null, refund: null, updatedAt: now,
+        },
+      });
+      if (routed) return routed;
+    }
     const provider = d.pixFor(o.mode);
     const ourTxid = rand(provider.txidLength);
     const description = o.description?.slice(0, 140);
@@ -302,7 +326,7 @@ export function createV2(d: V2Deps) {
     const now = new Date();
     const ch: Charge = {
       id: newId('pix_char'), merchantId: o.merchantId, mode: o.mode, kind: 'pix', provider: provider.name, txid, amount: o.amount,
-      fee: feeFor('pix'), description: description ?? null, status: 'PENDING', brCode, boleto: null, customer: cleanCustomer(o.customer),
+      fee: feeFor('pix', await feeTierOf(d.store, o.merchantId)), description: description ?? null, status: 'PENDING', brCode, boleto: null, customer: cleanCustomer(o.customer),
       metadata: o.metadata ?? null, endToEndId: null, expiresAt: new Date(now.getTime() + o.expiresIn * 1000), paidAt: null, createdAt: now,
       origin: o.origin, checkoutId: o.checkoutId ?? null, externalId: o.externalId ?? null, customerId: o.customerId ?? null,
       coupon: o.coupon ?? null, discount: o.discount ?? 0, utm: o.utm ?? null, extra: null, refund: null, updatedAt: now,
@@ -339,7 +363,7 @@ export function createV2(d: V2Deps) {
     const now = new Date();
     const ch: Charge = {
       id, merchantId: o.merchantId, mode: o.mode, kind: 'boleto', provider: provider.name, txid: `b${rand(24)}`, amount: r.amount,
-      fee: feeFor('boleto'), description, status: 'PENDING', brCode,
+      fee: feeFor('boleto', await feeTierOf(d.store, o.merchantId)), description, status: 'PENDING', brCode,
       boleto: {
         providerChargeId: r.providerChargeId, barcode: r.barcode, digitableLine: r.digitableLine, dueDate: r.dueDate,
         pdfUrl: r.pdfUrl ?? (provider.getPdf ? `${payUrl(id)}/boleto.pdf` : payUrl(id)), installment: null, installments: null, carnetId: null,
@@ -502,21 +526,25 @@ export function createV2(d: V2Deps) {
       : null;
     return {
       id: ck.id, merchantName: m?.name ?? 'Loja', items: ck.items, amount: ck.amount,
-      methods: ck.methods.filter(x => x === 'PIX' || x === 'BOLETO') as ('PIX' | 'BOLETO')[],
+      methods: ck.methods.filter(x => x === 'PIX' || x === 'BOLETO') as ('PIX' | 'BOLETO')[], boletoMin: BOLETO_MIN_CENTS,
       acceptsCoupons: ck.coupons.length > 0, devMode: ck.mode === 'test', final, completionUrl: ck.completionUrl, returnUrl: ck.returnUrl,
       customer: cust && !cust.deletedAt ? { name: cust.name ?? '', email: cust.email ?? '', taxId: cust.taxId ?? '', cellphone: cust.cellphone ?? '' } : null,
       skipCustomer: !!flags.skipCustomer,
     };
   }
 
+  /** Boleto oferecido para este total? (R$ 10,00 ou mais; total zero não gera cobrança) */
+  const boletoOk = (ck: Checkout, total: number) => ck.methods.includes('BOLETO') && (total === 0 || total >= BOLETO_MIN_CENTS);
+
   async function quote(ck: Checkout, code?: string) {
-    if (!code) return { subtotal: ck.amount, discount: 0, total: ck.amount, coupon: null as string | null };
+    if (!code) return { subtotal: ck.amount, discount: 0, total: ck.amount, coupon: null as string | null, boletoAvailable: boletoOk(ck, ck.amount) };
     const upper = code.trim().toUpperCase();
     if (!ck.coupons.includes(upper)) throw new CouponError('Coupon not accepted in this checkout', 'Cupom não encontrado.');
     const cp = await usableCoupon(ck.merchantId, ck.mode, upper);
     const { discount, total } = applyCoupon(ck.amount, cp, true);
-    if (total > 0 && ck.methods.length === 1 && ck.methods[0] === 'BOLETO' && total < 300) throw new CouponError('O valor mínimo para boleto é R$ 3,00 (300 centavos)', 'Com este cupom o valor fica abaixo do mínimo do boleto.');
-    return { subtotal: ck.amount, discount, total, coupon: upper };
+    if (total > 0 && ck.methods.length === 1 && ck.methods[0] === 'BOLETO' && total < BOLETO_MIN_CENTS) throw new CouponError(`${BOLETO_MIN_MESSAGE} (${BOLETO_MIN_CENTS} centavos)`, `${BOLETO_MIN_MESSAGE}. Com este cupom o valor fica abaixo disso.`);
+    // com Pix e boleto o cupom vale, mas o boleto some da página se o total ficar abaixo do mínimo
+    return { subtotal: ck.amount, discount, total, coupon: upper, boletoAvailable: boletoOk(ck, total) };
   }
 
   // ---------- Rotas ----------
@@ -704,7 +732,7 @@ export function createV2(d: V2Deps) {
         }
         const amount = items.reduce((t, i) => t + i.price * i.quantity, 0);
         if (amount < 100) throw bad('Total price must be at least 100 cents');
-        if (boleto && amount < 300) throw bad('O valor mínimo para boleto é R$ 3,00 (300 centavos)');
+        if (boleto && amount < BOLETO_MIN_CENTS) throw bad(`${BOLETO_MIN_MESSAGE} (${BOLETO_MIN_CENTS} centavos)`);
         const coupons = [...new Set((b.coupons ?? []).map(x => x.trim().toUpperCase()))];
         const missing: string[] = [];
         for (const code of coupons) if (!(await findCoupon(s.merchantId, s.mode, code))) missing.push(code);
@@ -778,7 +806,8 @@ export function createV2(d: V2Deps) {
       const { method, data: b } = parse(transparentSchema, await json(c));
       const s = scope(c);
       if (method === 'CARD') throw bad('CARD not available yet');
-      if (b.splits?.length) throw bad('Split para subcontas não está habilitado para esta loja');
+      const routerSplits = !!b.splits?.length && method === 'PIX' && !!d.routerSplitsFor && (await d.routerSplitsFor(scope(c).merchantId, scope(c).mode));
+      if (b.splits?.length && !routerSplits) throw bad('Split para subcontas não está habilitado para esta loja');
       if (b.ensureSameTaxId) throw bad(b.customer?.taxId ? 'ensureSameTaxId is not supported by the current PIX provider' : 'ensureSameTaxId requires a customer with taxId');
       if (b.customer && !isTaxId(b.customer.taxId)) throw bad('Invalid taxId');
       if (method === 'PIX' && (b.interest || b.fine || b.dueDate)) throw bad('dueDate, interest and fine require BOLETO');
@@ -792,12 +821,12 @@ export function createV2(d: V2Deps) {
       }
       let amount = b.amount, discount = 0, coupon: string | null = null;
       if (method === 'PIX' && amount < 100) throw bad('amount must be at least 100');
-      if (method === 'BOLETO' && amount < 300) throw bad('O valor mínimo para boleto é R$ 3,00 (300 centavos)');
+      if (method === 'BOLETO' && amount < BOLETO_MIN_CENTS) throw bad(`${BOLETO_MIN_MESSAGE} (${BOLETO_MIN_CENTS} centavos)`);
       if (b.coupon) {
         const cp = await usableCoupon(s.merchantId, s.mode, b.coupon);
         ({ discount, total: amount } = applyCoupon(amount, cp, false));
         coupon = cp.code;
-        if (method === 'BOLETO' && amount < 300) throw bad('O valor mínimo para boleto é R$ 3,00 (300 centavos)');
+        if (method === 'BOLETO' && amount < BOLETO_MIN_CENTS) throw bad(`${BOLETO_MIN_MESSAGE} (${BOLETO_MIN_CENTS} centavos)`);
       }
       const customer = b.customer ? await upsertCustomer(s.merchantId, s.mode, b.customer) : null;
       const common = {
@@ -809,7 +838,7 @@ export function createV2(d: V2Deps) {
         const expiresIn = b.expiresIn ?? 3600;
         if (expiresIn < 300) throw bad('expiresIn must be at least 300 seconds');
         if (expiresIn > 60 * 60 * 24 * 30) throw bad('expiresIn must be at most 2592000 seconds (30 days)');
-        ch = await createPix({ ...common, expiresIn });
+        ch = await createPix({ ...common, expiresIn, ...(routerSplits ? { split: b.splits } : {}) });
       } else {
         if (!b.customer) throw bad('BOLETO requires customer with name and taxId');
         const dueDate = b.dueDate ?? addBusinessDays(todaySP(), 3);
@@ -931,7 +960,7 @@ export function createV2(d: V2Deps) {
         if (e instanceof CouponError) return fail(c, e.pt);
         throw e;
       }
-      if (b.method === 'BOLETO' && q2.total > 0 && q2.total < 300) return fail(c, 'O valor mínimo para boleto é R$ 3,00.');
+      if (b.method === 'BOLETO' && q2.total > 0 && q2.total < BOLETO_MIN_CENTS) return fail(c, `${BOLETO_MIN_MESSAGE}.`);
 
       // dados do cliente: cadastro do checkout, ou o formulário
       const known = ck.customerId ? await store.customers.get(ck.customerId) : null;

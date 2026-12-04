@@ -5,7 +5,7 @@ export function llmsTxt(baseUrl = DEFAULT_BASE_URL): string {
   const B = baseUrl.replace(/\/$/, '');
   return `# Dona Maria Pay
 
-> Gateway brasileiro de pagamentos por Pix, boleto e carnê, com API REST simples. Valores sempre em centavos (R$ 19,90 = 1990). Taxa fixa só quando pago: Pix R$ 0,99, boleto R$ 3,49.
+> Gateway brasileiro de pagamentos por Pix, boleto e carnê, com API REST simples. Valores sempre em centavos (R$ 19,90 = 1990). Taxa só quando pago: Pix R$ 0,49 (R$ 0,25 para desenvolvedores com API key própria), boleto R$ 5,25 (R$ 3,15 para desenvolvedores), cartão = taxa InfinitePay + 40% (+ 20% para desenvolvedores).
 
 Base URL: ${B}
 Autenticação: header \`Authorization: Bearer <chave>\`. Chaves \`sp_test_...\` (teste, nada é cobrado de verdade, permite simular pagamento) e \`sp_live_...\` (produção). A chave fica só no servidor, nunca no front-end ou no app.
@@ -20,6 +20,7 @@ Limite: 100 requisições por segundo por loja (headers RateLimit-*).
 - POST /v1/pix/charges/:id/cancel (cancela pendente)
 
 ## Boleto e carnê
+- Boleto a partir de R$ 10,00 (1000 centavos), já com cupom; no carnê, cada parcela. Abaixo disso: 400 "Boleto a partir de R$ 10,00".
 - POST /v2/transparents/create \`{ "method": "BOLETO", "data": { "amount": 5000, "dueDate": "YYYY-MM-DD", "customer": { "name", "taxId", "address"? }, "interest"?: { "value" }, "fine"?: { "value", "type": "PERCENTAGE|FIXED" } } }\`
 - POST /v1/boletos/carne \`{ "description", "customer", "totalAmount", "installments": 2..24, "firstDueDate" }\`  ·  GET /v1/boletos/carne/:carnetId
 
