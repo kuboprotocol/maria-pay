@@ -218,9 +218,12 @@ let ipCharge: any;
   assert.equal(link.body.options.single_payment, true); assert.match(link.body.options.valid_until, /-03:00$/);
   assert.deepEqual(link.body.customer, { name: 'Ana', email: 'ana@exemplo.com', phone_number: '+5511988887777' });
   const page = await app.request(`/pay/${ipCharge.id}`);
-  assert.equal(page.status, 302); assert.equal(page.headers.get('location'), ipCharge.paymentUrl);
+  assert.equal(page.status, 200);
+  const html = await page.text();
+  assert.match(html, /parceiro InfinitePay/); assert.match(html, /PAGAR COM PIX/);
+  assert.ok(html.includes(`href="${ipCharge.paymentUrl.replace(/&/g, '&amp;')}"`));
 }
-console.log('✔ Pix comum → InfinitePay: link hospedado com handle, order_nsu, webhook, redirect e options (com API key); /pay redireciona');
+console.log('✔ Pix comum → InfinitePay: link hospedado com handle, order_nsu, webhook, redirect e options (com API key); /pay mostra a página parceira com o botão');
 
 // ---------- baixa só com payment_check ----------
 {

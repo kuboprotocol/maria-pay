@@ -6,7 +6,7 @@ const esc = (s: string) => s.replace(/[&<>"']/g, ch => ({ '&': '&amp;', '<': '&l
 const brl = (cents: number) => (cents / 100).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
 const dateBR = (iso: string) => iso.split('-').reverse().join('/');
 
-export function checkoutPage(ch: Charge, qrDataUrl: string | null, baseUrl = '', opts: { completionUrl?: string | null; brand?: PayBrand | null } = {}): string {
+export function checkoutPage(ch: Charge, qrDataUrl: string | null, baseUrl = '', opts: { completionUrl?: string | null; brand?: PayBrand | null; partnerUrl?: string | null } = {}): string {
   const wl = opts.brand ?? null;
   const title = `Pagar ${brl(ch.amount)} · ${wl ? wl.name : 'Dona Maria Pay'}`;
   const pending = ch.status === 'PENDING';
@@ -19,6 +19,13 @@ export function checkoutPage(ch: Charge, qrDataUrl: string | null, baseUrl = '',
   <div class="qr"><img src="${qrDataUrl}" alt="QR Code Pix"></div>
   <div class="code">${esc(ch.brCode)}</div>
   <button data-copy="${esc(ch.brCode)}" data-label="COPIAR CÓDIGO PIX">COPIAR CÓDIGO PIX</button>` : '';
+
+  // Pix pela InfinitePay: a tela dela não pode ser embutida (frame-ancestors), então mostramos a nossa página e um botão que abre a dela.
+  const partnerBlock = opts.partnerUrl ? `
+  <div class="partner">Dona Maria Pay <span>·</span> parceiro InfinitePay</div>
+  <ol class="steps"><li>Toque em <b>Pagar com Pix</b>.</li><li>Preencha seus dados na tela segura da InfinitePay.</li><li>Copie o código Pix que aparecer lá e pague no app do seu banco.</li></ol>
+  <a class="btn" href="${esc(opts.partnerUrl)}" rel="noopener">PAGAR COM PIX</a>
+  <div class="hint">Não cole este link no app do banco: ele abre a página de pagamento, não é um código Pix.</div>` : '';
 
   const boletoBlock = isBoleto ? `
   <div class="due">Vencimento <b>${dateBR(ch.boleto!.dueDate)}</b></div>
@@ -51,9 +58,12 @@ ${wl ? whiteLabelHead(title) : brandHead({ title, description: ch.description ? 
   .qr img{width:100%;height:100%;display:block}
   .code{margin-top:14px;background:#0a0d09;border:1px solid var(--line);border-radius:12px;padding:12px;font:12px/1.4 ui-monospace,monospace;color:var(--mut);word-break:break-all;max-height:64px;overflow:hidden;text-align:left}
   .code.line{margin-top:6px;font-size:13px;color:var(--txt);max-height:none}
-  button,.ghost{display:block;margin-top:12px;width:100%;padding:15px;border:0;border-radius:12px;background:var(--txt);color:#0a0a0a;font-weight:800;font-size:14px;letter-spacing:.5px;cursor:pointer;text-decoration:none}
+  .partner{margin-top:18px;font-size:12px;font-weight:700;letter-spacing:.6px;text-transform:uppercase;color:var(--mut)} .partner span{opacity:.5}
+  .steps{margin:14px 0 0;padding-left:20px;text-align:left;color:var(--mut);font-size:14px} .steps li{margin-top:6px} .steps b{color:var(--txt)}
+  .hint{margin-top:12px;font-size:12px;color:#7a7a72}
+  button,.ghost,.btn{display:block;margin-top:12px;width:100%;padding:15px;border:0;border-radius:12px;background:var(--txt);color:#0a0a0a;font-weight:800;font-size:14px;letter-spacing:.5px;cursor:pointer;text-decoration:none}
   .ghost{background:transparent;color:var(--txt);border:1px solid var(--line)}
-  button:active{transform:scale(.98)}
+  button:active,.btn:active{transform:scale(.98)}
   .or{display:flex;align-items:center;gap:10px;margin:22px 0 0;color:var(--mut);font-size:12px;text-transform:uppercase;letter-spacing:.6px}
   .or:before,.or:after{content:"";flex:1;height:1px;background:var(--line)}
   .done{font-size:64px;margin:22px 0 0}
@@ -68,7 +78,8 @@ ${wl ? whiteLabelHead(title) : brandHead({ title, description: ch.description ? 
   <div><div class="status PENDING"><span class="dot"></span>${label}</div></div>
   ${isBoleto ? '' : '<div class="exp" id="exp"></div>'}
   ${boletoBlock}
-  ${pixBlock}` : `
+  ${pixBlock}
+  ${partnerBlock}` : `
   <div class="done">${ch.status === 'PAID' ? '🎯' : '⌛'}</div>
   <div class="status ${ch.status}"><span class="dot"></span>${label}</div>
   ${ch.status === 'PAID' && opts.completionUrl ? `<a class="ghost" href="${esc(opts.completionUrl)}">VOLTAR PARA A LOJA</a>` : ''}`}
