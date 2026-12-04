@@ -10,11 +10,15 @@
 const envInt = (k: string) => (process.env[k] ? Number(process.env[k]) : undefined);
 const envNum = (k: string) => (process.env[k] ? Number(process.env[k]) : undefined);
 
-export type FeeTier = 'platform' | 'developer';
-export const FEE_TIERS: FeeTier[] = ['platform', 'developer'];
-export const isFeeTier = (v: unknown): v is FeeTier => v === 'platform' || v === 'developer';
+//  - 'owner'     = loja do próprio dono da Vertal (decisão do Laércio, 03/12/2026 20:57): Pix sem taxa (R$ 0,00);
+//    boleto e cartão iguais à faixa 'platform'. Só o admin liga (PATCH /admin/merchants/:id { "feeTier": "owner" }).
+export type FeeTier = 'platform' | 'developer' | 'owner';
+export const FEE_TIERS: FeeTier[] = ['platform', 'developer', 'owner'];
+export const isFeeTier = (v: unknown): v is FeeTier => v === 'platform' || v === 'developer' || v === 'owner';
 /** Lojista sem faixa gravada (registro antigo, memória) paga a taxa cheia. */
-export const tierOrDefault = (t?: string | null): FeeTier => (t === 'developer' ? 'developer' : 'platform');
+export const tierOrDefault = (t?: string | null): FeeTier => (t === 'developer' || t === 'owner' ? t : 'platform');
+/** Pix da faixa 'owner': R$ 0,00. */
+export const PIX_OWNER_CENTS = 0;
 
 /** Desconto da faixa 'developer' sobre a parte Vertal: 0,5 = 50%. */
 export const DEVELOPER_DISCOUNT = 0.5;
@@ -37,6 +41,7 @@ export const BOLETO_DEVELOPER_CENTS = envInt('FEE_BOLETO_DEVELOPER_CENTS') ?? 31
 
 export function feeFor(kind: ChargeKind, tier: FeeTier = 'platform') {
   const full = FEES[kind];
+  if (tier === 'owner') return kind === 'pix' ? PIX_OWNER_CENTS : full;
   if (tier !== 'developer') return full;
   if (kind === 'pix') return halfUp(full);
   if (kind === 'boleto') return BOLETO_DEVELOPER_CENTS;

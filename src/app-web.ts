@@ -2,6 +2,7 @@
 // As operações de cobrança, link, webhook e saldo não têm regra própria aqui: cada uma vira uma requisição
 // interna às rotas /v1 e /v2 da própria API, autenticada pela sessão (APP_SESSION no env do Hono), então valem
 // as mesmas validações, o mesmo modo (teste) e o mesmo limite de requisições por lojista.
+import { feeFor, tierOrDefault } from './fees.js';
 import type { Context, Hono } from 'hono';
 import { getCookie, setCookie, deleteCookie } from 'hono/cookie';
 import { z } from 'zod';
@@ -386,7 +387,7 @@ a{display:inline-block;background:#B4532A;color:#fff;text-decoration:none;font-w
     const ids = await store.listIdentities(u.id);
     return okj(c, {
       csrf: s.csrf, mode: s.mode,
-      merchant: { id: m.id, name: m.name, taxId: u.taxId, liveEnabled: false, feeTier: m.feeTier === 'developer' ? 'developer' : 'platform' },
+      merchant: { id: m.id, name: m.name, taxId: u.taxId, liveEnabled: false, feeTier: tierOrDefault(m.feeTier), pixFee: feeFor('pix', tierOrDefault(m.feeTier)) },
       user: {
         id: u.id, email: u.email, createdAt: u.createdAt.toISOString(), hasPassword: !!u.passwordHash,
         logins: ids.map(i => ({ provider: i.provider, email: i.email, createdAt: i.createdAt.toISOString() })),

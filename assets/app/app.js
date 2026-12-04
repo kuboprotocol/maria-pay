@@ -289,13 +289,14 @@
   // Boleto a partir de R$ 10,00 (mesmo mínimo da API)
   const BOLETO_MIN = 1000;
   const isDev = () => me?.merchant?.feeTier === 'developer';
+  const isOwner = () => me?.merchant?.feeTier === 'owner';
   // taxas da faixa da loja; fallback igual ao padrão do servidor (src/fees.ts) enquanto /fees não responde
-  const feeFallback = () => (isDev() ? { pix: 25, boleto: 315 } : { pix: 49, boleto: 525 });
+  const feeFallback = () => (isDev() ? { pix: 25, boleto: 315 } : { pix: isOwner() ? 0 : 49, boleto: 525 });
   let feesCache = null;
   const loadFees = () => fetch('/fees', { headers: { Accept: 'application/json' } }).then(r => r.json()).then(j => {
     const row = m => (j?.data || []).find(f => f.method === m);
     const pick = f => (f ? (isDev() ? f.developerFee ?? f.fee : f.fee) : undefined);
-    const pix = pick(row('pix')), boleto = pick(row('boleto'));
+    const pix = isOwner() ? (typeof me?.merchant?.pixFee === 'number' ? me.merchant.pixFee : 0) : pick(row('pix')), boleto = pick(row('boleto'));
     if (typeof pix !== 'number' || typeof boleto !== 'number') return null;
     return (feesCache = { pix, boleto });
   }).catch(() => null);
@@ -608,8 +609,8 @@
         <dt>ID da loja</dt><dd class="mono">${esc(m.id)}</dd>
       </dl></div>
       <h3 class="sec">Taxas</h3>
-      <div class="card"><p class="fine" style="margin-bottom:10px">Sua faixa: <b>${m.feeTier === 'developer' ? 'Desenvolvedor (API key própria, 50% off na parte Vertal)' : 'Plataforma (taxa cheia)'}</b></p>
-        <dl class="kv" data-fees><dt>Pix</dt><dd>${brl(m.feeTier === 'developer' ? 25 : 49)} por pagamento</dd><dt>Boleto</dt><dd>${brl(m.feeTier === 'developer' ? 315 : 525)} por boleto pago</dd><dt>Cartão à vista</dt><dd>${m.feeTier === 'developer' ? '5,04%' : '5,88%'} por venda</dd></dl>
+      <div class="card"><p class="fine" style="margin-bottom:10px">Sua faixa: <b>${m.feeTier === 'developer' ? 'Desenvolvedor (API key própria, 50% off na parte Vertal)' : m.feeTier === 'owner' ? 'Dono (Pix sem taxa)' : 'Plataforma (taxa cheia)'}</b></p>
+        <dl class="kv" data-fees><dt>Pix</dt><dd>${brl(m.feeTier === 'developer' ? 25 : m.feeTier === 'owner' ? 0 : 49)} por pagamento</dd><dt>Boleto</dt><dd>${brl(m.feeTier === 'developer' ? 315 : 525)} por boleto pago</dd><dt>Cartão à vista</dt><dd>${m.feeTier === 'developer' ? '5,04%' : '5,88%'} por venda</dd></dl>
         <p class="fine" style="margin-top:12px">Sem mensalidade. A taxa só é cobrada quando o pagamento entra. Entre parênteses: a outra faixa.</p></div>
       <div class="actions"><a class="btn" href="/docs" target="_blank" rel="noopener">Documentação</a><button class="btn danger" data-logout>Sair</button></div>
       <p class="fine" style="text-align:center;margin-top:28px">Dona Maria Pay · VERTAL COMPANY</p>`;
@@ -621,8 +622,9 @@
         const how = f.method === 'pix' ? 'por pagamento' : f.method === 'boleto' ? 'por boleto pago' : 'por venda';
         // taxa da faixa do lojista em destaque; a outra faixa entre parênteses
         const dev = m.feeTier === 'developer';
-        const mine = dev ? (f.developerFeeFormatted || f.feeFormatted) : f.feeFormatted;
-        const other = dev ? `Plataforma ${f.feeFormatted}` : (f.developerFeeFormatted ? `API key própria ${f.developerFeeFormatted}` : '');
+        const ownerPix = m.feeTier === 'owner' && f.method === 'pix';
+        const mine = ownerPix ? brl(typeof m.pixFee === 'number' ? m.pixFee : 0) : dev ? (f.developerFeeFormatted || f.feeFormatted) : f.feeFormatted;
+        const other = ownerPix ? `Plataforma ${f.feeFormatted}` : dev ? `Plataforma ${f.feeFormatted}` : (f.developerFeeFormatted ? `API key própria ${f.developerFeeFormatted}` : '');
         return `<dt>${label}</dt><dd><b>${esc(mine)}</b> ${how}${other ? ` <span class="muted">(${esc(other)})</span>` : ''}</dd>`;
       }).join('');
     }).catch(() => {});

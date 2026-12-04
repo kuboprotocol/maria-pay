@@ -39,16 +39,35 @@ export function adminRoutes(store: Store, adminToken: string) {
     return c.json({ data: { merchantId, name: b.data.name, feeTier: b.data.feeTier, apiKeys: keys, warning: 'Guarde as chaves agora: elas não serão exibidas de novo.' }, error: null }, 201);
   });
 
-  // Renomeia lojista e/ou troca a faixa de taxa: { "name"?: "...", "feeTier"?: "platform" | "developer" }
+  // Renomeia lojista e/ou troca a faixa de taxa: { "name"?: "...", "feeTier"?: "platform" | "developer" | "owner" }
+  // 'owner' = loja do dono da Vertal (Pix R$ 0,00; boleto e cartão = plataforma).
   app.patch('/merchants/:id', async c => {
-    const b = z.object({ name: z.string().min(2).max(120).optional(), feeTier: z.enum(['platform', 'developer']).optional() })
+    const b = z.object({ name: z.string().min(2).max(120).optional(), feeTier: z.enum(['platform', 'developer', 'owner']).optional() })
       .refine(v => v.name !== undefined || v.feeTier !== undefined).safeParse(await c.req.json().catch(() => ({})));
-    if (!b.success) return c.json({ data: null, error: 'Envie { "name": "..." } e/ou { "feeTier": "platform" | "developer" }' }, 400);
+    if (!b.success) return c.json({ data: null, error: 'Envie { "name": "..." } e/ou { "feeTier": "platform" | "developer" | "owner" }' }, 400);
     const m = await store.getMerchant(c.req.param('id'));
     if (!m) return c.json({ data: null, error: 'Lojista não encontrado' }, 404);
     if (b.data.name !== undefined) await store.updateMerchantName(m.id, b.data.name);
     if (b.data.feeTier !== undefined) await store.updateMerchantFeeTier(m.id, b.data.feeTier);
     return c.json({ data: { merchantId: m.id, name: b.data.name ?? m.name, feeTier: b.data.feeTier ?? tierOrDefault(m.feeTier) }, error: null });
+  });
+
+  // Procura a loja pelo e-mail de login do app (só dados públicos: nunca chaves, senha ou segredos).
+  app.get('/merchants/lookup', async c => {
+    const email = (c.req.query('email') || '').trim().toLowerCase();
+    if (!email.includes('@')) return c.json({ data: null, error: 'Envie ?email=...' }, 400);
+    const u = await store.findUserByEmail(email);
+    if (!u) return c.json({ data: [], error: null });
+    const m = await store.getMerchant(u.merchantId);
+    if (!m) return c.json({ data: [], error: null });
+    const keys = (await store.listApiKeys(m.id)).filter(k => !k.revokedAt);
+    const ids = await store.listIdentities(u.id);
+    return c.json({ data: [{
+      merchantId: m.id, name: m.name, feeTier: tierOrDefault(m.feeTier), whiteLabel: !!m.brand?.whiteLabel,
+      user: { id: u.id, email: u.email, hasPassword: !!u.passwordHash, hasTaxId: !!u.taxId, createdAt: u.createdAt, lastLoginAt: u.lastLoginAt },
+      logins: ids.map(i => ({ provider: i.provider, email: i.email })),
+      activeKeys: { test: keys.filter(k => k.mode === 'test').length, live: keys.filter(k => k.mode === 'live').length },
+    }], error: null });
   });
 
   // Emite uma nova chave para lojista existente.

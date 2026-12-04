@@ -49,4 +49,14 @@ assert.equal(r.status, 400);
 r = await admin.request('/merchants', { method: 'POST', headers: H, body: JSON.stringify({ name: 'Dev Externo', live: false, feeTier: 'developer' }) });
 j = await r.json(); assert.equal(j.data.feeTier, 'developer');
 
+// Faixa owner (loja do dono): Pix R$ 0,00; boleto e cartão = plataforma
+assert.equal(feeFor('pix', 'owner'), 0); assert.equal(feeFor('boleto', 'owner'), 525);
+assert.ok(Math.abs(cardRate(1, 'owner') - 0.0588) < 1e-9); assert.equal(cardFeeFor(10000, 1, 'owner'), 588);
+assert.equal(tierOrDefault('owner'), 'owner'); assert.equal(tierOrDefault('xyz'), 'platform');
+r = await admin.request(`/merchants/${j.data.merchantId}`, { method: 'PATCH', headers: H, body: JSON.stringify({ feeTier: 'owner' }) });
+assert.equal(r.status, 200); assert.equal(((await r.json()) as any).data.feeTier, 'owner');
+assert.equal(await feeTierOf(store, j.data.merchantId), 'owner');
+r = await admin.request('/merchants/lookup?email=ninguem@exemplo.com', { headers: H });
+assert.equal(r.status, 200); assert.deepEqual(((await r.json()) as any).data, []);
+
 console.log('✔ taxas: plataforma Pix R$ 0,49 / cartão +40%; developer Pix R$ 0,25 / cartão +20%; boleto R$ 5,25 / R$ 3,15; faixa por lojista');
