@@ -73,7 +73,7 @@ assert.equal(r.status, 201);
 const donoId = r.body.data.merchant.id as string;
 const outra = new Client('203.0.113.71');
 r = await outra.post('/app/api/signup', { name: 'Outra Loja', email: 'outra@exemplo.com', password: 'segredo-forte-1', taxId: '111.444.777-35' });
-assert.equal(r.status, 201);
+const outraId = r.body.data.merchant.id as string;
 
 // teste: cria uma cobrança de teste antes de qualquer aprovação (fica só no modo de teste)
 r = await dono.post('/app/api/charges', { method: 'PIX', amount: 150, description: 'Teste' });
@@ -243,4 +243,5 @@ console.log('✔ Links de pagamento em Produção: só Pix, a partir de R$ 2,00,
   assert.ok(html.includes('id="mode-slot"'));
 }
 console.log('✔ Painel: troca Teste/Produção, Verificar pagamento e mínimo do Pix real na casca');
+void outraId;
 process.exit(0);

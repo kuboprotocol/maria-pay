@@ -454,7 +454,7 @@ a{display:inline-block;background:#B4532A;color:#fff;text-decoration:none;font-w
     return !ch || ch.mode !== s.mode ? null : ch.kind === 'boleto' ? '/v1/boletos/' : '/v1/pix/charges/';
   };
   const notHere = (c: Context) => err(c, 404, sess(c).mode === 'live' ? 'Cobrança não encontrada em Produção.' : 'Cobrança não encontrada.');
-  /** cobrança real na InfinitePay: o link não cancela nem estorna pela API (só pelo app da InfinitePay) */
+  /** cobrança real paga/gerada na InfinitePay: o link não cancela nem estorna pela API (só pelo app da InfinitePay) */
   const liveInfinitePay = async (s: AppSession, id: string) => {
     if (s.mode !== 'live') return false;
     const ch = await store.getCharge(id, s.merchantId);
@@ -493,8 +493,7 @@ a{display:inline-block;background:#B4532A;color:#fff;text-decoration:none;font-w
     const route = d.pixRouter ? await d.pixRouter.getRoute(id).catch(() => null) : null;
     const pd = (route?.providerData ?? {}) as Record<string, unknown>;
     const confirmable = !!(pd.transaction_nsu && (pd.invoice_slug || pd.slug));
-    const { brCodeBase64: _q, ...v } = r.data as any;
-    return okj(c, { ...v, check: { provider: route?.provider ?? null, confirmable } });
+    return okj(c, { ...(r.data as any), check: { provider: route?.provider ?? null, confirmable } });
   });
 
   // Cria pelo checkout transparente da v2 (assim os webhooks cadastrados no app recebem transparent.completed)
