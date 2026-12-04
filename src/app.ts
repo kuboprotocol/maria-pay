@@ -64,6 +64,8 @@ export interface AppOptions {
   pixRouter?: PixRouter | null;
   /** onde o roteador guarda contas e rotas (index.ts passa o Postgres; padrão: memória) */
   pixRouterStore?: RouterStore;
+  /** lojas que a conferência periódica dos Pix reais percorre quando o roteador é passado pelos testes */
+  pollMerchantIds?: string[];
 }
 
 export function createApp(baseStore: Store, opts: AppOptions = {}) {
@@ -360,7 +362,7 @@ export function createApp(baseStore: Store, opts: AppOptions = {}) {
 
   // ---------- MCP e rotas para agentes de IA ----------
   // ---------- App do lojista (/app) ----------
-  mountWebApp(app, { store, oauthProviders: opts.oauthProviders, oauthFetch: opts.oauthFetch, pixel });
+  mountWebApp(app, { store, oauthProviders: opts.oauthProviders, oauthFetch: opts.oauthFetch, pixel, pixRouter });
 
   mountMcp(app, { store, limiter, liveSimulation, baseUrl: c => baseUrl() || new URL(c.req.url).origin });
 
@@ -731,5 +733,33 @@ export function createApp(baseStore: Store, opts: AppOptions = {}) {
     return c.json({ ok: true });
   });
 
-  return Object.assign(app, { settlePsp: () => Promise.all([...pendingPsp, ...(routerRoutes ? [routerRoutes.settle()] : [])]) });
+  // ---------- Conferência leve dos Pix reais da InfinitePay (sem fila: a cada 5 min, só lojas liberadas no roteador) ----------
+  // Só confere quem já tem slug + transaction_nsu (vieram no webhook ou na volta do comprador) e tem menos de 24 h:
+  // cobre o webhook cuja confirmação falhou. Sem esses dados o payment_check nem é chamado. Nunca marca como expirada.
+  let polling = false;
+  async function pollRoutedPix(now = Date.now()): Promise<number> {
+    if (!pixRouter || polling) return 0;
+    polling = true;
+    let paid = 0;
+    try {
+      const ids = opts.pixRouter !== undefined ? (opts.pollMerchantIds ?? []) : config.pixRouter.merchantIds.filter(id => id !== '*');
+      for (const mid of ids) {
+        const list = await store.listCharges(mid, 'live', { kind: 'pix', limit: 50 });
+        for (const ch of list) {
+          if (ch.provider !== 'infinitepay' || (ch.status !== 'PENDING' && ch.status !== 'EXPIRED') || now - ch.createdAt.getTime() > 24 * 3600_000) continue;
+          const route = await pixRouter.getRoute(ch.id).catch(() => null);
+          const pd = (route?.providerData ?? {}) as Record<string, unknown>;
+          if (!pd.transaction_nsu || !(pd.invoice_slug || pd.slug)) continue;
+          const st = await pixRouter.statusFor(ch).catch(e => { console.error('[pix-router poll]', (e as Error).message); return null; });
+          if (st?.paid) { await markPaid(ch, st.endToEndId, st); paid++; }
+        }
+      }
+    } finally { polling = false; }
+    return paid;
+  }
+  if (pixRouter && opts.pixRouter === undefined && process.env.PIX_ROUTER_POLL !== 'false') {
+    setInterval(() => { pollRoutedPix().catch(e => console.error('[pix-router poll]', (e as Error).message)); }, 5 * 60_000).unref();
+  }
+
+  return Object.assign(app, { pollRoutedPix, settlePsp: () => Promise.all([...pendingPsp, ...(routerRoutes ? [routerRoutes.settle()] : [])]) });
 }

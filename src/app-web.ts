@@ -21,6 +21,7 @@ import {
 import { isTaxId } from './validate.js';
 import { BOLETO_MIN_CENTS, BOLETO_MIN_MESSAGE } from './boleto.js';
 import { WEBHOOK_EVENTS } from './webhooks.js';
+import type { PixRouter } from './pix-router/router.js';
 
 interface Deps {
   store: Store;
@@ -30,7 +31,16 @@ interface Deps {
   oauthFetch?: typeof fetch;
   /** pixel do Vertal DePIN (desligado por padrão) */
   pixel?: Pixel;
+  /** roteador Pix (InfinitePay + Woovi): Pix real criado pelo painel nas lojas aprovadas. null/ausente = painel só em teste */
+  pixRouter?: PixRouter | null;
 }
+/** Pix real (produção) criado pelo painel: mínimo R$ 2,00 (decisão do dono, 03/12/2026) */
+export const LIVE_PIX_MIN_CENTS = 200;
+export const LIVE_PIX_MIN_MESSAGE = 'Pix real a partir de R$ 2,00';
+/** Pix real do painel vale 24 h (o link da InfinitePay sem API key não expira; 24 h dá tempo ao comprador) */
+const LIVE_PIX_EXPIRES_S = 24 * 3600;
+/** cabeçalho que o painel manda para operar em produção (só vale para loja aprovada) */
+export const MODE_HEADER = 'X-MP-Mode';
 type S = { session: AppSession };
 
 const digits = (s: string) => s.replace(/\D/g, '');
@@ -368,7 +378,14 @@ a{display:inline-block;background:#B4532A;color:#fff;text-decoration:none;font-w
       if (!sameOrigin(c)) return err(c, 403, 'Origem não permitida.');
       if (!sameToken(c.req.header('X-CSRF-Token') ?? '', s.csrf)) return err(c, 403, 'Sessão inválida para esta ação. Recarregue a página.');
     }
-    (c as Context<{ Variables: S }>).set('session', s);
+    // Teste/Produção: o painel escolhe por requisição (cabeçalho X-MP-Mode). Produção só para loja aprovada pelo admin.
+    let mode: Mode = 'test';
+    if ((c.req.header(MODE_HEADER) ?? '').toLowerCase() === 'live') {
+      const m = await store.getMerchant(s.merchantId);
+      if (!m?.liveApprovedAt) return err(c, 403, 'Produção ainda não liberada para esta loja.');
+      mode = 'live';
+    }
+    (c as Context<{ Variables: S }>).set('session', { ...s, mode });
     c.header('Cache-Control', 'no-store');
     await next();
   });
@@ -431,24 +448,54 @@ a{display:inline-block;background:#B4532A;color:#fff;text-decoration:none;font-w
     return okj(c, all);
   });
   /** rota da v1 para a cobrança (Pix ou boleto), só se ela for desta loja */
+  // (só do modo atual: uma cobrança real não abre no modo de teste e vice-versa)
   const chargePath = async (s: AppSession, id: string) => {
     const ch = await store.getCharge(id, s.merchantId);
-    return !ch ? null : ch.kind === 'boleto' ? '/v1/boletos/' : '/v1/pix/charges/';
+    return !ch || ch.mode !== s.mode ? null : ch.kind === 'boleto' ? '/v1/boletos/' : '/v1/pix/charges/';
+  };
+  const notHere = (c: Context) => err(c, 404, sess(c).mode === 'live' ? 'Cobrança não encontrada em Produção.' : 'Cobrança não encontrada.');
+  /** cobrança real na InfinitePay: o link não cancela nem estorna pela API (só pelo app da InfinitePay) */
+  const liveInfinitePay = async (s: AppSession, id: string) => {
+    if (s.mode !== 'live') return false;
+    const ch = await store.getCharge(id, s.merchantId);
+    return ch?.provider === 'infinitepay';
   };
   app.get('/app/api/charges/:id', async c => {
     const id = c.req.param('id'), base = await chargePath(sess(c), id);
-    if (!base) return err(c, 404, 'Cobrança não encontrada.');
+    if (!base) return notHere(c);
     return relay(c, await call(sess(c), 'GET', base + encodeURIComponent(id)));
   });
   for (const action of ['cancel', 'simulate-payment'] as const) {
     app.post(`/app/api/charges/:id/${action}`, async c => {
-      const id = c.req.param('id'), base = await chargePath(sess(c), id);
-      if (!base) return err(c, 404, 'Cobrança não encontrada.');
-      return relay(c, await call(sess(c), 'POST', `${base}${encodeURIComponent(id)}/${action}`));
+      const s = sess(c), id = c.req.param('id'), base = await chargePath(s, id);
+      if (!base) return notHere(c);
+      if (s.mode === 'live' && action === 'simulate-payment') return err(c, 403, 'Em Produção o pagamento é real: não dá para simular.');
+      if (action === 'cancel' && await liveInfinitePay(s, id)) return err(c, 400, 'Pix real da InfinitePay não cancela pelo painel: o link continua valendo. Se precisar, desative pelo app da InfinitePay.');
+      return relay(c, await call(s, 'POST', `${base}${encodeURIComponent(id)}/${action}`));
     });
   }
-  app.post('/app/api/charges/:id/refund', async c =>
-    relay(c, await call(sess(c), 'POST', '/v2/transparents/refund', { id: c.req.param('id'), reason: 'Reembolso pelo app' })));
+  app.post('/app/api/charges/:id/refund', async c => {
+    const s = sess(c);
+    if (!(await chargePath(s, c.req.param('id')))) return notHere(c);
+    if (await liveInfinitePay(s, c.req.param('id'))) return err(c, 400, 'Reembolso de venda real é feito no app da InfinitePay.');
+    return relay(c, await call(s, 'POST', '/v2/transparents/refund', { id: c.req.param('id'), reason: 'Reembolso pelo app' }));
+  });
+
+  // Verificar pagamento (Produção, InfinitePay): consulta a cobrança, o que chama o payment_check da InfinitePay
+  // quando já temos slug + transaction_nsu (vêm no webhook ou na volta do comprador). Sem eles não há o que conferir.
+  app.post('/app/api/charges/:id/check', async c => {
+    const s = sess(c), id = c.req.param('id');
+    if (s.mode !== 'live') return err(c, 400, 'Verificar pagamento é só para cobranças de Produção.');
+    const base = await chargePath(s, id);
+    if (!base) return notHere(c);
+    const r = await call(s, 'GET', base + encodeURIComponent(id));
+    if (r.error) return relay(c, r);
+    const route = d.pixRouter ? await d.pixRouter.getRoute(id).catch(() => null) : null;
+    const pd = (route?.providerData ?? {}) as Record<string, unknown>;
+    const confirmable = !!(pd.transaction_nsu && (pd.invoice_slug || pd.slug));
+    const { brCodeBase64: _q, ...v } = r.data as any;
+    return okj(c, { ...v, check: { provider: route?.provider ?? null, confirmable } });
+  });
 
   // Cria pelo checkout transparente da v2 (assim os webhooks cadastrados no app recebem transparent.completed)
   const chargeSchema = z.object({
@@ -473,6 +520,21 @@ a{display:inline-block;background:#B4532A;color:#fff;text-decoration:none;font-w
     if (cu?.taxId && !isTaxId(cu.taxId)) return err(c, 400, 'CPF ou CNPJ do pagador inválido.');
     const customer = hasCustomer ? { name: cu!.name!, taxId: digits(cu!.taxId!), ...(cu!.email ? { email: cu!.email } : {}) } : undefined;
     const s = sess(c);
+    if (s.mode === 'live') {
+      // Produção: só Pix, pelo roteador (InfinitePay). O link de pagamento da InfinitePay é o que o cliente abre.
+      if (method !== 'PIX') return err(c, 400, 'Boleto real pelo painel ainda não está disponível. Use Pix.');
+      if (amount < LIVE_PIX_MIN_CENTS) return err(c, 400, `${LIVE_PIX_MIN_MESSAGE}.`);
+      const plan = d.pixRouter?.allowed(s.merchantId) ? await d.pixRouter.plan(s.merchantId, 'live', {}).catch(() => null) : null;
+      if (!plan || !plan.ok || !plan.order.length) return err(c, 400, 'Pix real pelo painel ainda não está liberado para esta loja.');
+      const r = await call(s, 'POST', '/v1/pix/charges', {
+        amount, expiresIn: LIVE_PIX_EXPIRES_S, ...(description ? { description } : {}),
+        ...(customer ? { customer: { name: customer.name, taxId: customer.taxId, ...(customer.email ? { email: customer.email } : {}) } } : {}),
+      });
+      if (r.error) return relay(c, r);
+      if (!(r.data as any)?.routing) return err(c, 502, 'Não foi possível gerar o Pix real agora. Tente de novo em instantes.');
+      const { brCodeBase64: _q, ...v } = r.data as any;
+      return okj(c, v, 201);
+    }
     const r = await call(s, 'POST', '/v2/transparents/create', {
       method, data: { amount, ...(description ? { description } : {}), ...(customer ? { customer } : {}), ...(method === 'BOLETO' && dueDate ? { dueDate } : {}), ...(method === 'PIX' && expiresIn ? { expiresIn } : {}) },
     });
@@ -503,6 +565,11 @@ a{display:inline-block;background:#B4532A;color:#fff;text-decoration:none;font-w
     if (!b.ok) return err(c, 400, b.error);
     if (b.data.boleto && b.data.amount < BOLETO_MIN_CENTS) return err(c, 400, `${BOLETO_MIN_MESSAGE}. Para valores menores, crie o link só com Pix.`);
     const s = sess(c);
+    if (s.mode === 'live') {
+      if (b.data.boleto) return err(c, 400, 'Boleto real pelo painel ainda não está disponível. Crie o link só com Pix.');
+      if (b.data.amount < LIVE_PIX_MIN_CENTS) return err(c, 400, `${LIVE_PIX_MIN_MESSAGE}.`);
+      if (!d.pixRouter?.allowed(s.merchantId)) return err(c, 400, 'Pix real pelo painel ainda não está liberado para esta loja.');
+    }
     const p = await call(s, 'POST', '/v2/products/create', { externalId: `app_${rand(16)}`, name: b.data.name, price: b.data.amount });
     if (p.error) return relay(c, p);
     const l = await call(s, 'POST', '/v2/payment-links/create', { items: [{ id: (p.data as any).id, quantity: 1 }], methods: b.data.boleto ? ['PIX', 'BOLETO'] : ['PIX'] });
