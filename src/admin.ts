@@ -17,11 +17,13 @@ export function adminRoutes(store: Store, adminToken: string) {
     await next();
   });
 
-  const issue = async (merchantId: string, mode: Mode, permissions: string[] | null = null) => {
+  const issueWithId = async (merchantId: string, mode: Mode, permissions: string[] | null = null) => {
     const key = generateApiKey(mode);
-    await store.createApiKey({ id: newId('key'), merchantId, mode, hash: hashKey(key), prefix: key.slice(0, 12), permissions });
-    return key;
+    const id = newId('key');
+    await store.createApiKey({ id, merchantId, mode, hash: hashKey(key), prefix: key.slice(0, 12), permissions });
+    return { key, id };
   };
+  const issue = async (merchantId: string, mode: Mode, permissions: string[] | null = null) => (await issueWithId(merchantId, mode, permissions)).key;
 
   // Lista as permissões que uma chave pode receber
   app.get('/permissions', c => c.json({ data: PERMISSIONS, error: null }));
@@ -39,17 +41,22 @@ export function adminRoutes(store: Store, adminToken: string) {
     return c.json({ data: { merchantId, name: b.data.name, feeTier: b.data.feeTier, apiKeys: keys, warning: 'Guarde as chaves agora: elas não serão exibidas de novo.' }, error: null }, 201);
   });
 
-  // Renomeia lojista e/ou troca a faixa de taxa: { "name"?: "...", "feeTier"?: "platform" | "developer" | "owner" }
+  // Renomeia lojista, troca a faixa de taxa e/ou aprova para produção:
+  // { "name"?: "...", "feeTier"?: "platform" | "developer" | "owner", "liveApproved"?: true | false }
   // 'owner' = loja do dono da Vertal (Pix R$ 0,00; boleto e cartão = plataforma).
+  // liveApproved: true libera a loja para criar chaves sp_live_ no app (/app → Integração). false tira a liberação
+  // (as chaves sp_live_ já criadas continuam valendo até serem revogadas).
   app.patch('/merchants/:id', async c => {
-    const b = z.object({ name: z.string().min(2).max(120).optional(), feeTier: z.enum(['platform', 'developer', 'owner']).optional() })
-      .refine(v => v.name !== undefined || v.feeTier !== undefined).safeParse(await c.req.json().catch(() => ({})));
-    if (!b.success) return c.json({ data: null, error: 'Envie { "name": "..." } e/ou { "feeTier": "platform" | "developer" | "owner" }' }, 400);
+    const b = z.object({ name: z.string().min(2).max(120).optional(), feeTier: z.enum(['platform', 'developer', 'owner']).optional(), liveApproved: z.boolean().optional() })
+      .refine(v => v.name !== undefined || v.feeTier !== undefined || v.liveApproved !== undefined).safeParse(await c.req.json().catch(() => ({})));
+    if (!b.success) return c.json({ data: null, error: 'Envie { "name": "..." }, { "feeTier": "platform" | "developer" | "owner" } e/ou { "liveApproved": true | false }' }, 400);
     const m = await store.getMerchant(c.req.param('id'));
     if (!m) return c.json({ data: null, error: 'Lojista não encontrado' }, 404);
     if (b.data.name !== undefined) await store.updateMerchantName(m.id, b.data.name);
     if (b.data.feeTier !== undefined) await store.updateMerchantFeeTier(m.id, b.data.feeTier);
-    return c.json({ data: { merchantId: m.id, name: b.data.name ?? m.name, feeTier: b.data.feeTier ?? tierOrDefault(m.feeTier) }, error: null });
+    if (b.data.liveApproved !== undefined) await store.setMerchantLiveApproved(m.id, b.data.liveApproved);
+    const after = await store.getMerchant(m.id);
+    return c.json({ data: { merchantId: m.id, name: after?.name ?? m.name, feeTier: tierOrDefault(after?.feeTier), liveApproved: !!after?.liveApprovedAt }, error: null });
   });
 
   // Procura a loja pelo e-mail de login do app (só dados públicos: nunca chaves, senha ou segredos).
@@ -63,7 +70,7 @@ export function adminRoutes(store: Store, adminToken: string) {
     const keys = (await store.listApiKeys(m.id)).filter(k => !k.revokedAt);
     const ids = await store.listIdentities(u.id);
     return c.json({ data: [{
-      merchantId: m.id, name: m.name, feeTier: tierOrDefault(m.feeTier), whiteLabel: !!m.brand?.whiteLabel,
+      merchantId: m.id, name: m.name, feeTier: tierOrDefault(m.feeTier), whiteLabel: !!m.brand?.whiteLabel, liveApproved: !!m.liveApprovedAt,
       user: { id: u.id, email: u.email, hasPassword: !!u.passwordHash, hasTaxId: !!u.taxId, createdAt: u.createdAt, lastLoginAt: u.lastLoginAt },
       logins: ids.map(i => ({ provider: i.provider, email: i.email })),
       activeKeys: { test: keys.filter(k => k.mode === 'test').length, live: keys.filter(k => k.mode === 'live').length },
@@ -83,7 +90,15 @@ export function adminRoutes(store: Store, adminToken: string) {
       return c.json({ data: null, error: (e as Error).message }, 400);
     }
     if (permissions && !permissions.length) return c.json({ data: null, error: 'Informe ao menos uma permissão' }, 400);
-    return c.json({ data: { merchantId: m.id, mode, permissions: permissions ?? 'ALL', apiKey: await issue(m.id, mode, permissions) }, error: null }, 201);
+    const k = await issueWithId(m.id, mode, permissions);
+    return c.json({ data: { merchantId: m.id, mode, permissions: permissions ?? 'ALL', apiKey: k.key, keyId: k.id }, error: null }, 201);
+  });
+
+  // Revoga uma chave do lojista (a chave para de funcionar na hora).
+  app.post('/merchants/:id/keys/:keyId/revoke', async c => {
+    const done = await store.revokeApiKey(c.req.param('id'), c.req.param('keyId'));
+    if (!done) return c.json({ data: null, error: 'Chave não encontrada ou já revogada' }, 404);
+    return c.json({ data: { revoked: true }, error: null });
   });
 
   return app;

@@ -387,7 +387,7 @@ a{display:inline-block;background:#B4532A;color:#fff;text-decoration:none;font-w
     const ids = await store.listIdentities(u.id);
     return okj(c, {
       csrf: s.csrf, mode: s.mode,
-      merchant: { id: m.id, name: m.name, taxId: u.taxId, liveEnabled: false, feeTier: tierOrDefault(m.feeTier), pixFee: feeFor('pix', tierOrDefault(m.feeTier)) },
+      merchant: { id: m.id, name: m.name, taxId: u.taxId, liveEnabled: !!m.liveApprovedAt, feeTier: tierOrDefault(m.feeTier), pixFee: feeFor('pix', tierOrDefault(m.feeTier)) },
       user: {
         id: u.id, email: u.email, createdAt: u.createdAt.toISOString(), hasPassword: !!u.passwordHash,
         logins: ids.map(i => ({ provider: i.provider, email: i.email, createdAt: i.createdAt.toISOString() })),
@@ -511,7 +511,7 @@ a{display:inline-block;background:#B4532A;color:#fff;text-decoration:none;font-w
     return okj(c, { id: v.id, url: v.url, amount: v.amount, status: v.status, methods: v.methods, createdAt: v.createdAt, name: b.data.name }, 201);
   });
 
-  // ---------- Chaves de API (teste: self-service; produção: só após aprovação) ----------
+  // ---------- Chaves de API (teste: self-service; produção: self-service só depois da aprovação do admin) ----------
   const keyView = (k: Awaited<ReturnType<Store['listApiKeys']>>[number]) => ({
     id: k.id, mode: k.mode, prefix: k.prefix, label: k.label, fullAccess: k.permissions == null,
     createdAt: k.createdAt.toISOString(), lastUsedAt: k.lastUsedAt?.toISOString() ?? null, revokedAt: k.revokedAt?.toISOString() ?? null,
@@ -524,11 +524,12 @@ a{display:inline-block;background:#B4532A;color:#fff;text-decoration:none;font-w
     if (b.data.mode === 'live') {
       const u = await store.getUser(s.userId);
       if (!u?.taxId) return err(c, 403, 'Informe o CPF ou CNPJ em Conta antes de pedir chaves de produção.');
-      return err(c, 403, 'Chaves de produção são liberadas após a aprovação da conta.');
+      const m = await store.getMerchant(s.merchantId);
+      if (!m?.liveApprovedAt) return err(c, 403, 'Chaves de produção são liberadas após a aprovação da conta.');
     }
     const active = (await store.listApiKeys(s.merchantId)).filter(k => !k.revokedAt).length;
     if (active >= MAX_ACTIVE_KEYS) return err(c, 400, `Limite de ${MAX_ACTIVE_KEYS} chaves ativas. Revogue uma antes de criar outra.`);
-    const mode: Mode = 'test';
+    const mode: Mode = b.data.mode;
     const key = generateApiKey(mode);
     const id = newId('key');
     await store.createApiKey({ id, merchantId: s.merchantId, mode, hash: hashKey(key), prefix: key.slice(0, 12), permissions: null, label: b.data.label || null });

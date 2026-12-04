@@ -217,7 +217,8 @@ export class PgRepo<T extends { id: string }> implements Repo<T> {
 /** feeTier: faixa de taxa (src/fees.ts). Ausente = 'platform' (taxa cheia).
  * Marca branca: o pagador vê só name/logoUrl do lojista nas páginas /pay/* (sem a marca da plataforma). */
 export interface MerchantBrand { whiteLabel: boolean; name: string | null; logoUrl: string | null }
-export interface Merchant { id: string; name: string; webhookUrl: string | null; webhookSecret: string | null; brand?: MerchantBrand; feeTier?: FeeTier }
+/** liveApprovedAt: quando o admin aprovou a loja para produção (chaves sp_live_ pelo app). null/ausente = só teste. */
+export interface Merchant { id: string; name: string; webhookUrl: string | null; webhookSecret: string | null; brand?: MerchantBrand; feeTier?: FeeTier; liveApprovedAt?: Date | null }
 /** permissions: null = todas (chaves antigas) */
 export interface ApiKeyRecord { id: string; merchantId: string; mode: Mode; permissions?: string[] | null }
 /** Chave como aparece no app do lojista (nunca a chave em si: só o prefixo) */
@@ -280,6 +281,8 @@ export interface Store {
   updateMerchantWebhook(id: string, url: string | null, secret: string): Promise<void>;
   updateMerchantName(id: string, name: string): Promise<void>;
   updateMerchantFeeTier(id: string, tier: FeeTier): Promise<void>;
+  /** aprova (true) ou tira a aprovação (false) da loja para produção */
+  setMerchantLiveApproved(id: string, approved: boolean): Promise<void>;
   updateMerchantBrand(id: string, brand: MerchantBrand): Promise<void>;
   createCharge(c: Charge): Promise<void>;
   getCharge(id: string, merchantId: string): Promise<Charge | null>;
@@ -395,6 +398,7 @@ export class MemoryStore implements Store {
   }
   async updateMerchantName(id: string, name: string) { const m = this.merchants.get(id); if (m) m.name = name; }
   async updateMerchantFeeTier(id: string, tier: FeeTier) { const m = this.merchants.get(id); if (m) m.feeTier = tier; }
+  async setMerchantLiveApproved(id: string, approved: boolean) { const m = this.merchants.get(id); if (m) m.liveApprovedAt = approved ? (m.liveApprovedAt ?? new Date()) : null; }
   async updateMerchantBrand(id: string, brand: MerchantBrand) { const m = this.merchants.get(id); if (m) m.brand = { ...brand }; }
   async createCharge(c: Charge) { this.charges.set(c.id, structuredClone({ origin: 'v1' as const, discount: 0, updatedAt: c.createdAt, ...c })); }
   async getCharge(id: string, merchantId: string) {
@@ -585,7 +589,7 @@ export class PgStore implements Store {
   }
   async getMerchant(id: string) {
     const [r] = await this.sql`select * from sp_merchants where id = ${id}`;
-    return r ? { id: r.id, name: r.name, webhookUrl: r.webhook_url, webhookSecret: r.webhook_secret, brand: { whiteLabel: !!r.white_label, name: r.brand_name ?? null, logoUrl: r.brand_logo_url ?? null }, feeTier: tierOrDefault(r.fee_tier) } : null;
+    return r ? { id: r.id, name: r.name, webhookUrl: r.webhook_url, webhookSecret: r.webhook_secret, brand: { whiteLabel: !!r.white_label, name: r.brand_name ?? null, logoUrl: r.brand_logo_url ?? null }, feeTier: tierOrDefault(r.fee_tier), liveApprovedAt: r.live_approved_at ? new Date(r.live_approved_at) : null } : null;
   }
   async updateMerchantWebhook(id: string, url: string | null, secret: string) {
     await this.sql`update sp_merchants set webhook_url = ${url}, webhook_secret = ${secret} where id = ${id}`;
@@ -595,6 +599,10 @@ export class PgStore implements Store {
   }
   async updateMerchantFeeTier(id: string, tier: FeeTier) {
     await this.sql`update sp_merchants set fee_tier = ${tier} where id = ${id}`;
+  }
+  async setMerchantLiveApproved(id: string, approved: boolean) {
+    if (approved) await this.sql`update sp_merchants set live_approved_at = coalesce(live_approved_at, now()) where id = ${id}`;
+    else await this.sql`update sp_merchants set live_approved_at = null where id = ${id}`;
   }
   async updateMerchantBrand(id: string, brand: MerchantBrand) {
     await this.sql`update sp_merchants set white_label = ${brand.whiteLabel}, brand_name = ${brand.name}, brand_logo_url = ${brand.logoUrl} where id = ${id}`;
