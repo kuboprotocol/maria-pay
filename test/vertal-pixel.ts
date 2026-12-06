@@ -118,3 +118,24 @@ console.log('vertal-pixel: ok');
   assert.match(await priv.text(), /vertal_consent/);
   console.log('ok consentimento');
 }
+
+// ---------- landing e docs: banner + pixel só depois de Aceitar, sem chamar /app/api/me ----------
+{
+  for (const path of ['/', '/docs']) {
+    const r = await app.request(path, { headers: { Accept: 'text/html' } });
+    assert.equal(r.status, 200);
+    const h = await r.text();
+    assert.match(h, /VertalConsentLib/, `${path}: banner`);
+    assert.ok(h.indexOf('onConsentGranted') < h.indexOf('createElement("script")'), `${path}: vertal.js só depois de Aceitar`);
+    assert.ok(!h.includes('/app/api/me'), `${path}: sem identify`);
+    assert.ok(h.indexOf('VertalConsentLib') < h.lastIndexOf('</body>'), `${path}: antes do </body>`);
+  }
+  const home = await (await app.request('/', { headers: { Accept: 'text/html' } })).text();
+  assert.match(home, /href="\/app\/privacidade"/);
+  const off = createApp(new MemoryStore(), { rateLimitPerSecond: 1_000_000, allowInsecureWebhooks: true, pixel: createPixel({} as NodeJS.ProcessEnv) });
+  const offHome = await (await off.request('/', { headers: { Accept: 'text/html' } })).text();
+  assert.ok(!offHome.includes('VertalConsentLib'), 'desligado: nada');
+  const json = await app.request('/');
+  assert.equal((await json.json() as any).name, 'Dona Maria Pay', 'API JSON intacta');
+  console.log('ok landing/docs');
+}

@@ -276,8 +276,14 @@ export function createApp(baseStore: Store, opts: AppOptions = {}) {
   });
 
   // ---------- Públicas ----------
+  // Banner de cookies + pixel (só depois de "Aceitar") na landing e nos docs; checkout do pagador fica sem.
+  const withPublicPixel = (html: string) => {
+    if (!pixel.on) return html;
+    const i = html.lastIndexOf('</body>');
+    return i < 0 ? html : html.slice(0, i) + pixel.snippet({ identify: false }) + html.slice(i);
+  };
   app.get('/', c => {
-    if ((c.req.header('Accept') ?? '').includes('text/html')) return c.html(homePage(baseUrl(), { pix: brl(FEES.pix), boleto: brl(FEES.boleto) }));
+    if ((c.req.header('Accept') ?? '').includes('text/html')) return c.html(withPublicPixel(homePage(baseUrl(), { pix: brl(FEES.pix), boleto: brl(FEES.boleto) })));
     return c.json({ name: 'Dona Maria Pay', version: '1.5.0', docs: `${baseUrl()}/docs` });
   });
   app.get('/manifest.webmanifest', c => c.json(manifest(), 200, { 'Content-Type': 'application/manifest+json' }));
@@ -289,7 +295,7 @@ export function createApp(baseStore: Store, opts: AppOptions = {}) {
   }
   app.get('/health', c => c.json({ ok: true }));
   app.get('/fees', c => c.json(ok(feeTable())));
-  app.get('/docs', c => c.html(docsPage(baseUrl() || new URL(c.req.url).origin)));
+  app.get('/docs', c => c.html(withPublicPixel(docsPage(baseUrl() || new URL(c.req.url).origin))));
 
   app.get('/pay/:id', async c => {
     const id = c.req.param('id');

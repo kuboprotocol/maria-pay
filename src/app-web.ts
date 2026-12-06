@@ -645,11 +645,11 @@ function translate(msg: string): string {
 }
 
 const PRIVACY_HTML = `<!doctype html><html lang="pt-BR"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Privacidade · Maria Pay</title><style>body{margin:0;font:15px/1.6 -apple-system,BlinkMacSystemFont,"Helvetica Neue",Arial,sans-serif;color:#1d1d1f;background:#fbfbfd}
+<title>Privacidade · Dona Maria Pay</title><style>body{margin:0;font:15px/1.6 -apple-system,BlinkMacSystemFont,"Helvetica Neue",Arial,sans-serif;color:#1d1d1f;background:#fbfbfd}
 main{max-width:640px;margin:0 auto;padding:48px 24px}h1{font-size:28px;margin:0 0 24px}h2{font-size:17px;margin:32px 0 8px}a,button{color:inherit}
 button{background:none;border:0;padding:0;font:inherit;text-decoration:underline;cursor:pointer}@media (prefers-color-scheme:dark){body{background:#000;color:#f5f5f7}}</style></head>
 <body><main><h1>Privacidade</h1>
-<p>A Maria Pay é o sistema de pagamentos da Vertal Company (Laercio Borges, MEI, CNPJ 65.822.139/0001-66), São Paulo, Brasil. Usamos os dados da sua conta (e-mail, nome da loja) e das cobranças para operar o serviço. Não vendemos seus dados.</p>
+<p>A Dona Maria Pay é o sistema de pagamentos da Vertal Company (Laercio Borges, MEI, CNPJ 65.822.139/0001-66), São Paulo, Brasil. Usamos os dados da sua conta (e-mail, nome da loja) e das cobranças para operar o serviço. Não vendemos seus dados.</p>
 <h2>Medição de uso e cookie</h2>
 <p>Se você tocar em “Aceitar” no aviso de cookies, carregamos o pixel de medição da Vertal (vertal.js) para contar visitas e etapas como cadastro e entrada. Ele recebe o nome do evento, um identificador da loja em hash (sha256) e o IP truncado; nunca CPF/CNPJ, dados de pagadores, cartão ou chaves de API. O “Aceitar” fica no cookie <code>vertal_consent</code> por 12 meses, renovado a cada visita. Se você recusar, nada é carregado e perguntamos de novo na próxima visita; com o sinal Global Privacy Control do navegador, também nada é carregado.
 <button type="button" onclick="window.VertalConsent&&window.VertalConsent.open()">Alterar preferências de cookies</button></p>

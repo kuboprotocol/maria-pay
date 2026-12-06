@@ -58,7 +58,8 @@ export interface Pixel {
   /** Mesmo, mas devolve a promessa (testes). */
   send(name: PixelEvent, i: PixelInput): Promise<boolean>;
   /** <script> do vertal.js para o /app (vazio quando desligado). */
-  snippet(): string;
+  /** identify=false: páginas públicas sem sessão (landing, docs) não chamam /app/api/me. */
+  snippet(opts?: { identify?: boolean }): string;
 }
 
 const APP_ID = /^[a-z0-9][a-z0-9._-]{1,63}$/;
@@ -121,8 +122,9 @@ export function createPixel(env: NodeJS.ProcessEnv = process.env, f: typeof fetc
     externalId: (merchantId) => sha(`${appId}:${merchantId}`),
     send,
     track: (name, i) => { if (on) void send(name, i).catch(() => {}); },
-    snippet: () => {
+    snippet: (opts = {}) => {
       if (!on) return '';
+      const identify = opts.identify !== false;
       const s = JSON.stringify(src).replace(/</g, '\\u003c');
       const a = JSON.stringify(appId);
       // Mesmo snippet do docs/VERTAL-JS.md do gateway do pixel. PageView a cada troca de tela (hash);
@@ -135,7 +137,7 @@ export function createPixel(env: NodeJS.ProcessEnv = process.env, f: typeof fetc
 V.init=s("init");V.track=s("track");V.trackCustom=s("trackCustom");V.identify=s("identify");V.consent={revoke:s("consent.revoke"),grant:function(){var p=s("consent.grant")();if(!l){l=true;var e=d.createElement("script");e.async=true;e.src=src;d.head.appendChild(e)}return p}};
 V.init({appId:${a},version:"v1",pixel:true});V.consent.grant();
 var first=true;function pv(){V.track("PageView")}
-fetch("/app/api/me",{credentials:"same-origin"}).then(function(r){return r.ok?r.json():null}).then(function(j){var x=j&&j.data&&j.data.vertal&&j.data.vertal.external_id;if(x)V.identify(x)}).catch(function(){}).then(function(){first=false;pv()});
+${identify ? 'fetch("/app/api/me",{credentials:"same-origin"}).then(function(r){return r.ok?r.json():null}).then(function(j){var x=j&&j.data&&j.data.vertal&&j.data.vertal.external_id;if(x)V.identify(x)}).catch(function(){}).then(function(){first=false;pv()});' : 'first=false;pv();'}
 w.addEventListener("hashchange",function(){if(!first)pv()});
 })(window,document,${s});
 })})(window.VertalConsentLib,${priv});</script>`;
