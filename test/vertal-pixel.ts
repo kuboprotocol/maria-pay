@@ -1,4 +1,4 @@
-// Pixel do Vertal DePIN (vertal.js) na Dona Maria Pay: desligado por padrão; ligado manda só eventos sem dado pessoal.
+// Pixel da Vertal (vertal.js) na Dona Maria Pay: desligado por padrão; ligado manda só eventos sem dado pessoal.
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { createApp } from '../src/app.js';
@@ -8,7 +8,7 @@ import { createPixel, payload } from '../src/vertal-pixel.js';
 const sha = (v: string) => createHash('sha256').update(v).digest('hex');
 const ON = {
   VERTAL_PIXEL_ENABLED: 'true',
-  VERTAL_JS_SRC: 'https://vertal-depin-gateway-production.up.railway.app/sdk/v1/vertal.js',
+  VERTAL_JS_SRC: 'https://gateway.example/sdk/v1/vertal.js',
   VERTAL_PIXEL_LEGAL_BASIS: 'termos-2026-12',
   VERTAL_PIXEL_SERVER_TOKEN: 'tok-0123456789abcdefghijklmnop',
 } as unknown as NodeJS.ProcessEnv;
@@ -29,7 +29,7 @@ assert.deepEqual(payload('maria-pay', 'Purchase', { merchantId: 'mer_1', eventId
 // ---------- fluxo do app com pixel ligado ----------
 const sent: any[] = [];
 const fakeFetch = (async (url: string, init: RequestInit) => {
-  assert.equal(url, 'https://vertal-depin-gateway-production.up.railway.app/v1/pixel/server');
+  assert.equal(url, 'https://gateway.example/v1/pixel/server');
   assert.equal((init.headers as Record<string, string>).Authorization, 'Bearer tok-0123456789abcdefghijklmnop');
   sent.push(...JSON.parse(String(init.body)).data);
   return new Response('{}', { status: 200 });
