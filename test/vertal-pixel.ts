@@ -1,4 +1,4 @@
-// Pixel do Vertal DePIN (vertal.js) na Dona Maria Pay: desligado por padrão; ligado manda só eventos sem dado pessoal.
+// Pixel da Vertal (vertal.js) na Dona Maria Pay: desligado por padrão; ligado manda só eventos sem dado pessoal.
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { createApp } from '../src/app.js';
@@ -8,7 +8,7 @@ import { createPixel, payload } from '../src/vertal-pixel.js';
 const sha = (v: string) => createHash('sha256').update(v).digest('hex');
 const ON = {
   VERTAL_PIXEL_ENABLED: 'true',
-  VERTAL_JS_SRC: 'https://vertal-depin-gateway-production.up.railway.app/sdk/v1/vertal.js',
+  VERTAL_JS_SRC: 'https://gateway.example/sdk/v1/vertal.js',
   VERTAL_PIXEL_LEGAL_BASIS: 'termos-2026-12',
   VERTAL_PIXEL_SERVER_TOKEN: 'tok-0123456789abcdefghijklmnop',
 } as unknown as NodeJS.ProcessEnv;
@@ -29,7 +29,7 @@ assert.deepEqual(payload('maria-pay', 'Purchase', { merchantId: 'mer_1', eventId
 // ---------- fluxo do app com pixel ligado ----------
 const sent: any[] = [];
 const fakeFetch = (async (url: string, init: RequestInit) => {
-  assert.equal(url, 'https://vertal-depin-gateway-production.up.railway.app/v1/pixel/server');
+  assert.equal(url, 'https://gateway.example/v1/pixel/server');
   assert.equal((init.headers as Record<string, string>).Authorization, 'Bearer tok-0123456789abcdefghijklmnop');
   sent.push(...JSON.parse(String(init.body)).data);
   return new Response('{}', { status: 200 });
@@ -92,3 +92,50 @@ assert.ok(!offHtml.includes('vertal.js'));
 assert.equal(quiet.length, 0);
 
 console.log('vertal-pixel: ok');
+
+// ---------- consentimento por cookie (VERTAL_PIXEL_LEGAL_BASIS=consent) ----------
+{
+  const { consentFromHeaders } = await import('../src/vertal-pixel.js');
+  const C = { ...ON, VERTAL_PIXEL_LEGAL_BASIS: 'consent' } as unknown as NodeJS.ProcessEnv;
+  const got: any[] = [];
+  const f = (async (_u: string, init: RequestInit) => { got.push(init.body); return new Response('{}', { status: 200 }); }) as unknown as typeof fetch;
+  const p = createPixel(C, f);
+  assert.equal(p.consentRequired, true);
+  assert.equal(await p.send('Login', { merchantId: 'mer_1', eventId: 'l1' }), false, 'sem escolha não envia');
+  assert.equal(await p.send('Login', { merchantId: 'mer_1', eventId: 'l2', consent: false }), false);
+  assert.equal(await p.send('Login', { merchantId: 'mer_1', eventId: 'l3', consent: true }), true);
+  assert.equal(got.length, 1);
+  assert.equal(consentFromHeaders('a=1; vertal_consent=granted'), true);
+  assert.equal(consentFromHeaders('vertal_consent=denied'), false);
+  assert.equal(consentFromHeaders('vertal_consent=granted', '1'), false, 'GPC');
+  assert.equal(consentFromHeaders(undefined), false);
+  const sn = p.snippet();
+  assert.match(sn, /VertalConsentLib/);
+  assert.ok(sn.indexOf('onConsentGranted') < sn.indexOf('createElement("script")'), 'vertal.js só depois de Aceitar');
+  assert.match(sn, /\/app\/privacidade/);
+  const priv = await app.request('/app/privacidade');
+  assert.equal(priv.status, 200);
+  assert.match(await priv.text(), /vertal_consent/);
+  console.log('ok consentimento');
+}
+
+// ---------- landing e docs: banner + pixel só depois de Aceitar, sem chamar /app/api/me ----------
+{
+  for (const path of ['/', '/docs']) {
+    const r = await app.request(path, { headers: { Accept: 'text/html' } });
+    assert.equal(r.status, 200);
+    const h = await r.text();
+    assert.match(h, /VertalConsentLib/, `${path}: banner`);
+    assert.ok(h.indexOf('onConsentGranted') < h.indexOf('createElement("script")'), `${path}: vertal.js só depois de Aceitar`);
+    assert.ok(!h.includes('/app/api/me'), `${path}: sem identify`);
+    assert.ok(h.indexOf('VertalConsentLib') < h.lastIndexOf('</body>'), `${path}: antes do </body>`);
+  }
+  const home = await (await app.request('/', { headers: { Accept: 'text/html' } })).text();
+  assert.match(home, /href="\/app\/privacidade"/);
+  const off = createApp(new MemoryStore(), { rateLimitPerSecond: 1_000_000, allowInsecureWebhooks: true, pixel: createPixel({} as NodeJS.ProcessEnv) });
+  const offHome = await (await off.request('/', { headers: { Accept: 'text/html' } })).text();
+  assert.ok(!offHome.includes('VertalConsentLib'), 'desligado: nada');
+  const json = await app.request('/');
+  assert.equal((await json.json() as any).name, 'Dona Maria Pay', 'API JSON intacta');
+  console.log('ok landing/docs');
+}

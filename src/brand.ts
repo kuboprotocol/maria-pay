@@ -84,6 +84,6 @@ ${brandHead({ title: 'Dona Maria Pay · Pix e boleto por API', description: 'Rec
   <p>Crie a cobrança, envie o link e receba o aviso quando o pagamento entrar. Taxa só quando o pagamento é confirmado.</p>
   <div class="fees"><div class="fee"><small>Pix</small><b>${fees.pix}</b></div><div class="fee"><small>Boleto</small><b>${fees.boleto}</b></div></div>
   <div class="cta"><a class="p" href="/docs">Ver documentação</a><a class="s" href="/docs#inicio">Começar em 3 linhas</a></div>
-  <footer>Dona Maria Pay · ${BRAND.company}</footer>
+  <footer>Dona Maria Pay · ${BRAND.company} · <a href="/app/privacidade" style="color:inherit">Privacidade</a></footer>
 </body></html>`;
 }

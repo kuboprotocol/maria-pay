@@ -9,7 +9,7 @@ import { z } from 'zod';
 import {
   APP_SESSION, SESSION_COOKIE, SESSION_TTL_MS, attemptLimiter, dummyVerify, hashPassword, newSessionToken, sameToken, sessionId, verifyPassword,
 } from './auth.js';
-import type { Pixel } from './vertal-pixel.js';
+import { consentFromHeaders, type Pixel } from './vertal-pixel.js';
 import { appCss, appHtml, appIcon, appIconNames, appJs, appManifest, serviceWorker } from './app-ui.js';
 import { generateApiKey, generateWebhookSecret, hashKey, newId, rand, type Mode } from './ids.js';
 import type { AppSession, MerchantUser, Store } from './store.js';
@@ -29,7 +29,7 @@ interface Deps {
   oauthProviders?: Partial<Record<ProviderId, OAuthProvider>>;
   /** fetch usado para falar com os provedores (os testes passam um falso) */
   oauthFetch?: typeof fetch;
-  /** pixel do Vertal DePIN (desligado por padrão) */
+  /** pixel da Vertal (desligado por padrão) */
   pixel?: Pixel;
   /** roteador Pix (InfinitePay + Woovi): Pix real criado pelo painel nas lojas aprovadas. null/ausente = painel só em teste */
   pixRouter?: PixRouter | null;
@@ -109,7 +109,7 @@ export function mountWebApp(app: Hono<any>, d: Deps) {
     };
     await store.createSession(s);
     // Pixel (desligado por padrão): Login (custom) ou CompleteRegistration; id do lojista só em sha256.
-    pixel?.track(kind === 'signup' ? 'CompleteRegistration' : 'Login', { merchantId, eventId: kind === 'signup' ? `signup_${pixel.externalId(merchantId).slice(0, 24)}` : `login_${rand(24)}` });
+    pixel?.track(kind === 'signup' ? 'CompleteRegistration' : 'Login', { merchantId, eventId: kind === 'signup' ? `signup_${pixel.externalId(merchantId).slice(0, 24)}` : `login_${rand(24)}`, consent: consentFromHeaders(c.req.header('cookie'), c.req.header('sec-gpc')) });
     setCookie(c, SESSION_COOKIE, token, { path: '/', httpOnly: true, secure: true, sameSite: 'Strict', maxAge: Math.floor(SESSION_TTL_MS / 1000) });
     return s;
   }
@@ -121,6 +121,7 @@ export function mountWebApp(app: Hono<any>, d: Deps) {
   const immutable = (c: Context) => (c.req.query('v') ? 'public, max-age=31536000, immutable' : 'no-cache');
   app.get('/app', c => c.html(withPixel(appHtml()), 200, { 'Cache-Control': 'no-store', 'X-Frame-Options': 'DENY', 'Referrer-Policy': 'same-origin' }));
   app.get('/app/', c => c.redirect('/app'));
+  app.get('/app/privacidade', c => c.html(withPixel(PRIVACY_HTML), 200, { 'Cache-Control': 'no-cache', 'Referrer-Policy': 'same-origin' }));
   app.get('/app/manifest.webmanifest', c => c.json(appManifest(), 200, { 'Content-Type': 'application/manifest+json' }));
   app.get('/app/app.css', c => c.body(appCss(), 200, { 'Content-Type': 'text/css; charset=utf-8', 'Cache-Control': immutable(c) }));
   app.get('/app/app.js', c => c.body(appJs(), 200, { 'Content-Type': 'text/javascript; charset=utf-8', 'Cache-Control': immutable(c) }));
@@ -347,7 +348,7 @@ a{display:inline-block;background:#B4532A;color:#fff;text-decoration:none;font-w
     const user: MerchantUser = { id: newId('usr'), merchantId, email: ident.email, passwordHash: null, taxId: null, createdAt: new Date(), lastLoginAt: new Date() };
     try { await store.createUser(user); }
     catch (e) { if ((e as any)?.code === '23505') return { error: 'email_em_uso' }; throw e; }
-    pixel?.track('CompleteRegistration', { merchantId, eventId: `signup_${pixel.externalId(merchantId).slice(0, 24)}`, contentType: 'oauth' });
+    pixel?.track('CompleteRegistration', { merchantId, eventId: `signup_${pixel.externalId(merchantId).slice(0, 24)}`, contentType: 'oauth', consent: consentFromHeaders(c.req.header('cookie'), c.req.header('sec-gpc')) });
     return link(user);
   }
 
@@ -410,7 +411,7 @@ a{display:inline-block;background:#B4532A;color:#fff;text-decoration:none;font-w
         logins: ids.map(i => ({ provider: i.provider, email: i.email, createdAt: i.createdAt.toISOString() })),
       },
       oauth: Object.keys(providers),
-      // Pixel do Vertal DePIN ligado: id do lojista só em sha256 (nunca o id puro)
+      // Pixel da Vertal ligado: id do lojista só em sha256 (nunca o id puro)
       ...(pixel?.on ? { vertal: { external_id: pixel.externalId(m.id) } } : {}),
     });
   });
@@ -642,3 +643,15 @@ function translate(msg: string): string {
   for (const [re, pt] of map) if (re.test(msg)) return pt;
   return msg;
 }
+
+const PRIVACY_HTML = `<!doctype html><html lang="pt-BR"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Privacidade · Dona Maria Pay</title><style>body{margin:0;font:15px/1.6 -apple-system,BlinkMacSystemFont,"Helvetica Neue",Arial,sans-serif;color:#1d1d1f;background:#fbfbfd}
+main{max-width:640px;margin:0 auto;padding:48px 24px}h1{font-size:28px;margin:0 0 24px}h2{font-size:17px;margin:32px 0 8px}a,button{color:inherit}
+button{background:none;border:0;padding:0;font:inherit;text-decoration:underline;cursor:pointer}@media (prefers-color-scheme:dark){body{background:#000;color:#f5f5f7}}</style></head>
+<body><main><h1>Privacidade</h1>
+<p>A Dona Maria Pay é o sistema de pagamentos da Vertal Company (Laercio Borges, MEI, CNPJ 65.822.139/0001-66), São Paulo, Brasil. Usamos os dados da sua conta (e-mail, nome da loja) e das cobranças para operar o serviço. Não vendemos seus dados.</p>
+<h2>Medição de uso e cookie</h2>
+<p>Se você tocar em “Aceitar” no aviso de cookies, carregamos o pixel de medição da Vertal (vertal.js) para contar visitas e etapas como cadastro e entrada. Ele recebe o nome do evento, um identificador da loja em hash (sha256) e o IP truncado; nunca CPF/CNPJ, dados de pagadores, cartão ou chaves de API. O “Aceitar” fica no cookie <code>vertal_consent</code> por 12 meses, renovado a cada visita. Se você recusar, nada é carregado e perguntamos de novo na próxima visita; com o sinal Global Privacy Control do navegador, também nada é carregado.
+<button type="button" onclick="window.VertalConsent&&window.VertalConsent.open()">Alterar preferências de cookies</button></p>
+<p>Dúvidas ou pedidos sobre seus dados: contato@vertal.dev.</p>
+<p><a href="/app">Voltar</a></p></main></body></html>`;
