@@ -129,6 +129,7 @@ export function createPixel(env: NodeJS.ProcessEnv = process.env, f: typeof fetc
       const a = JSON.stringify(appId);
       // Mesmo snippet do docs/VERTAL-JS.md do gateway do pixel. PageView a cada troca de tela (hash);
       // o id do lojista vem do /app/api/me já em sha256 (campo vertal.external_id).
+      // pv/identify usam w.Vertal (o vertal.js troca o stub e esvazia a fila uma vez só; chamada tardia no stub se perdia).
       const lib = consentLib();
       if (!lib) return '';
       const priv = JSON.stringify(PRIVACY_PATH);
@@ -136,8 +137,8 @@ export function createPixel(env: NodeJS.ProcessEnv = process.env, f: typeof fetc
 (function(w,d,src){if(w.Vertal)return;var V=w.Vertal={q:[]},l=false;function s(p){return function(){var a=arguments;return new Promise(function(r,j){V.q.push([p,a,r,j])})}}
 V.init=s("init");V.track=s("track");V.trackCustom=s("trackCustom");V.identify=s("identify");V.consent={revoke:s("consent.revoke"),grant:function(){var p=s("consent.grant")();if(!l){l=true;var e=d.createElement("script");e.async=true;e.src=src;d.head.appendChild(e)}return p}};
 V.init({appId:${a},version:"v1",pixel:true});V.consent.grant();
-var first=true;function pv(){V.track("PageView")}
-${identify ? 'fetch("/app/api/me",{credentials:"same-origin"}).then(function(r){return r.ok?r.json():null}).then(function(j){var x=j&&j.data&&j.data.vertal&&j.data.vertal.external_id;if(x)V.identify(x)}).catch(function(){}).then(function(){first=false;pv()});' : 'first=false;pv();'}
+var first=true;function pv(){(w.Vertal||V).track("PageView")}
+${identify ? 'fetch("/app/api/me",{credentials:"same-origin"}).then(function(r){return r.ok?r.json():null}).then(function(j){var x=j&&j.data&&j.data.vertal&&j.data.vertal.external_id;if(x)(w.Vertal||V).identify(x)}).catch(function(){}).then(function(){first=false;pv()});' : 'first=false;pv();'}
 w.addEventListener("hashchange",function(){if(!first)pv()});
 })(window,document,${s});
 })})(window.VertalConsentLib,${priv});</script>`;
