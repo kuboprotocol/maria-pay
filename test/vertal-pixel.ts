@@ -139,3 +139,12 @@ console.log('vertal-pixel: ok');
   assert.equal((await json.json() as any).name, 'Dona Maria Pay', 'API JSON intacta');
   console.log('ok landing/docs');
 }
+
+// ---------- chamadas depois do vertal.js carregar vão para o objeto vivo (w.Vertal), não para o stub ----------
+{
+  const sn = createPixel(ON).snippet();
+  assert.match(sn, /\(w\.Vertal\|\|V\)\.track\("PageView"\)/);
+  assert.match(sn, /\(w\.Vertal\|\|V\)\.identify\(x\)/);
+  assert.ok(!/[^.(|]V\.track\("PageView"\)/.test(sn));
+  console.log('ok objeto vivo');
+}
