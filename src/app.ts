@@ -55,7 +55,7 @@ export interface AppOptions {
   oauthProviders?: Partial<Record<ProviderId, OAuthProvider>>;
   /** fetch para os provedores de login (os testes passam um falso) */
   oauthFetch?: typeof fetch;
-  /** pixel do Vertal DePIN (padrão: do ambiente, desligado; os testes passam um com fetch falso) */
+  /** pixel da Vertal (padrão: do ambiente, desligado; os testes passam um com fetch falso) */
   pixel?: Pixel;
   /**
    * Roteador Pix InfinitePay + Woovi. Padrão: montado do ambiente só com PIX_ROUTER_ENABLED=true (e a chave de
@@ -70,7 +70,7 @@ export interface AppOptions {
 
 export function createApp(baseStore: Store, opts: AppOptions = {}) {
   const allowInsecureWebhooks = opts.allowInsecureWebhooks ?? config.allowInsecureWebhooks;
-  // Pixel do Vertal DePIN (desligado por padrão): cobrança criada (v1 e v2) vira InitiateCheckout, do lado do servidor.
+  // Pixel da Vertal (desligado por padrão): cobrança criada (v1 e v2) vira InitiateCheckout, do lado do servidor.
   const pixel = opts.pixel ?? createPixel();
   const store: Store = pixel.on
     ? new Proxy(baseStore, {

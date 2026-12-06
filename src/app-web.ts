@@ -29,7 +29,7 @@ interface Deps {
   oauthProviders?: Partial<Record<ProviderId, OAuthProvider>>;
   /** fetch usado para falar com os provedores (os testes passam um falso) */
   oauthFetch?: typeof fetch;
-  /** pixel do Vertal DePIN (desligado por padrão) */
+  /** pixel da Vertal (desligado por padrão) */
   pixel?: Pixel;
   /** roteador Pix (InfinitePay + Woovi): Pix real criado pelo painel nas lojas aprovadas. null/ausente = painel só em teste */
   pixRouter?: PixRouter | null;
@@ -410,7 +410,7 @@ a{display:inline-block;background:#B4532A;color:#fff;text-decoration:none;font-w
         logins: ids.map(i => ({ provider: i.provider, email: i.email, createdAt: i.createdAt.toISOString() })),
       },
       oauth: Object.keys(providers),
-      // Pixel do Vertal DePIN ligado: id do lojista só em sha256 (nunca o id puro)
+      // Pixel da Vertal ligado: id do lojista só em sha256 (nunca o id puro)
       ...(pixel?.on ? { vertal: { external_id: pixel.externalId(m.id) } } : {}),
     });
   });

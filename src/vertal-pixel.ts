@@ -1,4 +1,4 @@
-// Vertal DePIN — pixel do vertal.js na Dona Maria Pay (padrão Meta Pixel / TikTok Pixel + envio do servidor no
+// Pixel da Vertal (vertal.js) na Dona Maria Pay (padrão Meta Pixel / TikTok Pixel + envio do servidor no
 // estilo Conversions API). DESLIGADO por padrão. Só liga com as três coisas:
 //   VERTAL_PIXEL_ENABLED=true
 //   VERTAL_JS_SRC=https://<gateway>/sdk/v1/vertal.js
@@ -97,7 +97,7 @@ export function createPixel(env: NodeJS.ProcessEnv = process.env, f: typeof fetc
       if (!on) return '';
       const s = JSON.stringify(src).replace(/</g, '\\u003c');
       const a = JSON.stringify(appId);
-      // Mesmo snippet do docs/VERTAL-JS.md do Vertal DePIN. PageView a cada troca de tela (hash);
+      // Mesmo snippet do docs/VERTAL-JS.md do gateway do pixel. PageView a cada troca de tela (hash);
       // o id do lojista vem do /app/api/me já em sha256 (campo vertal.external_id).
       return `<script>(function(w,d,src){if(w.Vertal)return;var V=w.Vertal={q:[]},l=false;function s(p){return function(){var a=arguments;return new Promise(function(r,j){V.q.push([p,a,r,j])})}}
 V.init=s("init");V.track=s("track");V.trackCustom=s("trackCustom");V.identify=s("identify");V.consent={revoke:s("consent.revoke"),grant:function(){var p=s("consent.grant")();if(!l){l=true;var e=d.createElement("script");e.async=true;e.src=src;d.head.appendChild(e)}return p}};
