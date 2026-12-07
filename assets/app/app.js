@@ -332,7 +332,7 @@
     if (typeof pix !== 'number' || typeof boleto !== 'number') return null;
     return (feesCache = { pix, boleto });
   }).catch(() => null);
-  const feeLine = f => `Taxa de ${brl((feesCache || f).pix)} por Pix pago e ${brl((feesCache || f).boleto)} por boleto pago. Sem pagamento, sem taxa.`;
+  const feeLine = f => me?.merchant?.plan?.active ? `${me.merchant.plan.percentFormatted || '0,45%'} do valor por venda paga (Plano R$ 50). Sem pagamento, sem taxa.` : `Taxa de ${brl((feesCache || f).pix)} por Pix pago e ${brl((feesCache || f).boleto)} por boleto pago. Sem pagamento, sem taxa.`;
 
   function newCharge() {
     const live = isLive();
@@ -627,6 +627,41 @@
   }
 
   // ---------- Conta ----------
+  // ---------- Plano R$ 50: mensalidade por Pix, 0,45% por venda enquanto vale ----------
+  const dayLong = iso => new Date(iso).toLocaleDateString('pt-BR', { ...TZ, day: '2-digit', month: 'long', year: 'numeric' });
+  function renderPlan(p) {
+    const el = $('#plan-card'); if (!el) return;
+    if (me && me.merchant) me.merchant.plan = { ...(me.merchant.plan || {}), active: p.active, expiresAt: p.expiresAt, percentFormatted: p.percentFormatted };
+    const price = brl(p.priceCents), pct = esc(p.percentFormatted);
+    const status = p.active
+      ? `<div class="login-row"><span><b>Ativo</b> até ${esc(dayLong(p.expiresAt))}</span><span class="pill">${p.daysLeft} ${p.daysLeft === 1 ? 'dia' : 'dias'}</span></div>
+         <p class="fine" style="margin:10px 0">Enquanto o plano vale, a taxa de cada venda é ${pct} do valor, em Pix, boleto ou cartão.</p>`
+      : `<p class="fine" style="margin-bottom:10px">Pague ${price} a cada ${p.periodDays} dias e a taxa de cada venda cai para <b>${pct}</b> do valor, em Pix, boleto ou cartão. Sem mensalidade, você continua no Padrão.</p>
+         ${p.expiresAt ? `<p class="fine" style="margin-bottom:10px">Seu plano venceu em ${esc(dayLong(p.expiresAt))}.</p>` : ''}`;
+    const pend = p.pendingCharge;
+    const pending = pend ? `<div class="note" style="margin:10px 0"><b>Pix de ${brl(pend.amount)} aguardando pagamento.</b> O plano liga assim que o Pix for pago.</div>
+      ${pend.brCode ? `<div class="copybox"><span class="mono">${esc(pend.brCode)}</span><button class="btn small" data-copy="${esc(pend.brCode)}" data-label="Código Pix copiado">${ICON.copy}Copiar</button></div>` : ''}
+      <div class="actions"><a class="btn primary" href="${esc(pend.paymentUrl)}" target="_blank" rel="noopener">Pagar ${brl(pend.amount)}</a><button class="btn" data-plan-check>Já paguei</button></div>` : '';
+    const cta = !p.available ? '<p class="fine">O plano ainda não está liberado. Fale com o suporte.</p>'
+      : p.ownerTier ? '<p class="fine">Sua loja já tem Pix sem taxa. O plano não muda nada para ela.</p>'
+      : pend ? '' : `<div class="actions"><button class="btn primary" data-plan-sub>${p.active ? `Renovar por mais ${p.periodDays} dias` : `Assinar Plano ${price.replace(',00', '')}`}</button></div>`;
+    el.innerHTML = status + pending + cta;
+    $$('[data-copy]', el).forEach(x => (x.onclick = () => copy(x.dataset.copy, x.dataset.label || 'Copiado')));
+    const sub = $('[data-plan-sub]', el);
+    if (sub) sub.onclick = async () => {
+      sub.disabled = true;
+      try { const r = await api('POST', '/plan/subscribe'); renderPlan(r.plan); toast(`Pix de ${brl(r.charge.amount)} gerado`); }
+      catch (x) { toast(x.message); sub.disabled = false; }
+    };
+    const chk = $('[data-plan-check]', el);
+    if (chk) chk.onclick = async () => {
+      chk.disabled = true;
+      try { const r = await api('GET', '/plan'); renderPlan(r); toast(r.pendingCharge ? 'Ainda não recebemos o pagamento' : r.active ? 'Plano ativo' : 'Pix expirado. Gere outro.'); }
+      catch (x) { toast(x.message); chk.disabled = false; }
+    };
+  }
+  const loadPlan = () => api('GET', '/plan').then(renderPlan).catch(() => { const el = $('#plan-card'); if (el) el.innerHTML = '<p class="fine">Não foi possível carregar o plano agora.</p>'; });
+
   function account() {
     const m = me.merchant, u = me.user;
     view().innerHTML = `
@@ -665,10 +700,12 @@
         <dt>Conta criada em</dt><dd>${new Date(u.createdAt).toLocaleDateString('pt-BR', TZ)}</dd>
         <dt>ID da loja</dt><dd class="mono">${esc(m.id)}</dd>
       </dl></div>
+      <h3 class="sec">Plano R$ 50</h3>
+      <div class="card" id="plan-card"><p class="fine">Carregando…</p></div>
       <h3 class="sec">Taxas</h3>
       <div class="card"><p class="fine" style="margin-bottom:10px">Sua faixa: <b>${m.feeTier === 'developer' ? 'Desenvolvedor (API key própria, 50% off na parte Vertal)' : m.feeTier === 'owner' ? 'Dono (Pix sem taxa)' : 'Plataforma (taxa cheia)'}</b></p>
         <dl class="kv" data-fees><dt>Pix</dt><dd>${brl(m.feeTier === 'developer' ? 25 : m.feeTier === 'owner' ? 0 : 49)} por pagamento</dd><dt>Boleto</dt><dd>${brl(m.feeTier === 'developer' ? 315 : 525)} por boleto pago</dd><dt>Cartão à vista</dt><dd>${m.feeTier === 'developer' ? '5,04%' : '5,88%'} por venda</dd></dl>
-        <p class="fine" style="margin-top:12px">Sem mensalidade. A taxa só é cobrada quando o pagamento entra. Entre parênteses: a outra faixa.</p></div>
+        <p class="fine" style="margin-top:12px">${m.plan && m.plan.active ? `Com o Plano R$ 50 ativo, vale ${esc(m.plan.percentFormatted || '0,45%')} por venda no lugar desta tabela.` : 'Padrão, sem mensalidade.'} A taxa só é cobrada quando o pagamento entra. Entre parênteses: a outra faixa.</p></div>
       <div class="actions"><a class="btn" href="/docs" target="_blank" rel="noopener">Documentação</a><button class="btn danger" data-logout>Sair</button></div>
       <p class="fine" style="text-align:center;margin-top:28px">Dona Maria Pay · VERTAL COMPANY</p>`;
     // Taxas sempre da API (/fees): Pix, boleto e cartão de 1x a 12x
@@ -685,6 +722,7 @@
         return `<dt>${label}</dt><dd><b>${esc(mine)}</b> ${how}${other ? ` <span class="muted">(${esc(other)})</span>` : ''}</dd>`;
       }).join('');
     }).catch(() => {});
+    loadPlan();
     if ($('#tax-form')) bindForm($('#tax-form'), async v => {
       const r = await api('POST', '/account', { taxId: v.taxId });
       me.merchant.taxId = r.taxId; toast('CPF ou CNPJ salvo'); account();

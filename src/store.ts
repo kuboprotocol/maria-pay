@@ -218,7 +218,10 @@ export class PgRepo<T extends { id: string }> implements Repo<T> {
  * Marca branca: o pagador vê só name/logoUrl do lojista nas páginas /pay/* (sem a marca da plataforma). */
 export interface MerchantBrand { whiteLabel: boolean; name: string | null; logoUrl: string | null }
 /** liveApprovedAt: quando o admin aprovou a loja para produção (chaves sp_live_ pelo app). null/ausente = só teste. */
-export interface Merchant { id: string; name: string; webhookUrl: string | null; webhookSecret: string | null; brand?: MerchantBrand; feeTier?: FeeTier; liveApprovedAt?: Date | null }
+/** planExpiresAt: até quando vale o Plano R$ 50 (src/plan.ts). null/ausente = sem plano. planChargeId: última cobrança do plano. */
+export interface Merchant { id: string; name: string; webhookUrl: string | null; webhookSecret: string | null; brand?: MerchantBrand; feeTier?: FeeTier; liveApprovedAt?: Date | null; planExpiresAt?: Date | null; planChargeId?: string | null }
+/** Mensalidade do Plano R$ 50 paga (sp_plan_payments). chargeId é único: o mesmo pagamento nunca conta duas vezes. */
+export interface PlanPayment { id: string; merchantId: string; chargeId: string; plan: string; amount: number; periodDays: number; startsAt: Date; expiresAt: Date; createdAt: Date }
 /** permissions: null = todas (chaves antigas) */
 export interface ApiKeyRecord { id: string; merchantId: string; mode: Mode; permissions?: string[] | null }
 /** Chave como aparece no app do lojista (nunca a chave em si: só o prefixo) */
@@ -284,6 +287,15 @@ export interface Store {
   /** aprova (true) ou tira a aprovação (false) da loja para produção */
   setMerchantLiveApproved(id: string, approved: boolean): Promise<void>;
   updateMerchantBrand(id: string, brand: MerchantBrand): Promise<void>;
+  // ---- Plano R$ 50 ----
+  /** guarda a última cobrança do plano gerada para a loja */
+  setMerchantPlanCharge(id: string, chargeId: string | null): Promise<void>;
+  /**
+   * Registra uma mensalidade paga e estende o plano: começa no vencimento atual (se ainda vale) ou agora, e soma
+   * periodDays. Idempotente por chargeId: a segunda chamada com a mesma cobrança não muda nada (applied: false).
+   */
+  applyPlanPayment(p: { id: string; merchantId: string; chargeId: string; plan: string; amount: number; periodDays: number; now?: Date }): Promise<{ applied: boolean; expiresAt: Date | null }>;
+  listPlanPayments(merchantId: string, limit?: number): Promise<PlanPayment[]>;
   createCharge(c: Charge): Promise<void>;
   getCharge(id: string, merchantId: string): Promise<Charge | null>;
   getChargePublic(id: string): Promise<Charge | null>;
@@ -400,6 +412,22 @@ export class MemoryStore implements Store {
   async updateMerchantFeeTier(id: string, tier: FeeTier) { const m = this.merchants.get(id); if (m) m.feeTier = tier; }
   async setMerchantLiveApproved(id: string, approved: boolean) { const m = this.merchants.get(id); if (m) m.liveApprovedAt = approved ? (m.liveApprovedAt ?? new Date()) : null; }
   async updateMerchantBrand(id: string, brand: MerchantBrand) { const m = this.merchants.get(id); if (m) m.brand = { ...brand }; }
+  planPayments: PlanPayment[] = [];
+  async setMerchantPlanCharge(id: string, chargeId: string | null) { const m = this.merchants.get(id); if (m) m.planChargeId = chargeId; }
+  async applyPlanPayment(p: { id: string; merchantId: string; chargeId: string; plan: string; amount: number; periodDays: number; now?: Date }) {
+    const m = this.merchants.get(p.merchantId);
+    if (!m) return { applied: false, expiresAt: null };
+    if (this.planPayments.some(x => x.chargeId === p.chargeId)) return { applied: false, expiresAt: m.planExpiresAt ?? null };
+    const now = p.now ?? new Date();
+    const startsAt = m.planExpiresAt && m.planExpiresAt > now ? m.planExpiresAt : now;
+    const expiresAt = new Date(startsAt.getTime() + p.periodDays * 86_400_000);
+    this.planPayments.push({ id: p.id, merchantId: p.merchantId, chargeId: p.chargeId, plan: p.plan, amount: p.amount, periodDays: p.periodDays, startsAt, expiresAt, createdAt: now });
+    m.planExpiresAt = expiresAt;
+    return { applied: true, expiresAt };
+  }
+  async listPlanPayments(merchantId: string, limit = 12) {
+    return this.planPayments.filter(x => x.merchantId === merchantId).sort((a, b) => +b.createdAt - +a.createdAt).slice(0, limit).map(x => ({ ...x }));
+  }
   async createCharge(c: Charge) { this.charges.set(c.id, structuredClone({ origin: 'v1' as const, discount: 0, updatedAt: c.createdAt, ...c })); }
   async getCharge(id: string, merchantId: string) {
     const c = this.charges.get(id); return c && c.merchantId === merchantId ? structuredClone(c) : null;
@@ -589,7 +617,7 @@ export class PgStore implements Store {
   }
   async getMerchant(id: string) {
     const [r] = await this.sql`select * from sp_merchants where id = ${id}`;
-    return r ? { id: r.id, name: r.name, webhookUrl: r.webhook_url, webhookSecret: r.webhook_secret, brand: { whiteLabel: !!r.white_label, name: r.brand_name ?? null, logoUrl: r.brand_logo_url ?? null }, feeTier: tierOrDefault(r.fee_tier), liveApprovedAt: r.live_approved_at ? new Date(r.live_approved_at) : null } : null;
+    return r ? { id: r.id, name: r.name, webhookUrl: r.webhook_url, webhookSecret: r.webhook_secret, brand: { whiteLabel: !!r.white_label, name: r.brand_name ?? null, logoUrl: r.brand_logo_url ?? null }, feeTier: tierOrDefault(r.fee_tier), liveApprovedAt: r.live_approved_at ? new Date(r.live_approved_at) : null, planExpiresAt: r.plan_expires_at ? new Date(r.plan_expires_at) : null, planChargeId: r.plan_charge_id ?? null } : null;
   }
   async updateMerchantWebhook(id: string, url: string | null, secret: string) {
     await this.sql`update sp_merchants set webhook_url = ${url}, webhook_secret = ${secret} where id = ${id}`;
@@ -603,6 +631,33 @@ export class PgStore implements Store {
   async setMerchantLiveApproved(id: string, approved: boolean) {
     if (approved) await this.sql`update sp_merchants set live_approved_at = coalesce(live_approved_at, now()) where id = ${id}`;
     else await this.sql`update sp_merchants set live_approved_at = null where id = ${id}`;
+  }
+  async setMerchantPlanCharge(id: string, chargeId: string | null) {
+    await this.sql`update sp_merchants set plan_charge_id = ${chargeId} where id = ${id}`;
+  }
+  async applyPlanPayment(p: { id: string; merchantId: string; chargeId: string; plan: string; amount: number; periodDays: number; now?: Date }) {
+    const now = p.now ?? new Date();
+    return this.sql.begin(async tx => {
+      // trava a linha da loja: dois avisos do mesmo pagamento ao mesmo tempo não somam dois períodos
+      const [m] = await tx`select plan_expires_at from sp_merchants where id = ${p.merchantId} for update`;
+      if (!m) return { applied: false, expiresAt: null };
+      const cur = m.plan_expires_at ? new Date(m.plan_expires_at) : null;
+      const startsAt = cur && cur > now ? cur : now;
+      const expiresAt = new Date(startsAt.getTime() + p.periodDays * 86_400_000);
+      const ins = await tx`insert into sp_plan_payments (id, merchant_id, charge_id, plan, amount, period_days, starts_at, expires_at, created_at)
+        values (${p.id}, ${p.merchantId}, ${p.chargeId}, ${p.plan}, ${p.amount}, ${p.periodDays}, ${startsAt}, ${expiresAt}, ${now})
+        on conflict (charge_id) do nothing returning id`;
+      if (!ins.length) return { applied: false, expiresAt: cur };
+      await tx`update sp_merchants set plan_expires_at = ${expiresAt} where id = ${p.merchantId}`;
+      return { applied: true, expiresAt };
+    }) as Promise<{ applied: boolean; expiresAt: Date | null }>;
+  }
+  async listPlanPayments(merchantId: string, limit = 12) {
+    const rows = await this.sql`select * from sp_plan_payments where merchant_id = ${merchantId} order by created_at desc limit ${limit}`;
+    return rows.map(r => ({
+      id: r.id, merchantId: r.merchant_id, chargeId: r.charge_id, plan: r.plan, amount: Number(r.amount), periodDays: Number(r.period_days),
+      startsAt: new Date(r.starts_at), expiresAt: new Date(r.expires_at), createdAt: new Date(r.created_at),
+    }));
   }
   async updateMerchantBrand(id: string, brand: MerchantBrand) {
     await this.sql`update sp_merchants set white_label = ${brand.whiteLabel}, brand_name = ${brand.name}, brand_logo_url = ${brand.logoUrl} where id = ${id}`;

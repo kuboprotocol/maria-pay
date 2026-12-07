@@ -2,7 +2,8 @@
 // As operações de cobrança, link, webhook e saldo não têm regra própria aqui: cada uma vira uma requisição
 // interna às rotas /v1 e /v2 da própria API, autenticada pela sessão (APP_SESSION no env do Hono), então valem
 // as mesmas validações, o mesmo modo (teste) e o mesmo limite de requisições por lojista.
-import { feeFor, tierOrDefault } from './fees.js';
+import { effectiveTier, feeFor, tierOrDefault } from './fees.js';
+import { PLAN_NAME, planChargeMeta, planConfig, planStatus, type PlanConfig } from './plan.js';
 import type { Context, Hono } from 'hono';
 import { getCookie, setCookie, deleteCookie } from 'hono/cookie';
 import { z } from 'zod';
@@ -33,6 +34,8 @@ interface Deps {
   pixel?: Pixel;
   /** roteador Pix (InfinitePay + Woovi): Pix real criado pelo painel nas lojas aprovadas. null/ausente = painel só em teste */
   pixRouter?: PixRouter | null;
+  /** Plano R$ 50 (src/plan.ts). Padrão: do ambiente. */
+  plan?: PlanConfig;
 }
 /** Pix real (produção) criado pelo painel: mínimo R$ 2,00 (decisão do dono, 03/12/2026) */
 export const LIVE_PIX_MIN_CENTS = 200;
@@ -63,6 +66,7 @@ const OAUTH_ERRORS: Record<string, string> = {
 export function mountWebApp(app: Hono<any>, d: Deps) {
   const { store } = d;
   const pixel = d.pixel;
+  const plan = d.plan ?? planConfig();
   const loginByEmail = attemptLimiter(5, 15 * 60_000);   // 5 erros por e-mail em 15 min
   const loginByIp = attemptLimiter(30, 15 * 60_000);     // 30 tentativas por IP em 15 min
   const signupByIp = attemptLimiter(10, 60 * 60_000);    // 10 cadastros por IP por hora
@@ -89,12 +93,14 @@ export function mountWebApp(app: Hono<any>, d: Deps) {
   };
 
   /** chamada interna à API, como o próprio lojista */
-  const call = async (s: AppSession, method: 'GET' | 'POST', path: string, body?: unknown) => {
+  const call = (s: AppSession, method: 'GET' | 'POST', path: string, body?: unknown) => callAs({ merchantId: s.merchantId, mode: s.mode }, method, path, body);
+  /** chamada interna à API como outra conta (a que recebe as mensalidades do Plano R$ 50) */
+  const callAs = async (who: { merchantId: string; mode: Mode }, method: 'GET' | 'POST', path: string, body?: unknown) => {
     const res = await app.request(path, {
       method,
       headers: { 'Content-Type': 'application/json' },
       body: method === 'GET' ? undefined : JSON.stringify(body ?? {}),
-    }, { [APP_SESSION]: { merchantId: s.merchantId, mode: s.mode } });
+    }, { [APP_SESSION]: { merchantId: who.merchantId, mode: who.mode } });
     const j: any = await res.json().catch(() => null);
     return { status: res.status, data: j?.data ?? null, error: (j?.error as string | null) ?? (res.ok ? null : 'Erro inesperado'), raw: j };
   };
@@ -405,7 +411,11 @@ a{display:inline-block;background:#B4532A;color:#fff;text-decoration:none;font-w
     const ids = await store.listIdentities(u.id);
     return okj(c, {
       csrf: s.csrf, mode: s.mode,
-      merchant: { id: m.id, name: m.name, taxId: u.taxId, liveEnabled: !!m.liveApprovedAt, feeTier: tierOrDefault(m.feeTier), pixFee: feeFor('pix', tierOrDefault(m.feeTier)) },
+      merchant: {
+        id: m.id, name: m.name, taxId: u.taxId, liveEnabled: !!m.liveApprovedAt, feeTier: tierOrDefault(m.feeTier), pixFee: feeFor('pix', tierOrDefault(m.feeTier)),
+        // faixa que vale agora ('pro' com o Plano R$ 50 em vigor) e a situação do plano
+        effectiveTier: effectiveTier(m), plan: planStatus(m, plan),
+      },
       user: {
         id: u.id, email: u.email, createdAt: u.createdAt.toISOString(), hasPassword: !!u.passwordHash,
         logins: ids.map(i => ({ provider: i.provider, email: i.email, createdAt: i.createdAt.toISOString() })),
@@ -432,6 +442,53 @@ a{display:inline-block;background:#B4532A;color:#fff;text-decoration:none;font-w
     if (b.data.name !== undefined) await store.updateMerchantName(s.merchantId, b.data.name);
     const [u, m] = await Promise.all([store.getUser(s.userId), store.getMerchant(s.merchantId)]);
     return okj(c, { name: m?.name ?? '', taxId: u?.taxId ?? null });
+  });
+
+  // ---------- Plano R$ 50 (src/plan.ts) ----------
+  // A mensalidade é um Pix criado na conta que recebe os planos (PLAN_BILLING_MERCHANT_ID), sempre real, mesmo com
+  // o painel em modo de teste. O plano liga quando esse Pix é confirmado (markPaid → onPlanChargePaid).
+  const billing = () => ({ merchantId: plan.billingMerchantId, mode: plan.chargeMode });
+  const planChargeView = (ch: any) => ch && ({
+    id: ch.id, amount: ch.amount, status: ch.status, paymentUrl: ch.paymentUrl, brCode: ch.brCode ?? null, expiresAt: ch.expiresAt, paidAt: ch.paidAt ?? null,
+  });
+  /** última cobrança do plano da loja, consultada no provedor (a consulta já dá baixa e liga o plano se foi paga) */
+  const lastPlanCharge = async (merchantId: string) => {
+    const m = await store.getMerchant(merchantId);
+    if (!m?.planChargeId || !plan.billingMerchantId) return null;
+    const r = await callAs(billing(), 'GET', `/v1/pix/charges/${encodeURIComponent(m.planChargeId)}`);
+    return r.error ? null : r.data;
+  };
+  const planView = async (merchantId: string) => {
+    const charge = await lastPlanCharge(merchantId).catch(() => null);
+    const [m, payments] = await Promise.all([store.getMerchant(merchantId), store.listPlanPayments(merchantId, 12)]);
+    return {
+      ...planStatus(m, plan),
+      pendingCharge: charge && charge.status === 'PENDING' ? planChargeView(charge) : null,
+      lastCharge: planChargeView(charge),
+      payments: payments.map(p => ({ chargeId: p.chargeId, amount: p.amount, startsAt: p.startsAt.toISOString(), expiresAt: p.expiresAt.toISOString(), paidAt: p.createdAt.toISOString() })),
+    };
+  };
+  app.get('/app/api/plan', async c => okj(c, await planView(sess(c).merchantId)));
+  // Assinar ou renovar: gera (ou devolve, se ainda está aberta) a cobrança Pix da mensalidade
+  app.post('/app/api/plan/subscribe', async c => {
+    const s = sess(c);
+    if (!plan.billingMerchantId) return err(c, 503, `O ${PLAN_NAME} ainda não está liberado. Fale com o suporte.`);
+    if (s.merchantId === plan.billingMerchantId) return err(c, 400, 'Esta é a conta que recebe as mensalidades do plano.');
+    const [m, u] = await Promise.all([store.getMerchant(s.merchantId), store.getUser(s.userId)]);
+    if (!m) return err(c, 401, 'Sessão encerrada. Entre de novo.');
+    if (tierOrDefault(m.feeTier) === 'owner') return err(c, 400, 'Sua loja já tem Pix sem taxa. O plano não muda nada para ela.');
+    const open = await lastPlanCharge(s.merchantId).catch(() => null);
+    if (open && open.status === 'PENDING') return okj(c, { charge: planChargeView(open), plan: await planView(s.merchantId) });
+    const r = await callAs(billing(), 'POST', '/v1/pix/charges', {
+      amount: plan.priceCents, expiresIn: plan.chargeExpiresIn,
+      description: `${PLAN_NAME} · Dona Maria Pay · ${plan.periodDays} dias`.slice(0, 140),
+      metadata: planChargeMeta(s.merchantId, plan),
+      customer: { ...(m.name.length >= 2 ? { name: m.name.slice(0, 200) } : {}), ...(u?.taxId ? { taxId: u.taxId } : {}), ...(u?.email ? { email: u.email } : {}) },
+    });
+    if (r.error) return err(c, 502, 'Não foi possível gerar o Pix do plano agora. Tente de novo em instantes.');
+    const ch = r.data as any;
+    await store.setMerchantPlanCharge(s.merchantId, ch.id);
+    return okj(c, { charge: planChargeView(ch), plan: await planView(s.merchantId) }, 201);
   });
 
   // ---------- Saldo (mesma conta do GET /v1/merchant/balance) ----------

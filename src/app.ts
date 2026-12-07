@@ -35,6 +35,7 @@ import { createPixRouter, type PixRouter } from './pix-router/router.js';
 import { createRoutedPix, mountPixRouterRoutes, needsOf, routingSchema, type RouterDeps } from './pix-router/routes.js';
 import { MemoryRouterStore, type RouterStore } from './pix-router/store.js';
 import { parseBrand, payBrandOf } from './white-label.js';
+import { onPlanChargePaid, planConfig, type PlanConfig } from './plan.js';
 
 type Vars = { merchantId: string; mode: Mode; permissions: string[] | null };
 type C = Context<{ Variables: Vars }>;
@@ -66,10 +67,13 @@ export interface AppOptions {
   pixRouterStore?: RouterStore;
   /** lojas que a conferência periódica dos Pix reais percorre quando o roteador é passado pelos testes */
   pollMerchantIds?: string[];
+  /** Plano R$ 50 (padrão: do ambiente, PLAN_*; os testes passam a conta que recebe e o modo de teste) */
+  plan?: Partial<PlanConfig>;
 }
 
 export function createApp(baseStore: Store, opts: AppOptions = {}) {
   const allowInsecureWebhooks = opts.allowInsecureWebhooks ?? config.allowInsecureWebhooks;
+  const plan = planConfig(opts.plan);
   // Pixel da Vertal (desligado por padrão): cobrança criada (v1 e v2) vira InitiateCheckout, do lado do servidor.
   const pixel = opts.pixel ?? createPixel();
   const store: Store = pixel.on
@@ -232,6 +236,8 @@ export function createApp(baseStore: Store, opts: AppOptions = {}) {
     const u = await store.updateCharge(ch.id, { status: 'PAID', paidAt: new Date(), endToEndId: endToEndId ?? null, ...(fee != null ? { fee } : {}) });
     // Pixel (desligado por padrão): pagamento confirmado pelo webhook/consulta do PSP, do lado do servidor.
     pixel.track('Purchase', { merchantId: u.merchantId, eventId: `pay_${u.id}`, valueCents: u.amount, paymentMethod: u.kind, status: u.mode, contentType: 'charge' });
+    // Mensalidade do Plano R$ 50 paga: ativa ou renova o plano da loja assinante (src/plan.ts). Nunca derruba a baixa.
+    await onPlanChargePaid(store, u, plan).catch(e => console.error('[plano] falha ao ativar', u.id, e));
     if (u.origin && u.origin !== 'v1') await v2.onPaid(u); // cobranças da v2 emitem checkout.* / transparent.*
     else await notify(u, 'charge.paid');
     return u;
@@ -370,7 +376,7 @@ export function createApp(baseStore: Store, opts: AppOptions = {}) {
 
   // ---------- MCP e rotas para agentes de IA ----------
   // ---------- App do lojista (/app) ----------
-  mountWebApp(app, { store, oauthProviders: opts.oauthProviders, oauthFetch: opts.oauthFetch, pixel, pixRouter });
+  mountWebApp(app, { store, oauthProviders: opts.oauthProviders, oauthFetch: opts.oauthFetch, pixel, pixRouter, plan });
 
   mountMcp(app, { store, limiter, liveSimulation, baseUrl: c => baseUrl() || new URL(c.req.url).origin });
 
@@ -454,7 +460,7 @@ export function createApp(baseStore: Store, opts: AppOptions = {}) {
     const now = new Date();
     const ch: Charge = {
       id: newId('pix_char'), merchantId: c.get('merchantId'), mode, kind: 'pix', provider: provider.name, txid,
-      amount: b.amount, fee: feeFor('pix', await feeTierOf(store, c.get('merchantId'))), description: b.description ?? null, status: 'PENDING', brCode, boleto: null,
+      amount: b.amount, fee: feeFor('pix', await feeTierOf(store, c.get('merchantId')), b.amount), description: b.description ?? null, status: 'PENDING', brCode, boleto: null,
       customer: b.customer ?? null, metadata: b.metadata ?? null, endToEndId: null,
       expiresAt: new Date(now.getTime() + b.expiresIn * 1000), paidAt: null, createdAt: now,
     };
@@ -494,7 +500,7 @@ export function createApp(baseStore: Store, opts: AppOptions = {}) {
     expires.setDate(expires.getDate() + config.boletoGraceDays);
     const ch: Charge = {
       id, merchantId: c.get('merchantId'), mode, kind: 'boleto', provider: providerName as string, txid: `b${rand(24)}`,
-      amount: r.amount, fee: feeFor('boleto', await feeTierOf(store, c.get('merchantId'))), description: b.description, status: 'PENDING', brCode,
+      amount: r.amount, fee: feeFor('boleto', await feeTierOf(store, c.get('merchantId')), r.amount), description: b.description, status: 'PENDING', brCode,
       boleto: {
         providerChargeId: r.providerChargeId, barcode: r.barcode, digitableLine: r.digitableLine, dueDate: r.dueDate,
         pdfUrl: r.pdfUrl ?? (provider?.getPdf ? `${baseUrl()}/pay/${id}/boleto.pdf` : `${baseUrl()}/pay/${id}`), installment: extra.installment ?? null, installments: extra.installments ?? null, carnetId: extra.carnetId ?? null,

@@ -15,6 +15,19 @@ const pix = await sp.pix.create({ amount: 1990, description: 'Plano Pro' }); // 
 
 ## 💰 Taxas
 
+Duas formas de pagar: **Padrão** (sem mensalidade, taxa fixa por venda paga, tabela abaixo) ou **Plano R$ 50** (R$ 50,00 a cada 30 dias e **0,45% do valor** em cada venda paga, em Pix, boleto ou cartão).
+
+| | Padrão | Plano R$ 50 |
+|---|---|---|
+| Mensalidade | Nenhuma | R$ 50,00 a cada 30 dias |
+| Pix | R$ 0,49 (R$ 0,25 com API key própria) | 0,45% da venda |
+| Boleto | R$ 5,25 (R$ 3,15 com API key própria) | 0,45% da venda |
+| Cartão | InfinitePay + 40% (à vista 5,88%) | 0,45% da venda |
+
+A loja assina no app (**Conta → Plano R$ 50 → Assinar**): sai um Pix de R$ 50,00 na conta da Vertal e, quando ele é pago, o plano vale 30 dias. Sem renovar, volta sozinha para o Padrão. Detalhes, variáveis (`PLAN_BILLING_MERCHANT_ID`, `PLAN_PRO_PRICE_CENTS`, `PLAN_PRO_PERIOD_DAYS`, `FEE_PRO_PERCENT_BPS`) e margem por meio de pagamento em [`docs/PLANO-PRO.md`](docs/PLANO-PRO.md).
+
+### Padrão
+
 Duas faixas por lojista (`sp_merchants.fee_tier`): **Donas / plataforma** (lojas da própria plataforma: Donas e Dona Maria Pix, Splittpeças, apps da Vertal) paga a taxa cheia; **desenvolvedores via API key** (cadastro pelo app, com a própria chave) têm 50% de desconto na parte da Vertal.
 
 | Método | Provedor | Donas / plataforma | Desenvolvedores via API key | Quando cobra |
@@ -31,7 +44,7 @@ Arredondamento: Pix com desconto = metade de R$ 0,49 arredondada para cima no me
 
 Faixa: cadastro pelo app (`/app/api/signup`, Entrar com Google/GitMoon) = `developer`; `POST /admin/merchants` e `npm run create-key` = `platform` (padrão; aceitam `feeTier` / `--fee-tier`). Lojistas que já existiam antes da migração `sql/008_fee_tier.sql` ficam `platform`. Trocar: `PATCH /admin/merchants/:id { "feeTier": "developer" }`.
 
-Sem mensalidade. A taxa já vem em cada cobrança (`fee` e `netAmount`) e no saldo (`GET /v1/merchant/balance`), na faixa do lojista. Dá para ajustar com `FEE_PIX_CENTS`, `FEE_BOLETO_CENTS`, `FEE_BOLETO_DEVELOPER_CENTS` e `FEE_CARD_MARKUP`.
+No Padrão não há mensalidade. A taxa já vem em cada cobrança (`fee` e `netAmount`) e no saldo (`GET /v1/merchant/balance`), na faixa do lojista. Dá para ajustar com `FEE_PIX_CENTS`, `FEE_BOLETO_CENTS`, `FEE_BOLETO_DEVELOPER_CENTS` e `FEE_CARD_MARKUP`.
 
 ---
 

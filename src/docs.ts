@@ -1,7 +1,10 @@
 import { brandHead } from './brand.js';
-import { FEES, INFINITEPAY_CARD_RATES, CARD_MARKUP, cardMarkup, cardRate, cardFeeFor, feeFor } from './fees.js';
+import { FEES, INFINITEPAY_CARD_RATES, CARD_MARKUP, PRO_PERCENT_BPS, cardMarkup, cardRate, cardFeeFor, feeFor, proFeeFor } from './fees.js';
+import { PLAN_NAME, planConfig } from './plan.js';
 import { webhookSignatureKey } from './webhooks.js';
 import { mcpSections } from './docs-mcp.js';
+const PLAN = planConfig();
+const PRO_PCT = (PRO_PERCENT_BPS / 100).toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + '%';
 const pctf = (r: number) => (r * 100).toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + '%';
 
 const brl = (c: number) => (c / 100).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
@@ -25,7 +28,30 @@ pix.brCodeBase64  // QR Code PNG pronto para <img>
 pix.paymentUrl    // página de pagamento pronta para enviar ao cliente`)}
       <div class="note">Valores são sempre em <b>centavos</b>: R$ 19,90 = <code>1990</code>.</div>`],
     ['taxas', 'Taxas', `
-      <p>Taxa por transação <b>paga</b>. Sem mensalidade, sem adesão e sem custo por cobrança criada, cancelada ou expirada. Há duas faixas:</p>
+      <p>Taxa só por transação <b>paga</b>. Cobrança criada, cancelada ou expirada não custa nada. Você escolhe como pagar:</p>
+      <table><thead><tr><th></th><th>Padrão</th><th>${PLAN_NAME}</th></tr></thead><tbody>
+        <tr><td>Mensalidade</td><td>Nenhuma</td><td><b>${brl(PLAN.priceCents)}</b> a cada ${PLAN.periodDays} dias</td></tr>
+        <tr><td>Pix</td><td><b>${brl(feeFor('pix', 'platform'))}</b> por Pix pago</td><td><b>${PRO_PCT}</b> do valor da venda</td></tr>
+        <tr><td>Boleto</td><td><b>${brl(feeFor('boleto', 'platform'))}</b> por boleto pago (a partir de R$ 10,00)</td><td><b>${PRO_PCT}</b> do valor da venda</td></tr>
+        <tr><td>Cartão de crédito</td><td>Taxa da InfinitePay + ${Math.round(CARD_MARKUP * 100)}% (à vista <b>${pctf(cardRate(1, 'platform'))}</b>)</td><td><b>${PRO_PCT}</b> do valor da venda</td></tr>
+      </tbody></table>
+      <p>Os valores do Padrão acima são os da taxa cheia. Quem integra com a própria API key paga menos no Padrão (veja as faixas abaixo).</p>
+      <h3>${PLAN_NAME}</h3>
+      <p>No app, em <b>Conta → ${PLAN_NAME}</b>, toque em <b>Assinar ${PLAN_NAME}</b>. Sai um Pix de ${brl(PLAN.priceCents)}. Assim que ele é pago, o plano vale por ${PLAN.periodDays} dias e a taxa de cada venda passa a ser ${PRO_PCT} do valor, em Pix, boleto ou cartão.</p>
+      <ul>
+        <li>Pagou de novo antes de vencer: os ${PLAN.periodDays} dias novos começam no fim do período atual. Você não perde dias.</li>
+        <li>Não renovou: a loja volta sozinha para o Padrão quando o período acaba. Não precisa cancelar.</li>
+        <li>Cada cobrança guarda a taxa de quando foi criada. No cartão, vale a de quando o pagamento é confirmado.</li>
+        <li>Arredondamento: ${PRO_PCT} do valor, em centavos, para cima. R$ 100,00 paga ${brl(proFeeFor(10000))}; R$ 12,34 paga ${brl(proFeeFor(1234))}.</li>
+      </ul>
+      <table><thead><tr><th>Uma venda de</th><th>Forma</th><th>Padrão</th><th>${PLAN_NAME}</th></tr></thead><tbody>
+        ${[10000, 100000].map(v => `
+        <tr><td>${brl(v)}</td><td>Pix</td><td>${brl(feeFor('pix', 'platform'))}</td><td>${brl(proFeeFor(v))}</td></tr>
+        <tr><td>${brl(v)}</td><td>Boleto</td><td>${brl(feeFor('boleto', 'platform'))}</td><td>${brl(proFeeFor(v))}</td></tr>
+        <tr><td>${brl(v)}</td><td>Cartão à vista</td><td>${brl(cardFeeFor(v, 1, 'platform'))}</td><td>${brl(proFeeFor(v))}</td></tr>`).join('')}
+      </tbody></table>
+      <h3>Padrão: faixas</h3>
+      <p>No Padrão há duas faixas:</p>
       <ul>
         <li><b>Donas / plataforma</b>: lojas da própria Dona Maria Pay (Donas e Dona Maria Pix, Splittpeças e apps da Vertal). Taxa cheia.</li>
         <li><b>Desenvolvedores via API key</b>: quem se cadastra e integra com a própria chave. <b>50% de desconto na parte da Vertal.</b></li>
@@ -49,7 +75,7 @@ pix.paymentUrl    // página de pagamento pronta para enviar ao cliente`)}
         <tr><td>Cartão à vista</td><td>${brl(10000 - cardFeeFor(10000, 1, 'platform'))}</td><td>${brl(10000 - cardFeeFor(10000, 1, 'developer'))}</td></tr>
         <tr><td>Cartão 12x</td><td>${brl(10000 - cardFeeFor(10000, 12, 'platform'))}</td><td>${brl(10000 - cardFeeFor(10000, 12, 'developer'))}</td></tr>
       </tbody></table>
-      <p>A taxa aparece em cada cobrança (<code>fee</code> e <code>netAmount</code>) e no saldo (<code>GET /v1/merchant/balance</code>), já na faixa da sua loja.</p>`],
+      <p>A taxa aparece em cada cobrança (<code>fee</code> e <code>netAmount</code>) e no saldo (<code>GET /v1/merchant/balance</code>), já na faixa da sua loja (com o plano em vigor, ${PRO_PCT}). Em <code>GET /v1/fees</code>, <code>proFee</code> é a taxa do plano, em %.</p>`],
     ['auth', 'Autenticação e ambientes', `
       <p>Envie a chave no header <code>Authorization</code>. Toda resposta segue o formato <code>{ "data": ..., "error": null }</code>.</p>
       ${code('bash', `curl ${B}/v1/pix/charges -H "Authorization: Bearer sp_test_..."`)}
