@@ -1,5 +1,12 @@
 # Diário de bordo
 
+## 2026-12-06 · Plano R$ 50: 0,45% por venda (branch `feat/plano-r50`, PR em rascunho)
+- Pedido do Laércio: "o cliente paga 50 reais e as nossas taxas caem para 0,45% por venda". Nada publicado: sem merge, sem deploy, sem variável no Railway.
+- Faixa efetiva `pro` (não gravada em `fee_tier`): enquanto `sp_merchants.plan_expires_at` está no futuro, a taxa de cada venda é `FEE_PRO_PERCENT_BPS` (45 = 0,45%) do valor em Pix, boleto e cartão. Vencido, volta à faixa gravada. `owner` continua `owner`.
+- Mensalidade: Pix de R$ 50,00 criado na conta `PLAN_BILLING_MERCHANT_ID` (vazio = desligado). Pago (`markPaid`), soma 30 dias a partir do vencimento atual ou de agora. `sp_plan_payments.charge_id` único: pagamento repetido não soma de novo. Só conta Pix da conta da Vertal, em produção, com o valor do plano.
+- App: Conta → Plano R$ 50 (assinar, Pix em aberto, "Já paguei", ativo até). Rotas `GET /app/api/plan`, `POST /app/api/plan/subscribe`.
+- Docs: /docs Taxas (Padrão x Plano), README, `docs/PLANO-PRO.md` (com a conta de margem: boleto e cartão ficam abaixo do custo do provedor em vendas comuns). Migração `011_plano_pro.sql` só acrescenta. `test/plano-pro.ts` no `npm test`.
+
 ## 2026-12-03 · Painel /app mostra vendas reais: troca Teste/Produção (branch `feat/painel-producao`)
 - OK do Laércio (21:42 BRT). Só para lojas aprovadas (`live_approved_at`): troca **Teste/Produção** no topo do painel, padrão Produção; a escolha fica no aparelho. Lojas sem aprovação não veem mudança nenhuma.
 - Servidor: o painel manda `X-MP-Mode: live`; a sessão vale em produção só se o admin aprovou a loja (senão 403 "Produção ainda não liberada para esta loja."). Sem chave sp_live_ no painel: tudo pela sessão. Cobrança de um modo não abre no outro.

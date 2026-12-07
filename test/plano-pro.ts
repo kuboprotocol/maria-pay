@@ -84,8 +84,8 @@ class Client {
   post = (p: string, b?: unknown) => this.req('POST', p, b ?? {});
 }
 const api = (method: string, path: string, body?: unknown) =>
-  app.request(path, { method, headers: { Authorization: `Bearer ${billingKey}`, 'Content-Type': 'application/json' }, body: body === undefined ? undefined : JSON.stringify(body) })
-    .then(async r => ({ status: r.status, body: (await r.json()) as any }));
+  Promise.resolve(app.request(path, { method, headers: { Authorization: `Bearer ${billingKey}`, 'Content-Type': 'application/json' }, body: body === undefined ? undefined : JSON.stringify(body) }))
+    .then(async (r: Response) => ({ status: r.status, body: (await r.json()) as any }));
 
 const lu = new Client();
 {
