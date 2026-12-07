@@ -20,6 +20,16 @@ export const tierOrDefault = (t?: string | null): FeeTier => (t === 'developer' 
 /** Pix da faixa 'owner': R$ 0,00. */
 export const PIX_OWNER_CENTS = 0;
 
+//  - 'pro'       = Plano R$ 50 (src/plan.ts): o lojista paga a mensalidade e, enquanto o plano vale, a taxa da
+//    Dona Maria Pay em cada venda é um percentual do valor (FEE_PRO_PERCENT_BPS, padrão 45 = 0,45%) no lugar das
+//    taxas fixas (Pix, boleto) e da taxa do cartão. Não é gravado em sp_merchants.fee_tier: vem de plan_expires_at.
+//    Quando o plano vence, a loja volta sozinha para a faixa gravada. A faixa 'owner' continua 'owner'.
+export type EffectiveTier = FeeTier | 'pro';
+/** Percentual do Plano R$ 50, em pontos-base: 45 = 0,45% por venda. */
+export const PRO_PERCENT_BPS = envInt('FEE_PRO_PERCENT_BPS') ?? 45;
+/** Taxa do Plano R$ 50 sobre uma venda, em centavos (arredonda para cima). R$ 100,00 → R$ 0,45. */
+export const proFeeFor = (amountCents: number) => Math.ceil(Math.round(amountCents * PRO_PERCENT_BPS * 1e4) / 1e8);
+
 /** Desconto da faixa 'developer' sobre a parte Vertal: 0,5 = 50%. */
 export const DEVELOPER_DISCOUNT = 0.5;
 
@@ -39,8 +49,10 @@ const halfUp = (cents: number) => Math.floor(cents * (1 - DEVELOPER_DISCOUNT) + 
 /** Boleto da faixa 'developer': valor fixo próprio (FEE_BOLETO_DEVELOPER_CENTS), padrão R$ 3,15 por boleto pago / parcela. */
 export const BOLETO_DEVELOPER_CENTS = envInt('FEE_BOLETO_DEVELOPER_CENTS') ?? 315;
 
-export function feeFor(kind: ChargeKind, tier: FeeTier = 'platform') {
+/** Taxa fixa por faixa. Na faixa 'pro' a taxa depende do valor: passe amountCents (sem ele, cai na taxa cheia). */
+export function feeFor(kind: ChargeKind, tier: EffectiveTier = 'platform', amountCents?: number) {
   const full = FEES[kind];
+  if (tier === 'pro') return amountCents != null ? proFeeFor(amountCents) : full;
   if (tier === 'owner') return kind === 'pix' ? PIX_OWNER_CENTS : full;
   if (tier !== 'developer') return full;
   if (kind === 'pix') return halfUp(full);
@@ -48,10 +60,20 @@ export function feeFor(kind: ChargeKind, tier: FeeTier = 'platform') {
   return full;
 }
 
-/** Faixa de taxa do lojista, lida do store (getMerchant). Sem lojista ou sem faixa: 'platform'. */
-export async function feeTierOf(store: { getMerchant(id: string): Promise<{ feeTier?: FeeTier | null } | null> }, merchantId: string): Promise<FeeTier> {
+/** Plano R$ 50 em vigor nesta data? */
+export const planActive = (m: { planExpiresAt?: Date | null } | null | undefined, now = new Date()) =>
+  !!m?.planExpiresAt && m.planExpiresAt.getTime() > now.getTime();
+
+/** Faixa que vale agora para uma loja: 'owner' fica 'owner'; com Plano R$ 50 em vigor, 'pro'; senão a faixa gravada. */
+export const effectiveTier = (m: { feeTier?: FeeTier | null; planExpiresAt?: Date | null } | null | undefined, now = new Date()): EffectiveTier => {
+  const t = tierOrDefault(m?.feeTier);
+  return t !== 'owner' && planActive(m, now) ? 'pro' : t;
+};
+
+/** Faixa de taxa do lojista, lida do store (getMerchant). Sem lojista ou sem faixa: 'platform'. Plano R$ 50 em vigor: 'pro'. */
+export async function feeTierOf(store: { getMerchant(id: string): Promise<{ feeTier?: FeeTier | null; planExpiresAt?: Date | null } | null> }, merchantId: string): Promise<EffectiveTier> {
   const m = await store.getMerchant(merchantId).catch(() => null);
-  return tierOrDefault(m?.feeTier);
+  return effectiveTier(m);
 }
 
 /**
@@ -68,17 +90,17 @@ export const INFINITEPAY_CARD_RATES: Record<number, number> = {
 export const CARD_MARKUP = envNum('FEE_CARD_MARKUP') ?? 0.40;
 
 /** Margem do cartão por faixa: plataforma 40%, desenvolvedor 20%. */
-export const cardMarkup = (tier: FeeTier = 'platform') => (tier === 'developer' ? CARD_MARKUP * (1 - DEVELOPER_DISCOUNT) : CARD_MARKUP);
+export const cardMarkup = (tier: EffectiveTier = 'platform') => (tier === 'developer' ? CARD_MARKUP * (1 - DEVELOPER_DISCOUNT) : CARD_MARKUP);
 
 /** Taxa total do cartão (InfinitePay + margem), em fração do valor. Só crédito (o Checkout não aceita débito). */
-export function cardRate(installments = 1, tier: FeeTier = 'platform') {
+export function cardRate(installments = 1, tier: EffectiveTier = 'platform') {
   const n = Math.min(12, Math.max(1, Math.round(installments || 1)));
   return INFINITEPAY_CARD_RATES[n] * (1 + cardMarkup(tier));
 }
 
-/** Taxa Dona Maria Pay de uma venda no cartão, em centavos (arredonda para cima). */
-export const cardFeeFor = (amountCents: number, installments = 1, tier: FeeTier = 'platform') =>
-  Math.ceil(Math.round(amountCents * cardRate(installments, tier) * 1e6) / 1e6);
+/** Taxa Dona Maria Pay de uma venda no cartão, em centavos (arredonda para cima). Plano R$ 50: o percentual do plano. */
+export const cardFeeFor = (amountCents: number, installments = 1, tier: EffectiveTier = 'platform') =>
+  tier === 'pro' ? proFeeFor(amountCents) : Math.ceil(Math.round(amountCents * cardRate(installments, tier) * 1e6) / 1e6);
 
 export const isCardCapture = (m?: string) => !!m && /card|cart|credit|debit/i.test(m);
 
@@ -88,6 +110,7 @@ const pct = (r: number) => (r * 100).toLocaleString('pt-BR', { minimumFractionDi
 /**
  * Tabela pública (/fees, /v1/fees, MCP mariapay://fees). fee/feeFormatted = faixa 'platform' (cheia, como antes);
  * developerFee/developerFeeFormatted = faixa 'developer' (API key própria).
+ * proFee/proFeeFormatted = Plano R$ 50 (percentual sobre o valor da venda, igual em todos os meios; proFee em %).
  */
 export function feeTable() {
   const fixed = (Object.keys(FEES) as ChargeKind[]).map(k => ({
@@ -95,8 +118,9 @@ export function feeTable() {
     provider: PROVIDERS[k],
     fee: feeFor(k, 'platform'), feeFormatted: brl(feeFor(k, 'platform')),
     developerFee: feeFor(k, 'developer'), developerFeeFormatted: brl(feeFor(k, 'developer')),
+    proFee: PRO_PERCENT_BPS / 100, proFeeFormatted: pct(PRO_PERCENT_BPS / 10000),
     chargedWhen: 'pago',
-  } as { method: string; provider: string; fee: number; feeFormatted: string; developerFee: number; developerFeeFormatted: string; chargedWhen: string; installments?: number; providerRate?: string }));
+  } as { method: string; provider: string; fee: number; feeFormatted: string; developerFee: number; developerFeeFormatted: string; proFee: number; proFeeFormatted: string; chargedWhen: string; installments?: number; providerRate?: string }));
   const card = Array.from({ length: 12 }, (_, i) => i + 1).map(n => ({
     method: n === 1 ? 'credit_card' : `credit_card_${n}x`,
     provider: PROVIDERS.credit_card,
@@ -104,6 +128,7 @@ export function feeTable() {
     feeFormatted: pct(cardRate(n, 'platform')),
     developerFee: Math.round(cardRate(n, 'developer') * 10000) / 100,
     developerFeeFormatted: pct(cardRate(n, 'developer')),
+    proFee: PRO_PERCENT_BPS / 100, proFeeFormatted: pct(PRO_PERCENT_BPS / 10000),
     chargedWhen: 'pago',
     installments: n,
     providerRate: pct(INFINITEPAY_CARD_RATES[n]),

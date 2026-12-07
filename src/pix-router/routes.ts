@@ -65,7 +65,7 @@ export async function createRoutedPix(d: RouterDeps, o: RoutedPixInput): Promise
   if (!base || !d.pspWebhookToken) throw new HttpError(500, 'Roteador Pix ligado sem PUBLIC_URL e PSP_WEBHOOK_TOKEN');
   const id = newId('pix_char');
   const reference = rand(32);
-  const fee = feeFor('pix', await feeTierOf(d.store, o.merchantId));
+  const fee = feeFor('pix', await feeTierOf(d.store, o.merchantId), o.amount);
   let routed: RoutedCharge | null;
   try {
     routed = await d.router.createCharge(o.merchantId, o.mode, {
