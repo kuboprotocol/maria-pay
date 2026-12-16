@@ -420,7 +420,7 @@ ${brandHead({ title: 'Documentação · Dona Maria Pay', description: 'API de Pi
   .fee small{color:var(--mut)}
   @media(max-width:820px){.wrap{grid-template-columns:1fr} nav{position:static;height:auto;display:flex;gap:4px;overflow-x:auto;border-right:0;border-bottom:1px solid var(--line);padding:10px} nav a{white-space:nowrap} main{padding:16px 18px 60px}}
 </style></head><body>
-<header><a class="back" href="/" aria-label="Voltar para a tela principal" title="Voltar para a tela principal"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 6l-6 6 6 6"/></svg></a><img src="/logo.png" alt="Dona Maria Pay"><span class="t">Documentação da API</span><span class="v">v1 · v2 · MCP</span></header>
+<header><a class="back" href="/app" aria-label="Voltar para a tela principal" title="Voltar para a tela principal"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 6l-6 6 6 6"/></svg></a><img src="/logo.png" alt="Dona Maria Pay"><span class="t">Documentação da API</span><span class="v">v1 · v2 · MCP</span></header>
 <div class="wrap"><nav>${nav}</nav><main>${body}</main></div>
 <script>
   document.querySelectorAll('.cp').forEach(b=>b.onclick=()=>{navigator.clipboard.writeText(b.nextElementSibling.innerText);b.textContent='Copiado';setTimeout(()=>b.textContent='Copiar',1500)});

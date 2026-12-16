@@ -1,4 +1,5 @@
-// Setas de voltar: a documentação volta para a tela principal (/) e as outras páginas têm seta de voltar.
+// Setas de voltar: a tela principal do Pay é a tela depois do login (/app). A documentação, a privacidade
+// e a página inicial pública (/) levam até ela; as outras páginas têm seta de voltar.
 import assert from 'node:assert/strict';
 
 process.env.ADMIN_TOKEN = 'adm_' + 'y'.repeat(40);
@@ -15,17 +16,18 @@ const call = async (method: string, path: string, key: string, body?: unknown) =
 
 // /docs: seta no topo que leva à tela principal
 const docs = await page('/docs');
-assert.match(docs, /<header><a class="back" href="\/" aria-label="Voltar para a tela principal"/, 'docs: seta para /');
+assert.match(docs, /<header><a class="back" href="\/app" aria-label="Voltar para a tela principal"/, 'docs: seta para /app');
 console.log('✔ /docs: seta para a tela principal');
 
-// tela principal: sem seta (é o ponto de partida)
+// página inicial pública: seta para a tela principal do Pay (a tela depois do login)
 const home = await page('/');
-assert.ok(!home.includes('aria-label="Voltar'), 'tela principal sem seta');
-console.log('✔ / sem seta (é a tela principal)');
+assert.match(home, /<a class="back" href="\/app" aria-label="Ir para a tela principal do Pay"/, 'página inicial: seta para /app');
+assert.ok(home.includes('href="/docs">Ver documentação</a>'), 'página inicial mantém os botões');
+console.log('✔ /: seta para a tela principal do Pay (/app)');
 
 // privacidade: seta no topo, volta para a página anterior do site ou para /
 const priv = await page('/app/privacidade');
-assert.match(priv, /<a class="back" id="back" href="\/" aria-label="Voltar"/);
+assert.match(priv, /<a class="back" id="back" href="\/app" aria-label="Voltar"/);
 assert.ok(priv.includes('history.back()') && priv.includes('<a href="/app">Voltar</a>'), 'privacidade: volta no histórico e mantém o link antigo');
 console.log('✔ /app/privacidade: seta de voltar');
 
