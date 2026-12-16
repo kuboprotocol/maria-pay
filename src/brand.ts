@@ -78,7 +78,11 @@ ${brandHead({ title: 'Dona Maria Pay · Pix e boleto por API', description: 'Rec
   a{display:inline-block;padding:14px 24px;border-radius:12px;font-weight:800;text-decoration:none;letter-spacing:.3px}
   .p{background:#f5f5f4;color:#0a0a0a} .s{border:1px solid #1f231d;color:#ecece8}
   footer{margin-top:40px;font-size:12px;color:#5c5c56}
+  a.back{position:absolute;top:16px;left:16px;display:grid;place-items:center;width:44px;height:44px;padding:0;border:1px solid #1f231d;border-radius:12px;color:#ecece8}
+  a.back:hover,a.back:focus-visible{background:#11150f}
+  a.back svg{width:22px;height:22px;fill:none;stroke:currentColor;stroke-width:2.2;stroke-linecap:round;stroke-linejoin:round}
 </style></head><body>
+  <a class="back" href="/app" aria-label="Ir para a tela principal do Pay" title="Ir para a tela principal do Pay"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 6l-6 6 6 6"/></svg></a>
   <img src="/logo-mark.png" alt="Dona Maria Pay">
   <h1>Pix, boleto e carnê por API</h1>
   <p>Crie a cobrança, envie o link e receba o aviso quando o pagamento entrar. Taxa só quando o pagamento é confirmado.</p>

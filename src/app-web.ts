@@ -707,7 +707,7 @@ main{max-width:640px;margin:0 auto;padding:48px 24px}h1{font-size:28px;margin:0 
 button{background:none;border:0;padding:0;font:inherit;text-decoration:underline;cursor:pointer}
 .back{display:inline-grid;place-items:center;width:40px;height:40px;margin:0 0 16px -8px;border-radius:12px;color:inherit;text-decoration:none}.back:hover,.back:focus-visible{background:rgba(127,127,127,.14)}
 .back svg{width:22px;height:22px;fill:none;stroke:currentColor;stroke-width:2.2;stroke-linecap:round;stroke-linejoin:round}@media (prefers-color-scheme:dark){body{background:#000;color:#f5f5f7}}</style></head>
-<body><main><a class="back" id="back" href="/" aria-label="Voltar" title="Voltar"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 6l-6 6 6 6"/></svg></a>
+<body><main><a class="back" id="back" href="/app" aria-label="Voltar" title="Voltar"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 6l-6 6 6 6"/></svg></a>
 <h1>Privacidade</h1>
 <p>A Dona Maria Pay é o sistema de pagamentos da Vertal Company (Laercio Borges, MEI, CNPJ 65.822.139/0001-66), São Paulo, Brasil. Usamos os dados da sua conta (e-mail, nome da loja) e das cobranças para operar o serviço. Não vendemos seus dados.</p>
 <h2>Medição de uso e cookie</h2>
