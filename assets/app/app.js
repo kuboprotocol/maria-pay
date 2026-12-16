@@ -140,6 +140,14 @@
     const signup = which === 'signup';
     $('#login-form').hidden = signup; $('#signup-form').hidden = !signup;
     $('#auth-title').textContent = signup ? 'Criar sua conta' : 'Entrar na Dona Maria Pay';
+    // Seta de voltar: no cadastro volta para Entrar; em Entrar volta para a tela principal do site (no app Android não aparece)
+    const authBack = $('#auth-back');
+    if (authBack) {
+      authBack.hidden = !signup && native;
+      authBack.href = signup ? '#' : '/';
+      authBack.setAttribute('aria-label', signup ? 'Voltar para Entrar' : 'Voltar para a tela principal');
+      authBack.onclick = signup ? (e => { e.preventDefault(); showAuth('login'); }) : null;
+    }
     $('#auth-sub').textContent = signup ? 'Leva um minuto. Você começa no modo de teste.' : 'Acompanhe suas vendas e crie cobranças de onde estiver.';
     $$('.form-error', $('#auth')).forEach(x => (x.textContent = ''));
     $$('.oauth-fine').forEach(x => (x.hidden = !signup || $('#oauth-box').hidden));
@@ -243,10 +251,19 @@
     stopPoll();
     const [, tab = 'inicio', id] = (location.hash || '#/inicio').split('/');
     $$('.side a').forEach(a => a.classList.toggle('on', a.dataset.tab === tab));
+    // Seta de voltar no topo: detalhe → Cobranças; outras abas → Início; no Início não aparece
+    const back = $('#top-back');
+    if (back) {
+      const toList = tab === 'cobrancas' && !!id;
+      back.hidden = !BACK_TABS.includes(tab);
+      back.href = toList ? '#/cobrancas' : '#/inicio';
+      back.setAttribute('aria-label', toList ? 'Voltar para Cobranças' : 'Voltar para o Início');
+    }
     const screens = { inicio: home, cobrancas: id ? chargeDetail : charges, links, integracao: integration, conta: account };
     (screens[tab] || home)(id && decodeURIComponent(id));
     window.scrollTo(0, 0);
   }
+  const BACK_TABS = ['cobrancas', 'links', 'integracao', 'conta'];
   window.addEventListener('hashchange', route);
   const loading = () => { view().innerHTML = '<div class="skeleton"></div>'; };
   const failed = msg => {

@@ -387,6 +387,9 @@ ${brandHead({ title: 'Documentação · Dona Maria Pay', description: 'API de Pi
   *{box-sizing:border-box;margin:0}
   body{background:var(--bg);color:var(--txt);font:15px/1.65 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
   header{position:sticky;top:0;z-index:5;display:flex;align-items:center;gap:12px;padding:10px 20px;background:rgba(3,6,2,.92);backdrop-filter:blur(8px);border-bottom:1px solid var(--line)}
+  header .back{flex:none;display:inline-grid;place-items:center;width:38px;height:38px;border-radius:10px;border:1px solid var(--line);color:var(--txt);text-decoration:none;transition:background .15s}
+  header .back:hover,header .back:focus-visible{background:var(--panel)}
+  header .back svg{width:20px;height:20px;fill:none;stroke:currentColor;stroke-width:2.2;stroke-linecap:round;stroke-linejoin:round}
   header img{height:44px} header .t{font-weight:700;letter-spacing:.3px} header .v{margin-left:auto;font-size:12px;color:var(--mut);border:1px solid var(--line);border-radius:99px;padding:2px 10px}
   .wrap{display:grid;grid-template-columns:230px 1fr;max-width:1180px;margin:0 auto}
   nav{position:sticky;top:65px;height:calc(100vh - 65px);overflow:auto;padding:24px 12px;border-right:1px solid var(--line)}
@@ -417,7 +420,7 @@ ${brandHead({ title: 'Documentação · Dona Maria Pay', description: 'API de Pi
   .fee small{color:var(--mut)}
   @media(max-width:820px){.wrap{grid-template-columns:1fr} nav{position:static;height:auto;display:flex;gap:4px;overflow-x:auto;border-right:0;border-bottom:1px solid var(--line);padding:10px} nav a{white-space:nowrap} main{padding:16px 18px 60px}}
 </style></head><body>
-<header><img src="/logo.png" alt="Dona Maria Pay"><span class="t">Documentação da API</span><span class="v">v1 · v2 · MCP</span></header>
+<header><a class="back" href="/" aria-label="Voltar para a tela principal" title="Voltar para a tela principal"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 6l-6 6 6 6"/></svg></a><img src="/logo.png" alt="Dona Maria Pay"><span class="t">Documentação da API</span><span class="v">v1 · v2 · MCP</span></header>
 <div class="wrap"><nav>${nav}</nav><main>${body}</main></div>
 <script>
   document.querySelectorAll('.cp').forEach(b=>b.onclick=()=>{navigator.clipboard.writeText(b.nextElementSibling.innerText);b.textContent='Copiado';setTimeout(()=>b.textContent='Copiar',1500)});
