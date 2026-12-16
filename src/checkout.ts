@@ -68,8 +68,14 @@ ${wl ? whiteLabelHead(title) : brandHead({ title, description: ch.description ? 
   .or:before,.or:after{content:"";flex:1;height:1px;background:var(--line)}
   .done{font-size:64px;margin:22px 0 0}
   .foot{margin-top:22px;font-size:12px;color:#5c5c56}
+  .card{position:relative}
+  .arrow{position:absolute;top:14px;left:14px;display:inline-grid;place-items:center;width:38px;height:38px;border-radius:10px;border:1px solid var(--line);color:var(--txt);text-decoration:none;background:transparent}
+  .arrow[hidden]{display:none}
+  .arrow:hover,.arrow:focus-visible{background:#0a0d09}
+  .arrow svg{width:20px;height:20px;fill:none;stroke:currentColor;stroke-width:2.2;stroke-linecap:round;stroke-linejoin:round}
 </style></head><body>
 <main class="card">
+  <a class="arrow" id="mp-back" href="#" hidden aria-label="Voltar" title="Voltar"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 6l-6 6 6 6"/></svg></a>
   ${wl ? whiteLabelLogo(wl) : '<img class="logo" src="/logo.png" alt="Dona Maria Pay">'}
   <div class="amount">${brl(ch.amount)}</div>
   <div class="desc">${esc(ch.description ?? '')}</div>
@@ -90,5 +96,6 @@ ${pending ? `<script>
   ${isBoleto ? '' : `const exp=new Date(${JSON.stringify(ch.expiresAt.toISOString())});const tick=()=>{const s=Math.max(0,(exp-Date.now())/1000|0);document.getElementById('exp').textContent='Expira em '+String(s/60|0).padStart(2,'0')+':'+String(s%60).padStart(2,'0')};tick();setInterval(tick,1000);`}
   setInterval(async()=>{try{const r=await fetch(location.pathname+'/status').then(r=>r.json());if(r.data&&r.data.status!=='PENDING')location.reload()}catch{}},5000);
 </script>` : ''}
+<script>(function(){var a=document.getElementById('mp-back');if(!a||history.length<2)return;a.hidden=false;a.onclick=function(e){e.preventDefault();history.back()}})()</script>
 </body></html>`;
 }

@@ -177,3 +177,9 @@ dl.kv dt{color:var(--mut)} dl.kv dd{text-align:right;font-variant-numeric:tabula
 .mode-switch{margin-bottom:0;padding:3px}
 .mode-switch button{min-height:32px;padding:4px 12px;font-size:13px}
 .mode-switch button.on:not(.live){background:var(--warn);color:#fff}
+
+/* Seta de voltar (topo do app e telas de entrada) */
+.arrow-back{flex:none;display:inline-grid;place-items:center;width:40px;height:40px;margin-left:-8px;border-radius:12px;color:var(--txt);text-decoration:none}
+.arrow-back:hover{background:rgba(43,29,23,.06)}
+.arrow-back svg{width:24px;height:24px;stroke-width:2}
+.auth-back{margin:0 0 10px -8px}

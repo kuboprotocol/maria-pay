@@ -86,9 +86,13 @@ ${brand ? whiteLabelHead(title) : brandHead({ title, description: `Pagamento par
   .done h2{font-size:20px;font-weight:650} .done p{color:var(--mut);margin-top:4px}
   .done a{display:block;margin-top:18px;padding:14px;border-radius:12px;border:1px solid var(--line);color:var(--txt);text-decoration:none;font-weight:600}
   .foot{margin-top:20px;font-size:12px;color:#5c5c56;text-align:center}
+  .tl{display:flex;align-items:center;gap:10px;min-width:0}
+  .arrow{flex:none;display:inline-grid;place-items:center;width:38px;height:38px;border-radius:10px;border:1px solid var(--line);color:var(--txt);text-decoration:none;background:transparent}
+  .arrow:hover,.arrow:focus-visible{background:var(--field)}
+  .arrow svg{width:20px;height:20px;fill:none;stroke:currentColor;stroke-width:2.2;stroke-linecap:round;stroke-linejoin:round}
 </style></head><body>
 <main class="card">
-  <div class="top">${brand ? whiteLabelLogo(brand) : '<img class="logo" src="/logo.png" alt="Dona Maria Pay">'}${s.devMode ? '<span class="pill">Ambiente de teste</span>' : ''}</div>
+  <div class="top"><div class="tl">${s.returnUrl ? `<a class="arrow" href="${esc(s.returnUrl)}" aria-label="Voltar" title="Voltar"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 6l-6 6 6 6"/></svg></a>` : `<a class="arrow" id="mp-back" href="#" hidden aria-label="Voltar" title="Voltar"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 6l-6 6 6 6"/></svg></a>`}${brand ? whiteLabelLogo(brand) : '<img class="logo" src="/logo.png" alt="Dona Maria Pay">'}</div>${s.devMode ? '<span class="pill">Ambiente de teste</span>' : ''}</div>
   <p class="to">Pagamento para</p>
   <h1>${esc(s.merchantName)}</h1>`;
 
@@ -102,7 +106,7 @@ ${brand ? whiteLabelHead(title) : brandHead({ title, description: `Pagamento par
   <div class="done${good ? '' : ' off'}"><div class="ic">${icon}</div><h2>${t}</h2><p>${sub}</p>
   ${good && s.completionUrl ? `<a href="${esc(s.completionUrl)}">Voltar para a loja</a>` : ''}</div>
   <div class="foot">${brand ? whiteLabelFoot(brand) : 'Pagamento seguro · Dona Maria Pay'}</div>
-</main></body></html>`;
+</main><script>(function(){var a=document.getElementById('mp-back');if(!a||history.length<2)return;a.hidden=false;a.onclick=function(e){e.preventDefault();history.back()}})()</script></body></html>`;
   }
 
   const c = s.customer;
@@ -175,5 +179,6 @@ ${brand ? whiteLabelHead(title) : brandHead({ title, description: `Pagamento par
   };
 })();
 </script>
+<script>(function(){var a=document.getElementById('mp-back');if(!a||history.length<2)return;a.hidden=false;a.onclick=function(e){e.preventDefault();history.back()}})()</script>
 </body></html>`;
 }

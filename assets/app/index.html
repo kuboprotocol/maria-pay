@@ -22,6 +22,7 @@
 <!-- Entrar / criar conta -->
 <section id="auth" class="auth" hidden>
   <div class="auth-card">
+    <a id="auth-back" class="arrow-back auth-back" href="/" aria-label="Voltar para a tela principal" title="Voltar"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 6l-6 6 6 6"/></svg></a>
     <div class="auth-brand"><img class="auth-logo" src="/app/icons/badge-256.png" alt="Dona Maria Pay: desenho da Dona Maria, senhora de cabelo branco sorrindo" width="96" height="96"><span class="wm" aria-hidden="true"><b>Dona Maria</b> <i>Pay</i></span></div>
     <h1 id="auth-title">Entrar na Dona Maria Pay</h1>
     <p class="muted" id="auth-sub">Acompanhe suas vendas e crie cobranças de onde estiver.</p>
@@ -69,7 +70,7 @@
   </nav>
   <div class="main">
     <header class="top">
-      <div class="top-l"><img class="top-logo" src="/app/icons/badge-256.png" alt="" width="36" height="36"><strong id="store-name"></strong></div>
+      <div class="top-l"><a id="top-back" class="arrow-back" href="#/inicio" hidden aria-label="Voltar para o Início" title="Voltar"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 6l-6 6 6 6"/></svg></a><img class="top-logo" src="/app/icons/badge-256.png" alt="" width="36" height="36"><strong id="store-name"></strong></div>
       <div id="mode-slot"><span class="pill test" title="Nenhum dinheiro real é movimentado no modo de teste">Modo de teste</span></div>
     </header>
     <main id="view" tabindex="-1"></main>
