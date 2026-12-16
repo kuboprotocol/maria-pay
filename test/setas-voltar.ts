@@ -25,7 +25,7 @@ assert.match(home, /<a class="back" href="\/app" aria-label="Ir para a tela prin
 assert.ok(home.includes('href="/docs">Ver documentação</a>'), 'página inicial mantém os botões');
 console.log('✔ /: seta para a tela principal do Pay (/app)');
 
-// privacidade: seta no topo, volta para a página anterior do site ou para /
+// privacidade: seta no topo, volta para a página anterior do site ou para /app
 const priv = await page('/app/privacidade');
 assert.match(priv, /<a class="back" id="back" href="\/app" aria-label="Voltar"/);
 assert.ok(priv.includes('history.back()') && priv.includes('<a href="/app">Voltar</a>'), 'privacidade: volta no histórico e mantém o link antigo');
