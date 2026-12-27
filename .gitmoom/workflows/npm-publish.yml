@@ -1,7 +1,12 @@
-# Publicar no npm (mariapay-mcp ou mariapay) pelo GitMoon Action, no lugar do .github/workflows/npm-publish.yml.
-# SÓ disparo manual. Padrão = ENSAIO: build + npm pack --dry-run + npm publish --dry-run (nada vai para o npm).
-# Publicação de verdade só com a variável do motor VAR_MARIAPAY_NPM_PUBLISH_MODE=publicar E o segredo da conta
-# MARIAPAY_NPM_TOKEN presentes (ligar exige o ok do Laércio). Entrada: package = mcp | sdk.
+# Publicar mariapay-mcp ou mariapay pelo GitMoon Action, no lugar do .github/workflows/npm-publish.yml.
+# SÓ disparo manual. Padrão = ENSAIO: build + npm pack --dry-run + npm publish --dry-run (nada sai daqui).
+# Destino real = minipm (registry npm da Vertal, https://minipm.vertalrun.com), escopo @maria-pay:
+#   mariapay -> @maria-pay/mariapay, mariapay-mcp -> @maria-pay/mariapay-mcp (o minipm só aceita pacote com escopo).
+#   Liga com a variável do motor VAR_MARIAPAY_MINIPM_PUBLISH_MODE=publicar + segredo da conta MARIAPAY_MINIPM_TOKEN.
+#   Versão que já existe no minipm não é sobrescrita (o passo pula).
+# npmjs (registry.npmjs.org): DESLIGADO. Só voltaria com VAR_MARIAPAY_NPM_PUBLISH_MODE=publicar + MARIAPAY_NPM_TOKEN,
+#   e nenhum dos dois existe (decisão do Laércio, 27/12/2026: publicar no minipm).
+# Entrada: package = mcp | sdk.
 name: Publicar no npm
 on:
   workflow_dispatch:
@@ -17,11 +22,16 @@ jobs:
     env:
       PKG: ${{ inputs.package }}
       PUBLISH_MODE: ${{ vars.MARIAPAY_NPM_PUBLISH_MODE }}
+      MINIPM_MODE: ${{ vars.MARIAPAY_MINIPM_PUBLISH_MODE }}
+      MINIPM_REGISTRY: https://minipm.vertalrun.com
+      MINIPM_SCOPE: "@maria-pay"
     steps:
       - name: Pacote
         run: |
           case "$PKG" in mcp|sdk) ;; *) echo "package precisa ser mcp ou sdk (veio '$PKG')"; exit 1;; esac
-          echo "Pacote: packages/$PKG"; echo "Modo: ${PUBLISH_MODE:-ensaio (variável não setada)}"
+          echo "Pacote: packages/$PKG"
+          echo "minipm: ${MINIPM_MODE:-ensaio (variável não setada)}"
+          echo "npmjs: ${PUBLISH_MODE:-desligado}"
       - name: npm install + build
         run: |
           cd "packages/$PKG"
@@ -32,11 +42,35 @@ jobs:
           cd "packages/$PKG"
           npm pack --dry-run
           npm publish --dry-run --access public --ignore-scripts
-      - name: npm publish (só com VAR_MARIAPAY_NPM_PUBLISH_MODE=publicar)
+      - name: minipm publish (só com VAR_MARIAPAY_MINIPM_PUBLISH_MODE=publicar)
+        env:
+          RAW_MINIPM_TOKEN: ${{ secrets.MARIAPAY_MINIPM_TOKEN }}
+        run: |
+          if [ "$MINIPM_MODE" != "publicar" ]; then echo "minipm DESLIGADO (VAR_MARIAPAY_MINIPM_PUBLISH_MODE != publicar): só ensaio."; exit 0; fi
+          cd "packages/$PKG"
+          T="$(printf '%s' "$RAW_MINIPM_TOKEN" | tr -d '[:space:]')"
+          if [ -z "$T" ]; then echo "Segredo MARIAPAY_MINIPM_TOKEN ausente"; exit 1; fi
+          ORIG="$(node -p "require('./package.json').name")"
+          NAME="$MINIPM_SCOPE/$ORIG"
+          VER="$(node -p "require('./package.json').version")"
+          H="${MINIPM_REGISTRY#https:}"
+          printf '%s/:_authToken=%s\n' "$H" "$T" > .npmrc-minipm; chmod 600 .npmrc-minipm; unset T RAW_MINIPM_TOKEN
+          echo "whoami no minipm: $(npm whoami --registry "$MINIPM_REGISTRY" --userconfig .npmrc-minipm)"
+          if npm view "$NAME@$VER" version --registry "$MINIPM_REGISTRY" --userconfig .npmrc-minipm >/dev/null 2>&1; then
+            echo "$NAME@$VER já existe no minipm: não sobrescrevo."
+          else
+            npm pkg set name="$NAME"
+            npm publish --access public --ignore-scripts --registry "$MINIPM_REGISTRY" --userconfig .npmrc-minipm
+            echo "Publicado: $NAME@$VER em $MINIPM_REGISTRY"
+            npm view "$NAME@$VER" name version dist.tarball --registry "$MINIPM_REGISTRY" --userconfig .npmrc-minipm
+          fi
+          shred -u .npmrc-minipm 2>/dev/null || rm -f .npmrc-minipm
+          git checkout -q -- package.json
+      - name: npmjs publish (DESLIGADO; só com VAR_MARIAPAY_NPM_PUBLISH_MODE=publicar)
         env:
           RAW_NPM_TOKEN: ${{ secrets.MARIAPAY_NPM_TOKEN }}
         run: |
-          if [ "$PUBLISH_MODE" != "publicar" ]; then echo "Publicação real DESLIGADA (VAR_MARIAPAY_NPM_PUBLISH_MODE != publicar): só ensaio."; exit 0; fi
+          if [ "$PUBLISH_MODE" != "publicar" ]; then echo "npmjs DESLIGADO (VAR_MARIAPAY_NPM_PUBLISH_MODE != publicar)."; exit 0; fi
           cd "packages/$PKG"
           NODE_AUTH_TOKEN="$(printf '%s' "$RAW_NPM_TOKEN" | grep -oE 'npm_[A-Za-z0-9]{20,}' | head -n1)"
           if [ -z "$NODE_AUTH_TOKEN" ]; then echo "Segredo MARIAPAY_NPM_TOKEN ausente ou sem token npm_"; exit 1; fi
@@ -53,7 +87,7 @@ jobs:
     steps:
       - name: Limpar
         run: |
-          for d in packages/mcp packages/sdk; do rm -rf "$d/node_modules" "$d/dist" "$d/package-lock.json" "$d/.npmrc-publish"; done
+          for d in packages/mcp packages/sdk; do shred -u "$d/.npmrc-minipm" "$d/.npmrc-publish" 2>/dev/null; rm -rf "$d/node_modules" "$d/dist" "$d/package-lock.json" "$d/.npmrc-publish" "$d/.npmrc-minipm"; done
           git checkout -q -- .
           git clean -qfd
           git status --short | head -20
