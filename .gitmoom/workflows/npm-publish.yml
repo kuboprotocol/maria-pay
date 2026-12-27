@@ -1,0 +1,60 @@
+# Publicar no npm (mariapay-mcp ou mariapay) pelo GitMoon Action, no lugar do .github/workflows/npm-publish.yml.
+# SÓ disparo manual. Padrão = ENSAIO: build + npm pack --dry-run + npm publish --dry-run (nada vai para o npm).
+# Publicação de verdade só com a variável do motor VAR_MARIAPAY_NPM_PUBLISH_MODE=publicar E o segredo da conta
+# MARIAPAY_NPM_TOKEN presentes (ligar exige o ok do Laércio). Entrada: package = mcp | sdk.
+name: Publicar no npm
+on:
+  workflow_dispatch:
+    inputs:
+      package:
+        description: "Pacote (mcp ou sdk)"
+        required: true
+        default: mcp
+jobs:
+  publish:
+    name: npm (ensaio por padrão)
+    timeout-minutes: 15
+    env:
+      PKG: ${{ inputs.package }}
+      PUBLISH_MODE: ${{ vars.MARIAPAY_NPM_PUBLISH_MODE }}
+    steps:
+      - name: Pacote
+        run: |
+          case "$PKG" in mcp|sdk) ;; *) echo "package precisa ser mcp ou sdk (veio '$PKG')"; exit 1;; esac
+          echo "Pacote: packages/$PKG"; echo "Modo: ${PUBLISH_MODE:-ensaio (variável não setada)}"
+      - name: npm install + build
+        run: |
+          cd "packages/$PKG"
+          npm install --no-audit --no-fund
+          npm run build
+      - name: Ensaio (pack + publish --dry-run)
+        run: |
+          cd "packages/$PKG"
+          npm pack --dry-run
+          npm publish --dry-run --access public --ignore-scripts
+      - name: npm publish (só com VAR_MARIAPAY_NPM_PUBLISH_MODE=publicar)
+        env:
+          RAW_NPM_TOKEN: ${{ secrets.MARIAPAY_NPM_TOKEN }}
+        run: |
+          if [ "$PUBLISH_MODE" != "publicar" ]; then echo "Publicação real DESLIGADA (VAR_MARIAPAY_NPM_PUBLISH_MODE != publicar): só ensaio."; exit 0; fi
+          cd "packages/$PKG"
+          NODE_AUTH_TOKEN="$(printf '%s' "$RAW_NPM_TOKEN" | grep -oE 'npm_[A-Za-z0-9]{20,}' | head -n1)"
+          if [ -z "$NODE_AUTH_TOKEN" ]; then echo "Segredo MARIAPAY_NPM_TOKEN ausente ou sem token npm_"; exit 1; fi
+          printf '//registry.npmjs.org/:_authToken=%s\n' "$NODE_AUTH_TOKEN" > .npmrc-publish; chmod 600 .npmrc-publish
+          export NODE_AUTH_TOKEN
+          npm whoami --userconfig .npmrc-publish
+          npm publish --access public --userconfig .npmrc-publish
+          shred -u .npmrc-publish 2>/dev/null || rm -f .npmrc-publish
+  limpar:
+    name: Devolver o checkout como veio
+    needs: publish
+    if: always()
+    timeout-minutes: 5
+    steps:
+      - name: Limpar
+        run: |
+          for d in packages/mcp packages/sdk; do rm -rf "$d/node_modules" "$d/dist" "$d/package-lock.json" "$d/.npmrc-publish"; done
+          git checkout -q -- .
+          git clean -qfd
+          git status --short | head -20
+          echo checkout limpo
