@@ -1,6 +1,7 @@
 # Percorre o app do lojista num Chromium headless e salva as telas (celular e computador).
 # Uso: python scripts/app-screenshots.py http://localhost:4100 pasta-de-saida
 import asyncio, os, sys
+from urllib.parse import quote
 from playwright.async_api import async_playwright
 
 B = sys.argv[1].rstrip('/')
@@ -106,7 +107,7 @@ async def main():
             r = await op.request.get(B + '/app/auth/google/start', max_redirects=0)
             loc = r.headers.get('location', '')
             assert r.status == 302 and loc.startswith('https://accounts.google.com/o/oauth2/v2/auth?'), (r.status, loc)
-            assert 'redirect_uri=http%3A%2F%2Flocalhost%3A4100%2Fapp%2Fauth%2Fgoogle%2Fcallback' in loc, loc
+            assert 'redirect_uri=' + quote(B + '/app/auth/google/callback', safe='') in loc, loc
             assert 'code_challenge_method=S256' in loc
             print('Entrar com GitMoon (mock) ok; Google redireciona ok')
         await br.close()

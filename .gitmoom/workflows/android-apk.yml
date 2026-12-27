@@ -1,0 +1,53 @@
+# Android (APK) do Dona Maria Pay no GitMoon Action, no lugar do .github/workflows/android-apk.yml.
+# Gera o APK (Capacitor, carrega https://donamariapay.app/app) assinado com a chave de DEBUG, como no GitHub:
+# serve para instalar e testar, não para loja. O APK fica como artefato da execução do motor (sem loja, sem release).
+# Quando roda: workflow_dispatch (sempre) e push em branch de trabalho que mexe em packages/android/ (paths do GitHub,
+# conta feita aqui). Push na main não compila (no GitHub era só pull_request/disparo). JDK 21 + Android SDK da imagem.
+name: Android (APK)
+on:
+  push:
+  workflow_dispatch:
+jobs:
+  apk:
+    name: APK debug
+    timeout-minutes: 30
+    steps:
+      - name: Precisa compilar? (paths do GitHub)
+        run: |
+          if [ "$GITMOON_EVENT_NAME" = "workflow_dispatch" ]; then echo "GM_BUILD=1" >> "$GITHUB_ENV"; echo "Disparo manual: compila."; exit 0; fi
+          if [ "$GITMOON_REF_NAME" = "main" ]; then echo "GM_BUILD=0" >> "$GITHUB_ENV"; echo "Push na main: não compila (como no GitHub)."; exit 0; fi
+          git rev-parse -q --verify origin/main >/dev/null || { echo "GM_BUILD=1" >> "$GITHUB_ENV"; exit 0; }
+          if git diff --name-only origin/main...HEAD | grep -Eq '^(packages/android/|\.gitmoom/workflows/android-apk\.yml$)'; then
+            echo "GM_BUILD=1" >> "$GITHUB_ENV"; echo "O branch mexe no Android: compila."
+          else
+            echo "GM_BUILD=0" >> "$GITHUB_ENV"; echo "O branch não mexe no Android; nada a compilar."
+          fi
+      - name: npm ci + cap sync
+        working-directory: packages/android
+        run: |
+          [ "$GM_BUILD" = "1" ] || exit 0
+          echo "ANDROID_HOME=$ANDROID_HOME"; ls "$ANDROID_HOME/platforms"
+          npm ci --no-audit --no-fund
+          npx cap sync android
+      - name: Compilar APK (debug)
+        working-directory: packages/android/android
+        run: |
+          [ "$GM_BUILD" = "1" ] || exit 0
+          chmod +x gradlew
+          ./gradlew assembleDebug --no-daemon --stacktrace
+          cp app/build/outputs/apk/debug/app-debug.apk "$GITMOON_ARTIFACTS/maria-pay-debug.apk"
+          (cd "$GITMOON_ARTIFACTS" && ls -la maria-pay-debug.apk && sha256sum maria-pay-debug.apk)
+  limpar:
+    name: Devolver o checkout como veio (os próximos workflows usam a mesma pasta)
+    needs: apk
+    if: always()
+    timeout-minutes: 5
+    steps:
+      - name: Tirar node_modules e o build do Android
+        run: |
+          d=packages/android
+          rm -rf "$d/node_modules" "$d/android/app/build" "$d/android/build" "$d/android/.gradle" "$d/android/capacitor-cordova-android-plugins/build"
+          git checkout -q -- .
+          git clean -qfd
+          git status --short | head -20
+          echo checkout limpo
