@@ -87,7 +87,7 @@ jobs:
     steps:
       - name: Limpar
         run: |
-          for d in packages/mcp packages/sdk; do shred -u "$d/.npmrc-minipm" "$d/.npmrc-publish" 2>/dev/null; rm -rf "$d/node_modules" "$d/dist" "$d/package-lock.json" "$d/.npmrc-publish" "$d/.npmrc-minipm"; done
+          for d in packages/mcp packages/sdk; do shred -u "$d/.npmrc-minipm" "$d/.npmrc-publish" 2>/dev/null || true; rm -rf "$d/node_modules" "$d/dist" "$d/package-lock.json" "$d/.npmrc-publish" "$d/.npmrc-minipm"; done
           git checkout -q -- .
           git clean -qfd
           git status --short | head -20
