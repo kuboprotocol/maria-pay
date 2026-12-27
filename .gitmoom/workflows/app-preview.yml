@@ -68,8 +68,8 @@ jobs:
       - name: Telas do app do lojista
         run: |
           [ "$GM_RUN" = "1" ] || exit 0
-          python3 scripts/app-screenshots.py "http://localhost:$PORT" "$GITMOON_ARTIFACTS/app-lojista-telas"
-          ls "$GITMOON_ARTIFACTS/app-lojista-telas" | head -50
+          python3 scripts/app-screenshots.py "http://localhost:$PORT" "/tmp/mariapay-proc-$GITMOON_RUN_ID/shots"
+          ls "/tmp/mariapay-proc-$GITMOON_RUN_ID/shots" | head -50
       - name: Conferir dados no Postgres
         run: |
           [ "$GM_RUN" = "1" ] || exit 0
@@ -87,6 +87,10 @@ jobs:
             for f in "$p"/*.pid; do [ -f "$f" ] && kill "$(cat "$f")" 2>/dev/null || true; done
             echo "--- server.log (fim)"; tail -n 40 "$p/server.log" 2>/dev/null | sed -E 's#postgres://[^ ]*#postgres://***#g' || true
             echo "--- oauth-mock.log (fim)"; tail -n 20 "$p/oauth-mock.log" 2>/dev/null || true
+            # telas como artefato da execução (mesmo com falha, como o upload-artifact if: always() do GitHub)
+            if [ -d "$p/shots" ] && [ -n "$(ls -A "$p/shots")" ]; then
+              (cd "$p/shots" && zip -q -r "$GITMOON_ARTIFACTS/app-lojista-telas.zip" .) && ls -la "$GITMOON_ARTIFACTS/app-lojista-telas.zip"
+            fi
             rm -rf "$p"
           fi
           bash .gitmoom/scripts/pg-temp.sh stop
